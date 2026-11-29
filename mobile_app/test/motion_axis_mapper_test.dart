@@ -10,38 +10,38 @@ void main() {
     const radiansPerSecond = 1.0;
     const degreesPerSecond = 180.0 / math.pi;
 
-    test('uses Android Y and Z for logical horizontal and vertical axes', () {
+    test('uses Android Z and X for logical horizontal and vertical axes', () {
       final rates = MotionAxisMapper.airMouseFromAndroidGyroscope(
-        x: 99,
-        y: radiansPerSecond,
+        x: radiansPerSecond,
+        y: 99,
         z: radiansPerSecond * 2,
         rotation: DisplayQuarterTurn.rotation0,
       );
 
-      expect(rates.horizontal, closeTo(-degreesPerSecond, 0.0001));
-      expect(rates.vertical, closeTo(-degreesPerSecond * 2, 0.0001));
+      expect(rates.horizontal, closeTo(-degreesPerSecond * 2, 0.0001));
+      expect(rates.vertical, closeTo(-degreesPerSecond, 0.0001));
     });
 
     test('remaps logical pointer axes for every display quarter turn', () {
-      const x = 0.0;
-      const y = 1.0;
+      const x = 1.0;
+      const y = 99.0;
       const z = 2.0;
       final expected = <DisplayQuarterTurn, MotionRates>{
         DisplayQuarterTurn.rotation0: const MotionRates(
-          -degreesPerSecond,
           -degreesPerSecond * 2,
+          -degreesPerSecond,
         ),
         DisplayQuarterTurn.rotation90: const MotionRates(
-          -degreesPerSecond * 2,
-          degreesPerSecond,
+          -degreesPerSecond,
+          degreesPerSecond * 2,
         ),
         DisplayQuarterTurn.rotation180: const MotionRates(
-          degreesPerSecond,
           degreesPerSecond * 2,
+          degreesPerSecond,
         ),
         DisplayQuarterTurn.rotation270: const MotionRates(
-          degreesPerSecond * 2,
-          -degreesPerSecond,
+          degreesPerSecond,
+          -degreesPerSecond * 2,
         ),
       };
 
@@ -69,7 +69,7 @@ void main() {
         ),
         MotionAxisMapper.drivingTiltAngleFromGravity(
           x: 0,
-          y: 1,
+          y: -1,
           z: 9,
           rotation: DisplayQuarterTurn.rotation90,
         ),
@@ -81,7 +81,7 @@ void main() {
         ),
         MotionAxisMapper.drivingTiltAngleFromGravity(
           x: 0,
-          y: -1,
+          y: 1,
           z: 9,
           rotation: DisplayQuarterTurn.rotation270,
         ),
@@ -98,9 +98,9 @@ void main() {
         const rotations = DisplayQuarterTurn.values;
         final rightTiltVectors = <DisplayQuarterTurn, (double, double)>{
           DisplayQuarterTurn.rotation0: (1, 0),
-          DisplayQuarterTurn.rotation90: (0, 1),
+          DisplayQuarterTurn.rotation90: (0, -1),
           DisplayQuarterTurn.rotation180: (-1, 0),
-          DisplayQuarterTurn.rotation270: (0, -1),
+          DisplayQuarterTurn.rotation270: (0, 1),
         };
 
         for (final rotation in rotations) {
