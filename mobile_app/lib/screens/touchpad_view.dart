@@ -38,6 +38,8 @@ class _TouchpadViewState extends State<TouchpadView>
   int? _tapDragPointer;
   int? _draggingPointer;
   Timer? _tapDragTimer;
+  Timer? _pendingTapTimer;
+  Timer? _secondClickTimer;
   int _screenRotationDegrees = 0;
   bool _gestureHadMultiple = false;
   bool _twoFingerTapCandidate = false;
@@ -101,6 +103,9 @@ class _TouchpadViewState extends State<TouchpadView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _gyroSubscription?.cancel();
+    _tapDragTimer?.cancel();
+    _pendingTapTimer?.cancel();
+    _secondClickTimer?.cancel();
     for (final timer in _clickReleaseTimers.values) {
       timer.cancel();
     }
@@ -126,14 +131,28 @@ class _TouchpadViewState extends State<TouchpadView>
           (event.localPosition - _lastTapPosition!).distance <= 36;
 
       if (isSecondTap) {
+        _pendingTapTimer?.cancel();
+        _pendingTapTimer = null;
         _tapDragPointer = event.pointer;
       } else {
+        if (_pendingTapTimer?.isActive ?? false) {
+          _pendingTapTimer?.cancel();
+          _pendingTapTimer = null;
+          _click('left');
+        }
         _lastTapAt = null;
         _lastTapPosition = null;
         _tapDragPointer = null;
       }
     } else {
       _gestureHadMultiple = true;
+      if (_tapDragPointer != null) {
+        _pendingTapTimer?.cancel();
+        _pendingTapTimer = null;
+        _click('left');
+        _lastTapAt = null;
+        _lastTapPosition = null;
+      }
       _tapDragPointer = null;
       final first = _active.values.first;
       _twoFingerTapCandidate =
@@ -240,6 +259,11 @@ class _TouchpadViewState extends State<TouchpadView>
       _tapDragPointer = null;
       _lastTapAt = null;
       _lastTapPosition = null;
+      _draggingPointer = event.pointer;
+      _clickReleaseTimers.remove('left')?.cancel();
+      if (_pressedClickButtons.add('left')) {
+        widget.input.setMouseButton('left', true);
+      }
     }
 
     widget.input.moveMouse(delta.dx * _sensitivity, delta.dy * _sensitivity);
@@ -255,6 +279,7 @@ class _TouchpadViewState extends State<TouchpadView>
 
     if (wasDragging) {
       _draggingPointer = null;
+      _pressedClickButtons.remove('left');
       widget.input.setMouseButton('left', false);
       _tapDragPointer = null;
       _lastTapAt = null;
@@ -293,9 +318,26 @@ class _TouchpadViewState extends State<TouchpadView>
           .inMilliseconds;
       final isTap = !point.moved && duration < 280;
       if (isTap && _tapToClick) {
-        _click('left');
-        _lastTapAt = point.endedAt;
-        _lastTapPosition = point.start;
+        if (_tapDragPointer == event.pointer) {
+          _click('left');
+          _secondClickTimer?.cancel();
+          _secondClickTimer = Timer(const Duration(milliseconds: 100), () {
+            _secondClickTimer = null;
+            _click('left');
+          });
+          _lastTapAt = null;
+          _lastTapPosition = null;
+        } else {
+          _lastTapAt = point.endedAt;
+          _lastTapPosition = point.start;
+          _pendingTapTimer?.cancel();
+          _pendingTapTimer = Timer(const Duration(milliseconds: 450), () {
+            _pendingTapTimer = null;
+            _lastTapAt = null;
+            _lastTapPosition = null;
+            _click('left');
+          });
+        }
       } else {
         _lastTapAt = null;
         _lastTapPosition = null;
@@ -340,6 +382,10 @@ class _TouchpadViewState extends State<TouchpadView>
   }
 
   void _releaseGestureState() {
+    _pendingTapTimer?.cancel();
+    _pendingTapTimer = null;
+    _secondClickTimer?.cancel();
+    _secondClickTimer = null;
     _tapDragTimer?.cancel();
     _tapDragTimer = null;
     for (final timer in _clickReleaseTimers.values) {
