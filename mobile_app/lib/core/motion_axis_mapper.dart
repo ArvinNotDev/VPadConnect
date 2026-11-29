@@ -81,7 +81,10 @@ class MotionAxisMapper {
       DisplayQuarterTurn.rotation180 => -x,
       DisplayQuarterTurn.rotation270 => -y,
     };
-    return math.atan2(horizontalGravity, math.sqrt(x * x + y * y + z * z - horizontalGravity * horizontalGravity));
+    return math.atan2(
+      horizontalGravity,
+      math.sqrt(x * x + y * y + z * z - horizontalGravity * horizontalGravity),
+    );
   }
 
   /// Converts an angle into the left joystick's normalized horizontal axis.
@@ -99,10 +102,13 @@ class MotionAxisMapper {
     final deadZone = deadZoneDegrees * math.pi / 180.0;
     if (delta.abs() < deadZone) return 0;
 
-    final scale = (fullScaleDegrees * math.pi / 180.0) /
-        sensitivity.clamp(0.5, 4.0);
+    final scale =
+        (fullScaleDegrees * math.pi / 180.0) / sensitivity.clamp(0.5, 4.0);
     return (-delta / scale).clamp(-1.0, 1.0).toDouble();
   }
+
+  static int toGamepadAxisByte(double normalized) =>
+      (128 + normalized.clamp(-1.0, 1.0) * 127).round().clamp(0, 255).toInt();
 }
 
 /// Web Companion-compatible One Euro filtering, acceleration and fractional
@@ -160,7 +166,9 @@ class AirMouseMotionProcessor {
     final accelerationSpeed =
         math.min(magnitude, 110.0) * math.min(magnitude, 110.0) * 0.15;
     final speed =
-        degreesPerSecond.sign * (precisionSpeed + accelerationSpeed) * sensitivity;
+        degreesPerSecond.sign *
+        (precisionSpeed + accelerationSpeed) *
+        sensitivity;
     return speed.clamp(-3000.0, 3000.0).toDouble();
   }
 

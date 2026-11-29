@@ -34,9 +34,6 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android runner
-        run: flutter create --platforms=android --project-name vpadconnect_mobile .
-
       - name: Install dependencies
         run: flutter pub get
 

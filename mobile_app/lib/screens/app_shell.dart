@@ -24,6 +24,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   bool _disconnecting = false;
+  bool _terminalStatusHandled = false;
   bool _isForeground = true;
   late final RemoteInputService _input;
 
@@ -32,12 +33,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _input = RemoteInputService(widget.session);
+    _input.status.addListener(_handleTerminalConnection);
     _input.connect();
+  }
+
+  void _handleTerminalConnection() {
+    if (_terminalStatusHandled ||
+        (_input.status.value != 'Session expired' &&
+            _input.status.value != 'Desktop stopped')) {
+      return;
+    }
+    _terminalStatusHandled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onDisconnect();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _input.status.removeListener(_handleTerminalConnection);
     _input.dispose();
     super.dispose();
   }
@@ -71,10 +86,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         gamepadAvailable: widget.session.gamepadAvailable,
         active: _isForeground && _selectedIndex == 1,
       ),
-      TouchpadView(
-        input: _input,
-        active: _isForeground && _selectedIndex == 2,
-      ),
+      TouchpadView(input: _input, active: _isForeground && _selectedIndex == 2),
       RemoteView(session: widget.session),
       SettingsView(
         session: widget.session,
@@ -136,10 +148,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             else
               _ConnectionHeader(input: _input),
             Expanded(
-              child: IndexedStack(
-                index: _selectedIndex,
-                children: pages,
-              ),
+              child: IndexedStack(index: _selectedIndex, children: pages),
             ),
           ],
         ),
@@ -150,11 +159,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               selectedIndex: _selectedIndex,
               onDestinationSelected: _selectTab,
               destinations: const [
-                NavigationDestination(icon: Icon(Icons.space_dashboard_rounded), label: 'Home'),
-                NavigationDestination(icon: Icon(Icons.sports_esports_rounded), label: 'Gaming'),
-                NavigationDestination(icon: Icon(Icons.mouse_rounded), label: 'Touchpad'),
-                NavigationDestination(icon: Icon(Icons.desktop_windows_rounded), label: 'PC Remote'),
-                NavigationDestination(icon: Icon(Icons.tune_rounded), label: 'Settings'),
+                NavigationDestination(
+                  icon: Icon(Icons.space_dashboard_rounded),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.sports_esports_rounded),
+                  label: 'Gaming',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.mouse_rounded),
+                  label: 'Touchpad',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.desktop_windows_rounded),
+                  label: 'PC Remote',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.tune_rounded),
+                  label: 'Settings',
+                ),
               ],
             ),
     );
@@ -184,16 +208,29 @@ class _ConnectionHeader extends StatelessWidget {
               color: const Color(0xFF1A2B46),
               borderRadius: BorderRadius.circular(13),
             ),
-            child: const Icon(Icons.sports_esports_rounded, color: Color(0xFF8FB1FF)),
+            child: const Icon(
+              Icons.sports_esports_rounded,
+              color: Color(0xFF8FB1FF),
+            ),
           ),
           const SizedBox(width: 11),
           const Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('VPADCONNECT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                Text(
+                  'VPADCONNECT',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.2,
+                  ),
+                ),
                 SizedBox(height: 2),
-                Text('Mobile Companion', style: TextStyle(color: Color(0xFF8496B0), fontSize: 10)),
+                Text(
+                  'Mobile Companion',
+                  style: TextStyle(color: Color(0xFF8496B0), fontSize: 10),
+                ),
               ],
             ),
           ),
@@ -241,8 +278,15 @@ class HomeView extends StatelessWidget {
       children: [
         const _PageEyebrow('CONNECTED WORKSPACE'),
         const SizedBox(height: 8),
-        const Text('Everything\nyou need to control.',
-          style: TextStyle(fontSize: 31, height: 1.1, fontWeight: FontWeight.w900, letterSpacing: -.8)),
+        const Text(
+          'Everything\nyou need to control.',
+          style: TextStyle(
+            fontSize: 31,
+            height: 1.1,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -.8,
+          ),
+        ),
         const SizedBox(height: 18),
         _SurfaceCard(
           child: Column(
@@ -250,31 +294,55 @@ class HomeView extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.computer_rounded, color: Color(0xFF8FB1FF), size: 21),
+                  const Icon(
+                    Icons.computer_rounded,
+                    color: Color(0xFF8FB1FF),
+                    size: 21,
+                  ),
                   const SizedBox(width: 9),
-                  const Expanded(child: Text('Connected PC', style: TextStyle(fontWeight: FontWeight.w800))),
+                  const Expanded(
+                    child: Text(
+                      'Connected PC',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
                   _StatePill(
-                    label: session.gamepadAvailable ? 'GAMEPAD READY' : 'LIMITED',
+                    label: session.gamepadAvailable
+                        ? 'GAMEPAD READY'
+                        : 'LIMITED',
                     positive: session.gamepadAvailable,
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Text(session.baseUri.host, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+              Text(
+                session.baseUri.host,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
               const SizedBox(height: 5),
-              Text('Paired phone: ${session.deviceName}', style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12)),
+              Text(
+                'Paired phone: ${session.deviceName}',
+                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+              ),
               if (!session.gamepadAvailable) ...[
                 const SizedBox(height: 13),
                 const _InfoBanner(
                   icon: Icons.info_outline_rounded,
-                  text: 'ViGEmBus is unavailable on this PC. Touchpad and PC Remote can still be used.',
+                  text:
+                      'ViGEmBus is unavailable on this PC. Touchpad and PC Remote can still be used.',
                 ),
               ],
             ],
           ),
         ),
         const SizedBox(height: 22),
-        const _SectionHeading(title: 'YOUR TOOLS', subtitle: 'Choose how you want to use your phone.'),
+        const _SectionHeading(
+          title: 'YOUR TOOLS',
+          subtitle: 'Choose how you want to use your phone.',
+        ),
         const SizedBox(height: 12),
         _ToolCard(
           icon: Icons.sports_esports_rounded,
@@ -302,7 +370,8 @@ class HomeView extends StatelessWidget {
         const SizedBox(height: 22),
         const _InfoBanner(
           icon: Icons.shield_outlined,
-          text: 'Paired over HTTPS with a verified desktop certificate. Keep this connection on a trusted network.',
+          text:
+              'Paired over HTTPS with a verified desktop certificate. Keep this connection on a trusted network.',
         ),
       ],
     );
@@ -328,7 +397,10 @@ class SettingsView extends StatelessWidget {
       children: [
         const _PageEyebrow('PREFERENCES'),
         const SizedBox(height: 5),
-        const Text('Settings', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+        const Text(
+          'Settings',
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+        ),
         const SizedBox(height: 18),
         const _SettingsGroup(
           title: 'Controller',
@@ -358,17 +430,31 @@ class SettingsView extends StatelessWidget {
                 children: [
                   Icon(Icons.verified_user_outlined, color: Color(0xFF55D5C6)),
                   SizedBox(width: 9),
-                  Text('Secure connection', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text(
+                    'Secure connection',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
-              Text(session.baseUri.toString(), style: const TextStyle(color: Color(0xFFBAC9DD), fontSize: 12)),
+              Text(
+                session.baseUri.toString(),
+                style: const TextStyle(color: Color(0xFFBAC9DD), fontSize: 12),
+              ),
               const SizedBox(height: 10),
-              const Text('TLS SHA-256 fingerprint', style: TextStyle(color: Color(0xFF8296B2), fontSize: 10)),
+              const Text(
+                'TLS SHA-256 fingerprint',
+                style: TextStyle(color: Color(0xFF8296B2), fontSize: 10),
+              ),
               const SizedBox(height: 6),
               SelectableText(
                 formatFingerprint(session.fingerprint),
-                style: const TextStyle(fontFamily: 'monospace', color: Color(0xFF69D7CE), fontSize: 10, height: 1.7),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  color: Color(0xFF69D7CE),
+                  fontSize: 10,
+                  height: 1.7,
+                ),
               ),
             ],
           ),
@@ -378,18 +464,30 @@ class SettingsView extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Session', style: TextStyle(fontWeight: FontWeight.w800)),
+              const Text(
+                'Session',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
               const SizedBox(height: 6),
-              Text(session.deviceName, style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12)),
+              Text(
+                session.deviceName,
+                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+              ),
               const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   onPressed: disconnecting ? null : onDisconnect,
                   icon: disconnecting
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Icon(Icons.link_off_rounded),
-                  label: Text(disconnecting ? 'Disconnecting…' : 'Disconnect this device'),
+                  label: Text(
+                    disconnecting ? 'Disconnecting…' : 'Disconnect this device',
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFFF929C),
                     side: const BorderSide(color: Color(0xFF713847)),
@@ -410,9 +508,14 @@ class _PageEyebrow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-        text,
-        style: const TextStyle(color: Color(0xFF66BFC5), fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.8),
-      );
+    text,
+    style: const TextStyle(
+      color: Color(0xFF66BFC5),
+      fontSize: 9,
+      fontWeight: FontWeight.w900,
+      letterSpacing: 1.8,
+    ),
+  );
 }
 
 class _SectionHeading extends StatelessWidget {
@@ -422,13 +525,24 @@ class _SectionHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Color(0xFF8194B0))),
-          const SizedBox(height: 5),
-          Text(subtitle, style: const TextStyle(color: Color(0xFF9AAAC0), fontSize: 12)),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        title,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 1.5,
+          color: Color(0xFF8194B0),
+        ),
+      ),
+      const SizedBox(height: 5),
+      Text(
+        subtitle,
+        style: const TextStyle(color: Color(0xFF9AAAC0), fontSize: 12),
+      ),
+    ],
+  );
 }
 
 class _SurfaceCard extends StatelessWidget {
@@ -437,14 +551,14 @@ class _SurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: const Color(0xFF101A2A),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: const Color(0xFF293B56)),
-        ),
-        child: child,
-      );
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: const Color(0xFF101A2A),
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: const Color(0xFF293B56)),
+    ),
+    child: child,
+  );
 }
 
 class _StatePill extends StatelessWidget {
@@ -457,14 +571,30 @@ class _StatePill extends StatelessWidget {
     final color = positive ? const Color(0xFF58D7A3) : const Color(0xFFF0BA72);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-      decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(30)),
-      child: Text(label, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w900)),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(30),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 9,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
     );
   }
 }
 
 class _ToolCard extends StatelessWidget {
-  const _ToolCard({required this.icon, required this.title, required this.subtitle, required this.accent, required this.onTap});
+  const _ToolCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.onTap,
+  });
   final IconData icon;
   final String title;
   final String subtitle;
@@ -473,42 +603,61 @@ class _ToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: const Color(0xFF101A2A),
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          onTap: onTap,
+    color: const Color(0xFF101A2A),
+    borderRadius: BorderRadius.circular(18),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFF293B56)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(color: accent.withValues(alpha: .13), borderRadius: BorderRadius.circular(14)),
-                  child: Icon(icon, color: accent, size: 23),
-                ),
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                      const SizedBox(height: 4),
-                      Text(subtitle, style: const TextStyle(color: Color(0xFF879AB5), fontSize: 10)),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.arrow_forward_ios_rounded, color: Color(0xFF7185A1), size: 15),
-              ],
-            ),
-          ),
+          border: Border.all(color: const Color(0xFF293B56)),
         ),
-      );
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: .13),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(icon, color: accent, size: 23),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: Color(0xFF879AB5),
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: Color(0xFF7185A1),
+              size: 15,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _InfoBanner extends StatelessWidget {
@@ -518,49 +667,83 @@ class _InfoBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: const Color(0xFF14243A),
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: const Color(0xFF2B4567)),
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(
+      color: const Color(0xFF14243A),
+      borderRadius: BorderRadius.circular(15),
+      border: Border.all(color: const Color(0xFF2B4567)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: const Color(0xFF8AB0FF), size: 18),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(
+              color: Color(0xFFB3C2D8),
+              fontSize: 11,
+              height: 1.45,
+            ),
+          ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: const Color(0xFF8AB0FF), size: 18),
-            const SizedBox(width: 10),
-            Expanded(child: Text(text, style: const TextStyle(color: Color(0xFFB3C2D8), fontSize: 11, height: 1.45))),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 }
 
 class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({required this.title, required this.icon, required this.rows});
+  const _SettingsGroup({
+    required this.title,
+    required this.icon,
+    required this.rows,
+  });
   final String title;
   final IconData icon;
   final List<_SettingRowData> rows;
 
   @override
   Widget build(BuildContext context) => _SurfaceCard(
-        child: Column(
+    child: Column(
+      children: [
+        Row(
           children: [
-            Row(children: [Icon(icon, color: const Color(0xFF8FB1FF)), const SizedBox(width: 9), Text(title, style: const TextStyle(fontWeight: FontWeight.w800))]),
-            const SizedBox(height: 8),
-            ...rows.map((row) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(row.title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
-                      Text(row.subtitle, style: const TextStyle(fontSize: 10, color: Color(0xFF8194B0))),
-                      const SizedBox(width: 4),
-
-                    ],
-                  ),
-                )),
+            Icon(icon, color: const Color(0xFF8FB1FF)),
+            const SizedBox(width: 9),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
           ],
         ),
-      );
+        const SizedBox(height: 8),
+        ...rows.map(
+          (row) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    row.title,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  row.subtitle,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF8194B0),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _SettingRowData {
@@ -568,4 +751,3 @@ class _SettingRowData {
   final String title;
   final String subtitle;
 }
-
