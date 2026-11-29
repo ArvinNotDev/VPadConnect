@@ -42,4 +42,47 @@ void main() {
       await input.dispose();
     });
   }
+
+  testWidgets('joystick drag does not scroll the gamepad page', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final frames = <Map<String, Object>>[];
+    final input = RemoteInputService(
+      PairedSession(
+        baseUri: Uri.parse('https://127.0.0.1:8765'),
+        token: 'test-token',
+        deviceName: 'Test phone',
+        fingerprint:
+            '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+        gamepadAvailable: true,
+      ),
+      onStateFrame: frames.add,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: GamepadView(input: input, gamepadAvailable: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final stick = find.byKey(const ValueKey('left-stick-stick-capture'));
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    final gesture = await tester.startGesture(tester.getRect(stick).center);
+    await gesture.moveBy(const Offset(0, -45));
+    await tester.pump(const Duration(milliseconds: 30));
+
+    expect(scrollable.position.pixels, 0);
+    expect(
+      (frames.last['joystick']! as Map<String, int>)['left_y'],
+      isNot(128),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
 }

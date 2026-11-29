@@ -7,6 +7,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../services/remote_input_service.dart';
 import '../core/motion_axis_mapper.dart';
 import '../core/display_motion_service.dart';
+import '../core/pointer_capture_gesture_recognizer.dart';
 
 class TouchpadView extends StatefulWidget {
   const TouchpadView({required this.input, this.active = true, super.key});
@@ -26,9 +27,9 @@ class _TouchpadViewState extends State<TouchpadView>
     sensitivity: 2.0,
   );
   final List<MotionRates> _calibrationSamples = [];
+  final Set<String> _pressedClickButtons = {};
 
   StreamSubscription<GyroscopeEvent>? _gyroSubscription;
-  Timer? _tapDragTimer;
   final Map<String, Timer> _clickReleaseTimers = {};
   DateTime? _lastTapAt;
   DateTime? _lastGyroscopeAt;
@@ -43,6 +44,7 @@ class _TouchpadViewState extends State<TouchpadView>
   bool _calibrating = false;
   bool _tapToClick = true;
   bool _reverseScroll = false;
+  bool _focusMode = false;
 
   double _scrollAccumulator = 0;
   double _sensitivity = 1.7;
@@ -98,7 +100,6 @@ class _TouchpadViewState extends State<TouchpadView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _gyroSubscription?.cancel();
-    _tapDragTimer?.cancel();
     for (final timer in _clickReleaseTimers.values) {
       timer.cancel();
     }
@@ -124,6 +125,10 @@ class _TouchpadViewState extends State<TouchpadView>
           (event.localPosition - _lastTapPosition!).distance <= 36;
 
       if (isSecondTap) {
+        _clickReleaseTimers.remove('left')?.cancel();
+        if (_pressedClickButtons.remove('left')) {
+          widget.input.setMouseButton('left', false);
+        }
         _tapDragPointer = event.pointer;
       } else {
         _lastTapAt = null;
@@ -132,8 +137,6 @@ class _TouchpadViewState extends State<TouchpadView>
       }
     } else {
       _gestureHadMultiple = true;
-      _tapDragTimer?.cancel();
-      _tapDragTimer = null;
       _tapDragPointer = null;
       final first = _active.values.first;
       _twoFingerTapCandidate =
@@ -150,23 +153,6 @@ class _TouchpadViewState extends State<TouchpadView>
     _active[event.pointer] = point;
     _gesturePoints.add(point);
     widget.input.setMode('mouse');
-
-    if (_tapDragPointer == event.pointer && _active.length == 1) {
-      final pointer = event.pointer;
-      _tapDragTimer = Timer(const Duration(milliseconds: 150), () {
-        if (!mounted ||
-            _tapDragPointer != pointer ||
-            _active.length != 1 ||
-            !_active.containsKey(pointer)) {
-          return;
-        }
-        _draggingPointer = pointer;
-        _tapDragPointer = null;
-        _lastTapAt = null;
-        _clickReleaseTimers.remove('left')?.cancel();
-        widget.input.setMouseButton('left', true);
-      });
-    }
   }
 
   @visibleForTesting
@@ -202,7 +188,7 @@ class _TouchpadViewState extends State<TouchpadView>
 
     if (_active.length >= 2) {
       _gestureHadMultiple = true;
-      if ((event.localPosition - point.start).distance > 1) {
+      if ((event.localPosition - point.start).distance > 8) {
         _twoFingerTapCandidate = false;
       }
       if (!_twoFingerTapCandidate) {
@@ -233,11 +219,15 @@ class _TouchpadViewState extends State<TouchpadView>
 
     if (_tapDragPointer == event.pointer) {
       if (!point.moved) return;
-      _tapDragTimer?.cancel();
-      _tapDragTimer = null;
       _tapDragPointer = null;
       _lastTapAt = null;
       _lastTapPosition = null;
+      _draggingPointer = event.pointer;
+      _clickReleaseTimers.remove('left')?.cancel();
+      _pressedClickButtons.add('left');
+      widget.input.setMouseButton('left', true);
+      widget.input.moveMouse(delta.dx * _sensitivity, delta.dy * _sensitivity);
+      return;
     }
 
     widget.input.moveMouse(delta.dx * _sensitivity, delta.dy * _sensitivity);
@@ -255,15 +245,10 @@ class _TouchpadViewState extends State<TouchpadView>
       _draggingPointer = null;
       widget.input.setMouseButton('left', false);
       _tapDragPointer = null;
-      _tapDragTimer?.cancel();
-      _tapDragTimer = null;
       _lastTapAt = null;
     }
 
     if (_active.isNotEmpty) return;
-
-    _tapDragTimer?.cancel();
-    _tapDragTimer = null;
 
     if (_gestureHadMultiple) {
       final validTwoFingerTap =
@@ -310,13 +295,17 @@ class _TouchpadViewState extends State<TouchpadView>
 
   void _pointerCancel(PointerCancelEvent event) {
     if (!_active.containsKey(event.pointer)) return;
-    _active.remove(event.pointer);
-    if (_draggingPointer == event.pointer) {
-      _draggingPointer = null;
+    _active.clear();
+    if (_draggingPointer != null || _pressedClickButtons.contains('left')) {
+      _pressedClickButtons.remove('left');
+      _clickReleaseTimers.remove('left')?.cancel();
       widget.input.setMouseButton('left', false);
     }
-    _tapDragTimer?.cancel();
-    _tapDragTimer = null;
+    for (final button in _pressedClickButtons.toList(growable: false)) {
+      _clickReleaseTimers.remove(button)?.cancel();
+      widget.input.setMouseButton(button, false);
+    }
+    _pressedClickButtons.clear();
     _tapDragPointer = null;
     _lastTapAt = null;
     _lastTapPosition = null;
@@ -335,12 +324,11 @@ class _TouchpadViewState extends State<TouchpadView>
   }
 
   void _releaseGestureState() {
-    _tapDragTimer?.cancel();
-    _tapDragTimer = null;
     for (final timer in _clickReleaseTimers.values) {
       timer.cancel();
     }
     _clickReleaseTimers.clear();
+    _pressedClickButtons.clear();
     _active.clear();
     _resetGestureTracking();
     widget.input.setMouseButton('left', false);
@@ -353,9 +341,16 @@ class _TouchpadViewState extends State<TouchpadView>
       widget.input.setMouseButton('left', false);
     }
     _clickReleaseTimers.remove(button)?.cancel();
+    if (_pressedClickButtons.remove(button)) {
+      // Separate rapid taps with an explicit up edge so a double click cannot
+      // collapse into one long button hold in the current state snapshot.
+      widget.input.setMouseButton(button, false);
+    }
+    _pressedClickButtons.add(button);
     widget.input.setMouseButton(button, true);
     _clickReleaseTimers[button] = Timer(const Duration(milliseconds: 100), () {
       _clickReleaseTimers.remove(button);
+      _pressedClickButtons.remove(button);
       widget.input.setMouseButton(button, false);
     });
   }
@@ -474,214 +469,260 @@ class _TouchpadViewState extends State<TouchpadView>
 
   @override
   Widget build(BuildContext context) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
       children: [
-        const _Eyebrow('POINTER CONTROL'),
-        const SizedBox(height: 5),
-        const Text(
-          'Touchpad',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+        Row(
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _Eyebrow('POINTER CONTROL'),
+                  SizedBox(height: 5),
+                  Text(
+                    'Touchpad',
+                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+                  ),
+                ],
+              ),
+            ),
+            IconButton.filledTonal(
+              tooltip: _focusMode ? 'Exit touchpad focus' : 'Touchpad focus',
+              onPressed: () => setState(() => _focusMode = !_focusMode),
+              icon: Icon(
+                _focusMode
+                    ? Icons.close_fullscreen_rounded
+                    : Icons.open_in_full_rounded,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 5),
-        const Text(
-          'Laptop-style gestures for precise desktop control.',
-          style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
-        ),
+        if (!_focusMode) ...[
+          const SizedBox(height: 5),
+          const Text(
+            'Laptop-style gestures for precise desktop control.',
+            style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 16),
         Container(
-          height: 260,
+          height: _focusMode ? (screenHeight * .58).clamp(300.0, 700.0) : 260,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: const Color(0xFF0C1625),
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: const Color(0xFF2B405D)),
           ),
-          child: Listener(
+          child: RawGestureDetector(
             key: const ValueKey('touchpad-surface'),
             behavior: HitTestBehavior.opaque,
-            onPointerDown: _pointerDown,
-            onPointerMove: _pointerMove,
-            onPointerUp: _pointerUp,
-            onPointerCancel: _pointerCancel,
-            child: Stack(
-              children: [
-                const Positioned.fill(
-                  child: CustomPaint(painter: _TouchGridPainter()),
-                ),
-                Center(
-                  child: IgnorePointer(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _airMouseEnabled
-                              ? Icons.explore_rounded
-                              : Icons.touch_app_rounded,
-                          color: const Color(0xFF7295BD),
-                          size: 38,
-                        ),
-                        const SizedBox(height: 9),
-                        Text(
-                          _airMouseEnabled
-                              ? 'AIR MOUSE ACTIVE'
-                              : 'TOUCH SURFACE',
-                          style: const TextStyle(
-                            color: Color(0xFF7188A7),
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.5,
-                            fontSize: 10,
+            gestures: {
+              PointerCaptureGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    PointerCaptureGestureRecognizer
+                  >(PointerCaptureGestureRecognizer.new, (recognizer) {}),
+            },
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _pointerDown,
+              onPointerMove: _pointerMove,
+              onPointerUp: _pointerUp,
+              onPointerCancel: _pointerCancel,
+              child: Stack(
+                children: [
+                  const Positioned.fill(
+                    child: CustomPaint(painter: _TouchGridPainter()),
+                  ),
+                  Center(
+                    child: IgnorePointer(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _airMouseEnabled
+                                ? Icons.explore_rounded
+                                : Icons.touch_app_rounded,
+                            color: const Color(0xFF7295BD),
+                            size: 38,
                           ),
-                        ),
-                        const SizedBox(height: 5),
-                        const Text(
-                          'One finger: move · Two fingers: scroll · Two-finger tap: right-click',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Color(0xFF7188A7),
-                            fontSize: 10,
+                          const SizedBox(height: 9),
+                          Text(
+                            _airMouseEnabled
+                                ? 'AIR MOUSE ACTIVE'
+                                : 'TOUCH SURFACE',
+                            style: const TextStyle(
+                              color: Color(0xFF7188A7),
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.5,
+                              fontSize: 10,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        const Text(
-                          'Double-tap and hold to drag',
-                          style: TextStyle(
-                            color: Color(0xFF7188A7),
-                            fontSize: 10,
+                          const SizedBox(height: 5),
+                          const Text(
+                            'One finger: move · Two fingers: scroll · Two-finger tap: right-click',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF7188A7),
+                              fontSize: 10,
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 3),
+                          const Text(
+                            'Double-tap and hold to drag',
+                            style: TextStyle(
+                              color: Color(0xFF7188A7),
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_focusMode) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: TextButton.icon(
+              onPressed: () => setState(() => _focusMode = false),
+              icon: const Icon(Icons.close_fullscreen_rounded, size: 18),
+              label: const Text('Exit focus'),
+            ),
+          ),
+        ] else ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _MouseButton(
+                  label: 'Left click',
+                  icon: Icons.mouse_rounded,
+                  onTap: () => _click('left'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MouseButton(
+                  label: 'Right click',
+                  icon: Icons.more_horiz_rounded,
+                  onTap: () => _click('right'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MouseButton(
+                  label: 'Middle',
+                  icon: Icons.circle_outlined,
+                  onTap: () => _click('middle'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _SettingsCard(
+            title: 'Air Mouse',
+            subtitle:
+                'Low-latency gyro tracking with screen-rotation-aware axes.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: widget.active ? _toggleAirMouse : null,
+                        icon: Icon(
+                          _airMouseEnabled
+                              ? Icons.pause_rounded
+                              : Icons.motion_photos_on_rounded,
+                        ),
+                        label: Text(
+                          _airMouseEnabled
+                              ? 'Disable Air Mouse'
+                              : 'Enable Air Mouse',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: _airMouseEnabled ? _calibrateAirMouse : null,
+                      child: const Text('Calibrate'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _airStatus,
+                  style: const TextStyle(
+                    color: Color(0xFF94A5BE),
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _ValueSlider(
+                  label: 'Air Mouse sensitivity',
+                  value: _airSensitivity,
+                  min: .5,
+                  max: 5,
+                  onChanged: (value) {
+                    _airSensitivity = value;
+                    _airMouseProcessor.sensitivity = value;
+                    setState(() {});
+                  },
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _MouseButton(
-                label: 'Left click',
-                icon: Icons.mouse_rounded,
-                onTap: () => _click('left'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _MouseButton(
-                label: 'Right click',
-                icon: Icons.more_horiz_rounded,
-                onTap: () => _click('right'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _MouseButton(
-                label: 'Middle',
-                icon: Icons.circle_outlined,
-                onTap: () => _click('middle'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        _SettingsCard(
-          title: 'Air Mouse',
-          subtitle:
-              'Low-latency gyro tracking with screen-rotation-aware axes.',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: widget.active ? _toggleAirMouse : null,
-                      icon: Icon(
-                        _airMouseEnabled
-                            ? Icons.pause_rounded
-                            : Icons.motion_photos_on_rounded,
-                      ),
-                      label: Text(
-                        _airMouseEnabled
-                            ? 'Disable Air Mouse'
-                            : 'Enable Air Mouse',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: _airMouseEnabled ? _calibrateAirMouse : null,
-                    child: const Text('Calibrate'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _airStatus,
-                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 11),
-              ),
-              const SizedBox(height: 8),
-              _ValueSlider(
-                label: 'Air Mouse sensitivity',
-                value: _airSensitivity,
-                min: .5,
-                max: 5,
-                onChanged: (value) {
-                  _airSensitivity = value;
-                  _airMouseProcessor.sensitivity = value;
-                  setState(() {});
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _SettingsCard(
-          title: 'Touchpad preferences',
-          subtitle: 'Adjust pointer speed and scrolling behavior.',
-          child: Column(
-            children: [
-              _ValueSlider(
-                label: 'Pointer sensitivity',
-                value: _sensitivity,
-                min: .5,
-                max: 4,
-                onChanged: (value) => setState(() => _sensitivity = value),
-              ),
-              _ValueSlider(
-                label: 'Scroll sensitivity',
-                value: _scrollSensitivity,
-                min: .5,
-                max: 3,
-                onChanged: (value) =>
-                    setState(() => _scrollSensitivity = value),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _tapToClick,
-                onChanged: (value) => setState(() => _tapToClick = value),
-                title: const Text(
-                  'Tap to click',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          const SizedBox(height: 12),
+          _SettingsCard(
+            title: 'Touchpad preferences',
+            subtitle: 'Adjust pointer speed and scrolling behavior.',
+            child: Column(
+              children: [
+                _ValueSlider(
+                  label: 'Pointer sensitivity',
+                  value: _sensitivity,
+                  min: .5,
+                  max: 4,
+                  onChanged: (value) => setState(() => _sensitivity = value),
                 ),
-                activeThumbColor: const Color(0xFF6B96FF),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _reverseScroll,
-                onChanged: (value) => setState(() => _reverseScroll = value),
-                title: const Text(
-                  'Reverse scrolling',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                _ValueSlider(
+                  label: 'Scroll sensitivity',
+                  value: _scrollSensitivity,
+                  min: .5,
+                  max: 3,
+                  onChanged: (value) =>
+                      setState(() => _scrollSensitivity = value),
                 ),
-                activeThumbColor: const Color(0xFF6B96FF),
-              ),
-            ],
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _tapToClick,
+                  onChanged: (value) => setState(() => _tapToClick = value),
+                  title: const Text(
+                    'Tap to click',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  activeThumbColor: const Color(0xFF6B96FF),
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _reverseScroll,
+                  onChanged: (value) => setState(() => _reverseScroll = value),
+                  title: const Text(
+                    'Reverse scrolling',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  activeThumbColor: const Color(0xFF6B96FF),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ],
     );
   }

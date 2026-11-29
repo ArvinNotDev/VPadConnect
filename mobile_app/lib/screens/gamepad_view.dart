@@ -8,6 +8,7 @@ import '../services/remote_input_service.dart';
 import '../core/motion_axis_mapper.dart';
 import '../core/display_motion_service.dart';
 import '../core/trigger_value.dart';
+import '../core/pointer_capture_gesture_recognizer.dart';
 
 class GamepadView extends StatefulWidget {
   const GamepadView({
@@ -988,55 +989,66 @@ class _AnalogStickState extends State<_AnalogStick> {
         SizedBox(
           width: widget.size,
           height: widget.size,
-          child: Listener(
-            key: _stickSurfaceKey,
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (event) {
-              if (_pointer != null) return;
-              _pointer = event.pointer;
-              _update(event);
+          child: RawGestureDetector(
+            key: ValueKey(
+              '${widget.label.toLowerCase().replaceAll(' ', '-')}-stick-capture',
+            ),
+            gestures: {
+              PointerCaptureGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    PointerCaptureGestureRecognizer
+                  >(PointerCaptureGestureRecognizer.new, (recognizer) {}),
             },
-            onPointerMove: (event) {
-              if (_pointer == event.pointer) _update(event);
-            },
-            onPointerUp: _release,
-            onPointerCancel: _release,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFF0A1320),
-                border: Border.all(color: const Color(0xFF3C567A), width: 2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x55000000),
-                    blurRadius: 14,
-                    offset: Offset(0, 5),
-                  ),
-                ],
-              ),
-              child: Align(
-                alignment: Alignment(_x * .68, _y * .68),
-                child: Container(
-                  width: widget.size * .34,
-                  height: widget.size * .34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF789BC9), Color(0xFF293E5F)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+            child: Listener(
+              key: _stickSurfaceKey,
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (event) {
+                if (_pointer != null) return;
+                _pointer = event.pointer;
+                _update(event);
+              },
+              onPointerMove: (event) {
+                if (_pointer == event.pointer) _update(event);
+              },
+              onPointerUp: _release,
+              onPointerCancel: _release,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF0A1320),
+                  border: Border.all(color: const Color(0xFF3C567A), width: 2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x55000000),
+                      blurRadius: 14,
+                      offset: Offset(0, 5),
                     ),
-                    border: Border.all(
-                      color: const Color(0xFF9DB9E4),
-                      width: 1.2,
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x88000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 4),
+                  ],
+                ),
+                child: Align(
+                  alignment: Alignment(_x * .68, _y * .68),
+                  child: Container(
+                    width: widget.size * .34,
+                    height: widget.size * .34,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF789BC9), Color(0xFF293E5F)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
-                    ],
+                      border: Border.all(
+                        color: const Color(0xFF9DB9E4),
+                        width: 1.2,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x88000000),
+                          blurRadius: 10,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

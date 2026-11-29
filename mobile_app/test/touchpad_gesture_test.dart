@@ -58,6 +58,33 @@ void main() {
     await input.dispose();
   });
 
+  testWidgets('second tap does not click until it is released', (tester) async {
+    await mountSurface(tester);
+    const location = Offset(100, 100);
+    gestureState.dispatchTestPointerDown(1, location);
+    gestureState.dispatchTestPointerUp(1, location);
+    await tester.pump(const Duration(milliseconds: 110));
+    final pressesBeforeSecondTap = frames
+        .where((frame) => mouse(frame)['left'] == 1)
+        .length;
+
+    gestureState.dispatchTestPointerDown(2, location);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(
+      frames.where((frame) => mouse(frame)['left'] == 1).length,
+      pressesBeforeSecondTap,
+    );
+    gestureState.dispatchTestPointerUp(2, location);
+    await tester.pump();
+    expect(
+      frames.where((frame) => mouse(frame)['left'] == 1).length,
+      greaterThan(pressesBeforeSecondTap),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
   testWidgets('two-finger tap sends right click without left click', (
     tester,
   ) async {
@@ -113,14 +140,66 @@ void main() {
     await tester.pump(const Duration(milliseconds: 30));
 
     gestureState.dispatchTestPointerDown(2, location);
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(mouse(frames.last)['left'], 1);
+    await tester.pump(const Duration(milliseconds: 40));
     gestureState.dispatchTestPointerMove(2, location + const Offset(12, 0));
+    expect(mouse(frames.last)['left'], 1);
     await tester.pump(const Duration(milliseconds: 20));
     expect(frames.any((frame) => mouse(frame)['dx'] != 0), isTrue);
     gestureState.dispatchTestPointerCancel(2, location + const Offset(12, 0));
     await tester.pump();
     expect(mouse(frames.last)['left'], 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('touchpad captures drags so the parent page does not scroll', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    final scrollable = tester.state<ScrollableState>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('touchpad-surface')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    final surface = tester.getRect(
+      find.byKey(const ValueKey('touchpad-surface')),
+    );
+    final gesture = await tester.startGesture(surface.center);
+    await gesture.moveBy(const Offset(0, -100));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(scrollable.position.pixels, 0);
+    expect(frames.any((frame) => mouse(frame)['dy'] != 0), isTrue);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('focus mode enlarges the pad and keeps a clear exit control', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    final before = tester.getSize(
+      find.byKey(const ValueKey('touchpad-surface')),
+    );
+    await tester.tap(find.byTooltip('Touchpad focus'));
+    await tester.pumpAndSettle();
+    final focused = tester.getSize(
+      find.byKey(const ValueKey('touchpad-surface')),
+    );
+
+    expect(focused.height, greaterThan(before.height));
+    expect(find.text('Touchpad preferences'), findsNothing);
+    expect(find.text('Exit focus'), findsOneWidget);
+    await tester.tap(find.byTooltip('Exit touchpad focus'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Touchpad focus'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();

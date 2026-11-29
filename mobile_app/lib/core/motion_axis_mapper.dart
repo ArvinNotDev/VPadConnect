@@ -39,9 +39,10 @@ class MotionDelta {
 /// Converts Android's device-coordinate sensors into the logical axes used by
 /// the Web Companion.
 ///
-/// Android GyroscopeEvent values are radians/second. The Web Companion uses
-/// DeviceMotion rotationRate.alpha (device Z) and rotationRate.gamma (device Y)
-/// in degrees/second. The browser mapping is then rotated with the display.
+/// Android GyroscopeEvent values are radians/second. The Web Companion applies
+/// its logical alpha/gamma convention before display rotation. This native
+/// mapper transforms Android device axes Z and X into the logical pointer
+/// frame, then applies the physical display rotation.
 class MotionAxisMapper {
   MotionAxisMapper._();
 
@@ -52,14 +53,23 @@ class MotionAxisMapper {
     required DisplayQuarterTurn rotation,
   }) {
     const radiansToDegrees = 180.0 / math.pi;
-    final alpha = z * radiansToDegrees;
-    final gamma = y * radiansToDegrees;
+    final horizontalRate = -z * radiansToDegrees;
+    final verticalRate = -x * radiansToDegrees;
 
     return switch (rotation) {
-      DisplayQuarterTurn.rotation0 => MotionRates(-gamma, -alpha),
-      DisplayQuarterTurn.rotation90 => MotionRates(-alpha, gamma),
-      DisplayQuarterTurn.rotation180 => MotionRates(gamma, alpha),
-      DisplayQuarterTurn.rotation270 => MotionRates(alpha, -gamma),
+      DisplayQuarterTurn.rotation0 => MotionRates(horizontalRate, verticalRate),
+      DisplayQuarterTurn.rotation90 => MotionRates(
+        verticalRate,
+        -horizontalRate,
+      ),
+      DisplayQuarterTurn.rotation180 => MotionRates(
+        -horizontalRate,
+        -verticalRate,
+      ),
+      DisplayQuarterTurn.rotation270 => MotionRates(
+        -verticalRate,
+        horizontalRate,
+      ),
     };
   }
 
@@ -77,9 +87,9 @@ class MotionAxisMapper {
   }) {
     final horizontalGravity = switch (rotation) {
       DisplayQuarterTurn.rotation0 => x,
-      DisplayQuarterTurn.rotation90 => y,
+      DisplayQuarterTurn.rotation90 => -y,
       DisplayQuarterTurn.rotation180 => -x,
-      DisplayQuarterTurn.rotation270 => -y,
+      DisplayQuarterTurn.rotation270 => y,
     };
     return math.atan2(
       horizontalGravity,
