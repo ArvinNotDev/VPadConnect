@@ -1,6 +1,7 @@
 name: Flutter Mobile Companion
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feat/flutter-mobile-companion
