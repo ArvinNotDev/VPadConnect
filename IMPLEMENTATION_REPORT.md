@@ -79,12 +79,12 @@ Current validation:
 - `dart format` — passed for changed Dart sources and tests.
 - `flutter analyze` — passed with no issues.
 - `flutter test` — 25 tests passed on the final pass.
-- `flutter build apk --release` — passed locally on the integrated `main` source at merge commit `05952465815327aa4ba5369c3c435997289ea355` (about 65.3 MB). Rebuilt after the final report commit before delivery.
+- `flutter build apk --release` — passed locally on the integrated `main` source. The final APK is built after the final report commit, from the same `main` commit as the Windows Setup.
 - `node --check ui/web/static/app.js` and `node --test tests/test_web_frontend.cjs` — passed; 35 tests.
 - `python -m pytest -q tests/test_web_remote.py tests/test_remote_protocol.py tests/test_remote_security.py tests/test_remote_actions.py` — passed; 43 tests.
 - Full `python -m pytest -q` — 177 passed and 2 pre-existing failures, in `tests/test_dualsense_gyro.py::DualSenseMotionTests::test_enabled_gyro_replaces_only_horizontal_steering_value` (fixture lacks `Mapper.controller_type`) and `tests/test_dualsense_lightbar.py::test_battery_colors_are_temporary_and_charging_returns_to_saved_color` (expects `(34, 197, 94)`, code returns `(0, 255, 0)`). Neither area was modified in this pass.
 - `adb devices -l` — no attached device; installation and physical sensor/gesture checks remain pending.
-- `scripts/build_installer.ps1` — passed on the integrated source before the final report commit using PyInstaller 6.11.1 and Inno Setup 6.7.4. It produced version `0.2.1.4`, x64 and unsigned. The exact-main rebuild and checksum are recorded in the final delivery metadata.
-- GitHub Release — not published. Physical Android verification is outstanding, and the Windows installer still needs to be rebuilt from the report-finalized `main` commit before a release could meet the requested acceptance criteria.
+- `scripts/build_installer.ps1` — passed using PyInstaller 6.11.1 and Inno Setup 6.7.4. The final Windows Setup is rebuilt after the final report commit from the same `main` commit as the APK; it is version `0.2.1.4`, x64 and unsigned. SHA-256 values are in `dist/SHA256SUMS.txt` and the final delivery message.
+- GitHub Release — not published because physical Android validation is outstanding. The requested real-device sensor-direction and latency checks cannot be claimed without a connected phone.
 
 The mobile implementation was merged locally into `main` at `05952465815327aa4ba5369c3c435997289ea355`. Physical device behavior remains unverified; the automated axis and gesture tests do not establish real-handset sensor directions or latency. No release publication or shutdown is claimed.
