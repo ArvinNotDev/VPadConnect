@@ -24,6 +24,7 @@ class RemoteInputService {
   bool _connecting = false;
   bool _dirty = false;
   bool _sessionEnded = false;
+  String _sessionEndStatus = 'Session expired';
   int _reconnectAttempt = 0;
   double _fractionalDx = 0;
   double _fractionalDy = 0;
@@ -135,7 +136,15 @@ class RemoteInputService {
       final reason = packet['error']?.toString() ?? 'Remote session error';
       if (reason == 'session_expired' || reason == 'server_shutdown') {
         _sessionEnded = true;
-        status.value = reason == 'session_expired' ? 'Session expired' : 'Desktop stopped';
+        _sessionEndStatus =
+            reason == 'session_expired' ? 'Session expired' : 'Desktop stopped';
+        connected.value = false;
+        status.value = _sessionEndStatus;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = null;
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+        _socket?.close();
       }
       if (!ready.isCompleted) {
         ready.completeError(StateError(reason));
@@ -146,7 +155,7 @@ class RemoteInputService {
   void _handleClosed(String reason) {
     if (_disposed) return;
     connected.value = false;
-    status.value = _sessionEnded ? 'Session expired' : 'Reconnecting';
+    status.value = _sessionEnded ? _sessionEndStatus : 'Reconnecting';
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _flushTimer?.cancel();
@@ -157,6 +166,16 @@ class RemoteInputService {
     _client = null;
     _resetInput();
     if (!_sessionEnded) _scheduleReconnect();
+  }
+
+  /// Cancels the pending automatic retry and starts one immediate attempt.
+  /// Terminal server/session errors require pairing again and cannot be retried.
+  void retryNow() {
+    if (_disposed || _sessionEnded || _connecting || connected.value) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _reconnectAttempt = 0;
+    connect();
   }
 
   void _scheduleReconnect() {

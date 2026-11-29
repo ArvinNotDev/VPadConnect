@@ -199,10 +199,28 @@ class _ConnectionHeader extends StatelessWidget {
           ),
           ValueListenableBuilder<String>(
             valueListenable: input.status,
-            builder: (context, value, _) => _StatePill(
-              label: value.toUpperCase(),
-              positive: value == 'Connected',
-            ),
+            builder: (context, value, _) {
+              final terminal =
+                  value == 'Session expired' || value == 'Desktop stopped';
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _StatePill(
+                    label: value.toUpperCase(),
+                    positive: value == 'Connected',
+                  ),
+                  if (!input.connected.value &&
+                      !terminal &&
+                      value != 'Connecting')
+                    IconButton(
+                      tooltip: 'Retry connection now',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: input.retryNow,
+                      icon: const Icon(Icons.refresh_rounded, size: 19),
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ),
