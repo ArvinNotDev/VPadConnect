@@ -61,7 +61,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     gestureState.dispatchTestPointerUp(1, location);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump(const Duration(milliseconds: 560));
 
     expect(frames.where((frame) => mouse(frame)['left'] == 1), hasLength(1));
     expect(mouse(frames.last)['left'], 0);
@@ -111,6 +111,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 110));
 
     expect(leftPressTransitions(), 2);
+    await tester.pump(const Duration(milliseconds: 110));
     expect(mouse(frames.last)['left'], 0);
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
@@ -185,7 +186,31 @@ void main() {
     await input.dispose();
   });
 
-  testWidgets('moving during a quick second tap cancels drag candidacy', (
+  testWidgets('held second tap does not produce a double click', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    const location = Offset(100, 100);
+    gestureState.dispatchTestPointerDown(1, location);
+    gestureState.dispatchTestPointerUp(1, location);
+    await tester.pump(const Duration(milliseconds: 40));
+
+    gestureState.dispatchTestPointerDown(2, location);
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(leftPressTransitions(), 1);
+    expect(mouse(frames.last)['left'], 1);
+
+    gestureState.dispatchTestPointerUp(2, location);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(leftPressTransitions(), 1);
+    expect(mouse(frames.last)['left'], 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('moving second tap starts one drag without extra click', (
     tester,
   ) async {
     await mountSurface(tester);
@@ -198,11 +223,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 40));
     gestureState.dispatchTestPointerMove(2, location + const Offset(12, 0));
     await tester.pump(const Duration(milliseconds: 20));
-    expect(leftPressTransitions(), pressesAfterFirstTap);
+    expect(leftPressTransitions(), pressesAfterFirstTap + 1);
     expect(frames.any((frame) => mouse(frame)['dx'] != 0), isTrue);
     gestureState.dispatchTestPointerUp(2, location + const Offset(12, 0));
     await tester.pump(const Duration(milliseconds: 120));
 
+    expect(leftPressTransitions(), 1);
     expect(mouse(frames.last)['left'], 0);
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
