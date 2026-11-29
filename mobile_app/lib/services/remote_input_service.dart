@@ -5,23 +5,30 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/motion_axis_mapper.dart';
 import 'pairing_service.dart';
 
 class RemoteInputService {
-  RemoteInputService(this.session);
+  RemoteInputService(this.session, {@visibleForTesting this.onStateFrame});
 
   final PairedSession session;
+  @visibleForTesting
+  final void Function(Map<String, Object> state)? onStateFrame;
   final ValueNotifier<String> status = ValueNotifier<String>('Connecting');
   final ValueNotifier<bool> connected = ValueNotifier<bool>(false);
 
   WebSocket? _socket;
   HttpClient? _client;
+  HttpClient? _fallbackClient;
   StreamSubscription<dynamic>? _subscription;
   Timer? _flushTimer;
+  Timer? _fallbackTimer;
+  Timer? _stableConnectionTimer;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
   bool _disposed = false;
   bool _connecting = false;
+  bool _fallbackSending = false;
   bool _dirty = false;
   bool _sessionEnded = false;
   String _sessionEndStatus = 'Session expired';
@@ -29,34 +36,50 @@ class RemoteInputService {
   double _fractionalDx = 0;
   double _fractionalDy = 0;
   DateTime _lastPong = DateTime.now();
+  DateTime? _lastFallbackSend;
   String _mode = 'gamepad';
 
   final Map<String, int> _buttons = {
     for (final key in const [
-      'A', 'B', 'X', 'Y', 'LB', 'RB', 'BACK', 'START', 'GUIDE',
-      'L3', 'R3', 'DPAD_UP', 'DPAD_DOWN', 'DPAD_LEFT', 'DPAD_RIGHT',
-    ]) key: 0,
+      'A',
+      'B',
+      'X',
+      'Y',
+      'LB',
+      'RB',
+      'BACK',
+      'START',
+      'GUIDE',
+      'L3',
+      'R3',
+      'DPAD_UP',
+      'DPAD_DOWN',
+      'DPAD_LEFT',
+      'DPAD_RIGHT',
+    ])
+      key: 0,
   };
   final Map<String, int> _analog = {'L2': 0, 'R2': 0};
   final Map<String, int> _joystick = {
-    'left_x': 128, 'left_y': 128, 'right_x': 128, 'right_y': 128,
+    'left_x': 128,
+    'left_y': 128,
+    'right_x': 128,
+    'right_y': 128,
   };
   final Map<String, int> _mouse = {
-    'dx': 0, 'dy': 0, 'scroll': 0, 'left': 0, 'right': 0, 'middle': 0,
+    'dx': 0,
+    'dy': 0,
+    'scroll': 0,
+    'left': 0,
+    'right': 0,
+    'middle': 0,
   };
 
   Future<void> connect() async {
     if (_disposed || _sessionEnded || _connecting || connected.value) return;
     _connecting = true;
     status.value = 'Connecting';
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 6)
-      ..idleTimeout = const Duration(seconds: 0);
-    final fingerprint = session.fingerprint;
-    client.badCertificateCallback = (certificate, host, port) {
-      final actual = sha256.convert(certificate.der).toString();
-      return _normalize(actual) == _normalize(fingerprint);
-    };
+    final client = _newPinnedClient(const Duration(seconds: 6));
     _client = client;
 
     try {
@@ -83,12 +106,19 @@ class RemoteInputService {
           _handleMessage(message, ready);
         },
         onError: (Object error) {
+          if (!identical(_socket, socket)) return;
           if (!ready.isCompleted) {
             ready.completeError(error);
           }
           _handleClosed(error.toString());
         },
-        onDone: () => _handleClosed('Connection closed'),
+        onDone: () {
+          if (!identical(_socket, socket)) return;
+          if (!ready.isCompleted) {
+            ready.completeError(StateError('Connection closed before ready'));
+          }
+          _handleClosed('Connection closed');
+        },
         cancelOnError: true,
       );
 
@@ -96,9 +126,12 @@ class RemoteInputService {
       await ready.future.timeout(const Duration(seconds: 6));
       if (_disposed) return;
 
-      _reconnectAttempt = 0;
       connected.value = true;
       status.value = 'Connected';
+      _stableConnectionTimer?.cancel();
+      _stableConnectionTimer = Timer(const Duration(seconds: 15), () {
+        _reconnectAttempt = 0;
+      });
       _lastPong = DateTime.now();
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -136,14 +169,18 @@ class RemoteInputService {
       final reason = packet['error']?.toString() ?? 'Remote session error';
       if (reason == 'session_expired' || reason == 'server_shutdown') {
         _sessionEnded = true;
-        _sessionEndStatus =
-            reason == 'session_expired' ? 'Session expired' : 'Desktop stopped';
+        _sessionEndStatus = reason == 'session_expired'
+            ? 'Session expired'
+            : 'Desktop stopped';
         connected.value = false;
         status.value = _sessionEndStatus;
         _reconnectTimer?.cancel();
         _reconnectTimer = null;
         _heartbeatTimer?.cancel();
         _heartbeatTimer = null;
+        _stableConnectionTimer?.cancel();
+        _stableConnectionTimer = null;
+        _fallbackTimer?.cancel();
         _socket?.close();
       }
       if (!ready.isCompleted) {
@@ -160,6 +197,8 @@ class RemoteInputService {
     _heartbeatTimer = null;
     _flushTimer?.cancel();
     _flushTimer = null;
+    _stableConnectionTimer?.cancel();
+    _stableConnectionTimer = null;
     _subscription = null;
     _socket = null;
     _client?.close(force: true);
@@ -226,8 +265,8 @@ class RemoteInputService {
   void setStick(String stick, double x, double y) {
     if (stick != 'left' && stick != 'right') return;
     _mode = 'gamepad';
-    _joystick['${stick}_x'] = (128 + x.clamp(-1.0, 1.0) * 127).round().clamp(0, 255).toInt();
-    _joystick['${stick}_y'] = (128 + y.clamp(-1.0, 1.0) * 127).round().clamp(0, 255).toInt();
+    _joystick['${stick}_x'] = MotionAxisMapper.toGamepadAxisByte(x);
+    _joystick['${stick}_y'] = MotionAxisMapper.toGamepadAxisByte(y);
     _scheduleFlush();
   }
 
@@ -305,14 +344,16 @@ class RemoteInputService {
   void _flush() {
     _flushTimer = null;
     final socket = _socket;
-    if (!_dirty || socket == null || socket.readyState != WebSocket.open) return;
-    final payload = {
-      'mode': _mode,
-      'buttons': Map<String, int>.from(_buttons),
-      'analog': Map<String, int>.from(_analog),
-      'joystick': Map<String, int>.from(_joystick),
-      'mouse': Map<String, int>.from(_mouse),
-    };
+    if (!_dirty) return;
+    if (socket == null || socket.readyState != WebSocket.open) {
+      if (onStateFrame != null) {
+        _emitTestStateFrame();
+        return;
+      }
+      _scheduleHttpFallback();
+      return;
+    }
+    final payload = _stateSnapshot();
 
     // Consume relative movement only after the state frame was accepted by
     // the WebSocket sink. Never replay stale motion after a failed send.
@@ -328,6 +369,124 @@ class RemoteInputService {
     }
   }
 
+  void _emitTestStateFrame() {
+    final payload = _stateSnapshot();
+    try {
+      onStateFrame?.call(payload);
+      _mouse['dx'] = 0;
+      _mouse['dy'] = 0;
+      _mouse['scroll'] = 0;
+      _dirty = false;
+    } catch (_) {
+      _dirty = true;
+    }
+  }
+
+  /// Matches the Web Companion's HTTP fallback. One request may be in flight
+  /// at a time and the client sends at most 20 snapshots per second.
+  void _scheduleHttpFallback() {
+    if (_disposed ||
+        _sessionEnded ||
+        !_dirty ||
+        _fallbackSending ||
+        _fallbackTimer != null) {
+      return;
+    }
+    final lastSend = _lastFallbackSend;
+    final elapsed = lastSend == null
+        ? const Duration(milliseconds: 50)
+        : DateTime.now().difference(lastSend);
+    final wait = elapsed >= const Duration(milliseconds: 50)
+        ? Duration.zero
+        : const Duration(milliseconds: 50) - elapsed;
+    _fallbackTimer = Timer(wait, _sendHttpFallback);
+  }
+
+  Future<void> _sendHttpFallback() async {
+    _fallbackTimer = null;
+    if (_disposed || _sessionEnded || !_dirty || _fallbackSending) return;
+    final socket = _socket;
+    if (socket != null && socket.readyState == WebSocket.open) {
+      _flush();
+      return;
+    }
+
+    _fallbackSending = true;
+    _lastFallbackSend = DateTime.now();
+    final payload = _stateSnapshot();
+    _mouse['dx'] = 0;
+    _mouse['dy'] = 0;
+    _mouse['scroll'] = 0;
+    _dirty = false;
+    try {
+      final client = _fallbackClient ??= _newPinnedClient(
+        const Duration(seconds: 3),
+      );
+      final uri = session.baseUri.replace(
+        scheme: 'https',
+        path: '/api/state',
+        query: null,
+        fragment: null,
+      );
+      final request = await client
+          .postUrl(uri)
+          .timeout(const Duration(seconds: 3));
+      request.headers
+        ..set(HttpHeaders.authorizationHeader, 'Bearer ${session.token}')
+        ..contentType = ContentType.json;
+      request.add(utf8.encode(jsonEncode(payload)));
+      final response = await request.close().timeout(
+        const Duration(seconds: 3),
+      );
+      await response.drain<void>().timeout(const Duration(seconds: 3));
+      if (response.statusCode == HttpStatus.unauthorized) {
+        _endSession('Session expired');
+      } else if (response.statusCode < 200 || response.statusCode >= 300) {
+        status.value = 'Reconnecting';
+      }
+    } catch (_) {
+      // Drop this relative-motion frame and wait for fresh user input.
+      status.value = 'Reconnecting';
+    } finally {
+      _fallbackSending = false;
+      if (_dirty) {
+        _scheduleHttpFallback();
+      }
+    }
+  }
+
+  Map<String, Object> _stateSnapshot() => {
+    'mode': _mode,
+    'buttons': Map<String, int>.from(_buttons),
+    'analog': Map<String, int>.from(_analog),
+    'joystick': Map<String, int>.from(_joystick),
+    'mouse': Map<String, int>.from(_mouse),
+  };
+
+  HttpClient _newPinnedClient(Duration timeout) {
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..idleTimeout = const Duration(seconds: 0);
+    final fingerprint = _normalize(session.fingerprint);
+    client.badCertificateCallback = (certificate, host, port) {
+      final actual = sha256.convert(certificate.der).toString();
+      return _normalize(actual) == fingerprint;
+    };
+    return client;
+  }
+
+  void _endSession(String reason) {
+    _sessionEnded = true;
+    _sessionEndStatus = reason;
+    connected.value = false;
+    status.value = reason;
+    _reconnectTimer?.cancel();
+    _heartbeatTimer?.cancel();
+    _fallbackTimer?.cancel();
+    _stableConnectionTimer?.cancel();
+    _socket?.close();
+  }
+
   String _normalize(String value) {
     return value.toLowerCase().replaceAll(RegExp(r'[:\s-]'), '');
   }
@@ -338,6 +497,8 @@ class RemoteInputService {
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();
     _flushTimer?.cancel();
+    _fallbackTimer?.cancel();
+    _stableConnectionTimer?.cancel();
 
     final socket = _socket;
     _socket = null;
@@ -348,20 +509,30 @@ class RemoteInputService {
 
     if (socket != null && socket.readyState == WebSocket.open) {
       try {
-        socket.add(jsonEncode({
-          'type': 'state',
-          'state': {
-            'mode': 'gamepad',
-            'buttons': {for (final key in _buttons.keys) key: 0},
-            'analog': {'L2': 0, 'R2': 0},
-            'joystick': {
-              'left_x': 128, 'left_y': 128, 'right_x': 128, 'right_y': 128,
+        socket.add(
+          jsonEncode({
+            'type': 'state',
+            'state': {
+              'mode': 'gamepad',
+              'buttons': {for (final key in _buttons.keys) key: 0},
+              'analog': {'L2': 0, 'R2': 0},
+              'joystick': {
+                'left_x': 128,
+                'left_y': 128,
+                'right_x': 128,
+                'right_y': 128,
+              },
+              'mouse': {
+                'dx': 0,
+                'dy': 0,
+                'scroll': 0,
+                'left': 0,
+                'right': 0,
+                'middle': 0,
+              },
             },
-            'mouse': {
-              'dx': 0, 'dy': 0, 'scroll': 0, 'left': 0, 'right': 0, 'middle': 0,
-            },
-          },
-        }));
+          }),
+        );
         await Future<void>.delayed(const Duration(milliseconds: 20));
         await socket.close();
       } catch (_) {
@@ -370,6 +541,8 @@ class RemoteInputService {
     }
     _client?.close(force: true);
     _client = null;
+    _fallbackClient?.close(force: true);
+    _fallbackClient = null;
     status.dispose();
     connected.dispose();
   }

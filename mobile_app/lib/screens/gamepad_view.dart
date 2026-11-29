@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:sensors_plus/sensors_plus.dart';
+import 'package:flutter/services.dart';
 
 import '../services/remote_input_service.dart';
 import '../core/motion_axis_mapper.dart';
+import '../core/display_motion_service.dart';
+import '../core/trigger_value.dart';
 
 class GamepadView extends StatefulWidget {
   const GamepadView({
@@ -23,12 +25,12 @@ class GamepadView extends StatefulWidget {
   State<GamepadView> createState() => _GamepadViewState();
 }
 
-class _GamepadViewState extends State<GamepadView> {
+class _GamepadViewState extends State<GamepadView> with WidgetsBindingObserver {
   bool _playStationLayout = false;
   String _preset = 'Standard';
   double _leftTrigger = 0;
   double _rightTrigger = 0;
-  StreamSubscription<AccelerometerEvent>? _tiltSubscription;
+  StreamSubscription<GravitySample>? _tiltSubscription;
   bool _tiltEnabled = false;
   double _tiltCenter = 0;
   double _tiltAngle = 0;
@@ -39,7 +41,15 @@ class _GamepadViewState extends State<GamepadView> {
   String _tiltStatus = 'Enable tilt steering while using Driving mode.';
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshDisplayRotation();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tiltSubscription?.cancel();
     widget.input.releaseAll();
     super.dispose();
@@ -48,14 +58,26 @@ class _GamepadViewState extends State<GamepadView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final nextRotation =
-        MediaQuery.orientationOf(context) == Orientation.landscape ? 90 : 0;
-    if (nextRotation != _screenRotationDegrees) {
-      _screenRotationDegrees = nextRotation;
+    _refreshDisplayRotation();
+  }
+
+  @override
+  void didChangeMetrics() => _refreshDisplayRotation();
+
+  Future<void> _refreshDisplayRotation() async {
+    try {
+      final rotation = await DisplayMotionService.displayRotationDegrees();
+      if (!mounted || rotation == _screenRotationDegrees) return;
+      _screenRotationDegrees = rotation;
       if (_tiltEnabled) {
         _needsTiltCenter = true;
-        _tiltStatus = 'Display rotated. Hold neutral and let steering recenter.';
+        _tiltStatus =
+            'Display rotated. Hold neutral and let steering recenter.';
       }
+    } on MissingPluginException {
+      // Non-Android widget tests and previews have no native motion bridge.
+    } on PlatformException {
+      // Retain the last known rotation on platform errors.
     }
   }
 
@@ -67,20 +89,25 @@ class _GamepadViewState extends State<GamepadView> {
     }
   }
 
-
   void _setTrigger(String key, double value) {
+    final wireValue = TriggerValue.toWire(value, digital: _preset == 'Shooter');
     setState(() {
       if (key == 'L2') {
-        _leftTrigger = value;
+        _leftTrigger = wireValue.toDouble();
       } else {
-        _rightTrigger = value;
+        _rightTrigger = wireValue.toDouble();
       }
     });
     widget.input.setAnalog(
       key,
-      value,
+      wireValue.toDouble(),
       immediate: _preset == 'Shooter',
     );
+  }
+
+  void _resetTriggersForPreset() {
+    _setTrigger('L2', 0);
+    _setTrigger('R2', 0);
   }
 
   void _setTiltEnabled(bool enabled) {
@@ -102,23 +129,26 @@ class _GamepadViewState extends State<GamepadView> {
       _tiltEnabled = true;
       _tiltStatus = 'Hold the phone neutral while the sensor initializes.';
     });
-    _tiltSubscription = accelerometerEventStream(
-      samplingPeriod: SensorInterval.gameInterval,
-    ).listen(
+    _tiltSubscription = DisplayMotionService.gravityEvents().listen(
       (event) {
         if (!mounted || !_tiltEnabled || !widget.active) return;
+        final eventRotation = DisplayQuarterTurn.fromDegrees(
+          event.rotationDegrees,
+        );
+        final rotated = eventRotation.degrees != _screenRotationDegrees;
+        _screenRotationDegrees = eventRotation.degrees;
         final angle = MotionAxisMapper.drivingTiltAngleFromGravity(
           x: event.x,
           y: event.y,
           z: event.z,
-          rotation: DisplayQuarterTurn.fromDegrees(_screenRotationDegrees),
+          rotation: eventRotation,
         );
         _tiltAngle = angle;
 
         // The first sample after enabling or rotating establishes a fresh
         // neutral reference. This prevents a large steering jump when the
         // device changes between portrait and landscape.
-        if (_needsTiltCenter) {
+        if (_needsTiltCenter || rotated) {
           _tiltCenter = angle;
           _filteredTiltAngle = angle;
           _needsTiltCenter = false;
@@ -158,7 +188,7 @@ class _GamepadViewState extends State<GamepadView> {
     widget.input.setStick('left', 0, 0);
   }
 
-  Widget _buildLandscape(double stickSize) {
+  Widget _buildLandscape(double stickSize, {required bool compact}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
       child: Column(
@@ -174,10 +204,7 @@ class _GamepadViewState extends State<GamepadView> {
                     if (value != 'Driving' && _tiltEnabled) {
                       _setTiltEnabled(false);
                     }
-                    if (value != 'Driving') {
-                      _setTrigger('L2', 0);
-                      _setTrigger('R2', 0);
-                    }
+                    _resetTriggersForPreset();
                   },
                 ),
               ),
@@ -185,9 +212,8 @@ class _GamepadViewState extends State<GamepadView> {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 tooltip: 'Switch Xbox / PlayStation layout',
-                onPressed: () => setState(
-                  () => _playStationLayout = !_playStationLayout,
-                ),
+                onPressed: () =>
+                    setState(() => _playStationLayout = !_playStationLayout),
                 icon: const Icon(Icons.sports_esports_rounded),
               ),
             ],
@@ -205,14 +231,20 @@ class _GamepadViewState extends State<GamepadView> {
                   const Text('Tilt', style: TextStyle(fontSize: 10)),
                   TextButton(
                     onPressed: _tiltEnabled ? _calibrateTilt : null,
-                    child: const Text('Calibrate', style: TextStyle(fontSize: 10)),
+                    child: const Text(
+                      'Calibrate',
+                      style: TextStyle(fontSize: 10),
+                    ),
                   ),
                   Expanded(
                     child: Text(
                       _tiltStatus,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 9),
+                      style: const TextStyle(
+                        color: Color(0xFF94A5BE),
+                        fontSize: 9,
+                      ),
                     ),
                   ),
                 ],
@@ -235,14 +267,19 @@ class _GamepadViewState extends State<GamepadView> {
                         Expanded(
                           child: _HoldButton(
                             label: 'LB',
-                            onChanged: (value) => widget.input.setButton('LB', value),
+                            onChanged: (value) =>
+                                widget.input.setButton('LB', value),
                           ),
                         ),
                         const SizedBox(width: 5),
                         SizedBox(
                           width: 116,
                           child: _TriggerControl(
-                            label: 'LEFT TRIGGER',
+                            label: _preset == 'Driving'
+                                ? 'BRAKE'
+                                : 'LEFT TRIGGER',
+                            leftTrigger: true,
+                            driving: _preset == 'Driving',
                             value: _leftTrigger,
                             digital: _preset == 'Shooter',
                             onChanged: (value) => _setTrigger('L2', value),
@@ -253,7 +290,11 @@ class _GamepadViewState extends State<GamepadView> {
                         SizedBox(
                           width: 116,
                           child: _TriggerControl(
-                            label: 'RIGHT TRIGGER',
+                            label: _preset == 'Driving'
+                                ? 'THROTTLE'
+                                : 'RIGHT TRIGGER',
+                            leftTrigger: false,
+                            driving: _preset == 'Driving',
                             value: _rightTrigger,
                             digital: _preset == 'Shooter',
                             onChanged: (value) => _setTrigger('R2', value),
@@ -264,7 +305,8 @@ class _GamepadViewState extends State<GamepadView> {
                         Expanded(
                           child: _HoldButton(
                             label: 'RB',
-                            onChanged: (value) => widget.input.setButton('RB', value),
+                            onChanged: (value) =>
+                                widget.input.setButton('RB', value),
                           ),
                         ),
                       ],
@@ -284,6 +326,7 @@ class _GamepadViewState extends State<GamepadView> {
                                     widget.input.setStick('left', x, y),
                               ),
                               _Dpad(
+                                compact: compact,
                                 onChanged: (key, pressed) =>
                                     widget.input.setButton(key, pressed),
                               ),
@@ -296,6 +339,7 @@ class _GamepadViewState extends State<GamepadView> {
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
                               _FacePad(
+                                compact: compact,
                                 playStation: _playStationLayout,
                                 onChanged: (key, pressed) =>
                                     widget.input.setButton(key, pressed),
@@ -354,10 +398,13 @@ class _GamepadViewState extends State<GamepadView> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final landscape = constraints.maxWidth > constraints.maxHeight;
+        final compactLandscape = landscape && constraints.maxHeight < 340;
         final stickSize = landscape
-            ? (constraints.maxHeight * .34).clamp(62.0, 88.0).toDouble()
+            ? (constraints.maxHeight * .26).clamp(46.0, 88.0).toDouble()
             : 116.0;
-        if (landscape) return _buildLandscape(stickSize);
+        if (landscape) {
+          return _buildLandscape(stickSize, compact: compactLandscape);
+        }
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
           children: [
@@ -369,15 +416,24 @@ class _GamepadViewState extends State<GamepadView> {
                     children: [
                       _Eyebrow('GAMING'),
                       SizedBox(height: 4),
-                      Text('Virtual controller', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+                      Text(
+                        'Virtual controller',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
                     ],
                   ),
                 ),
                 IconButton(
                   tooltip: 'Switch controller style',
-                  onPressed: () => setState(() => _playStationLayout = !_playStationLayout),
+                  onPressed: () =>
+                      setState(() => _playStationLayout = !_playStationLayout),
                   icon: Icon(
-                    _playStationLayout ? Icons.sports_esports_rounded : Icons.sports_esports_rounded,
+                    _playStationLayout
+                        ? Icons.sports_esports_rounded
+                        : Icons.sports_esports_rounded,
                     color: const Color(0xFF9AB7FF),
                   ),
                 ),
@@ -392,7 +448,10 @@ class _GamepadViewState extends State<GamepadView> {
             ),
             if (!widget.gamepadAvailable) ...[
               const SizedBox(height: 12),
-              const _Notice('Virtual gamepad is unavailable. The other companion tools can still work.', warning: true),
+              const _Notice(
+                'Virtual gamepad is unavailable. The other companion tools can still work.',
+                warning: true,
+              ),
             ],
             const SizedBox(height: 16),
             _PresetSelector(
@@ -401,10 +460,7 @@ class _GamepadViewState extends State<GamepadView> {
                 setState(() => _preset = value);
                 widget.input.setMode('gamepad');
                 if (value != 'Driving' && _tiltEnabled) _setTiltEnabled(false);
-                if (value != 'Driving') {
-                  _setTrigger('L2', 0);
-                  _setTrigger('R2', 0);
-                }
+                _resetTriggersForPreset();
               },
             ),
             if (_preset == 'Driving') ...[
@@ -415,7 +471,8 @@ class _GamepadViewState extends State<GamepadView> {
                 sensitivity: _tiltSensitivity,
                 onToggle: _setTiltEnabled,
                 onCalibrate: _calibrateTilt,
-                onSensitivityChanged: (value) => setState(() => _tiltSensitivity = value),
+                onSensitivityChanged: (value) =>
+                    setState(() => _tiltSensitivity = value),
               ),
             ],
             const SizedBox(height: 14),
@@ -433,14 +490,16 @@ class _GamepadViewState extends State<GamepadView> {
                       Expanded(
                         child: _HoldButton(
                           label: 'LB',
-                          onChanged: (value) => widget.input.setButton('LB', value),
+                          onChanged: (value) =>
+                              widget.input.setButton('LB', value),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _HoldButton(
                           label: 'RB',
-                          onChanged: (value) => widget.input.setButton('RB', value),
+                          onChanged: (value) =>
+                              widget.input.setButton('RB', value),
                         ),
                       ),
                     ],
@@ -450,7 +509,11 @@ class _GamepadViewState extends State<GamepadView> {
                     children: [
                       Expanded(
                         child: _TriggerControl(
-                          label: 'LEFT TRIGGER',
+                          label: _preset == 'Driving'
+                              ? 'BRAKE'
+                              : 'LEFT TRIGGER',
+                          leftTrigger: true,
+                          driving: _preset == 'Driving',
                           value: _leftTrigger,
                           digital: _preset == 'Shooter',
                           onChanged: (value) => _setTrigger('L2', value),
@@ -459,7 +522,11 @@ class _GamepadViewState extends State<GamepadView> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: _TriggerControl(
-                          label: 'RIGHT TRIGGER',
+                          label: _preset == 'Driving'
+                              ? 'THROTTLE'
+                              : 'RIGHT TRIGGER',
+                          leftTrigger: false,
+                          driving: _preset == 'Driving',
                           value: _rightTrigger,
                           digital: _preset == 'Shooter',
                           onChanged: (value) => _setTrigger('R2', value),
@@ -477,11 +544,13 @@ class _GamepadViewState extends State<GamepadView> {
                             _AnalogStick(
                               label: 'LEFT STICK',
                               size: stickSize,
-                              onChanged: (x, y) => widget.input.setStick('left', x, y),
+                              onChanged: (x, y) =>
+                                  widget.input.setStick('left', x, y),
                             ),
                             const SizedBox(height: 18),
                             _Dpad(
-                              onChanged: (key, pressed) => widget.input.setButton(key, pressed),
+                              onChanged: (key, pressed) =>
+                                  widget.input.setButton(key, pressed),
                             ),
                           ],
                         ),
@@ -492,13 +561,15 @@ class _GamepadViewState extends State<GamepadView> {
                           children: [
                             _FacePad(
                               playStation: _playStationLayout,
-                              onChanged: (key, pressed) => widget.input.setButton(key, pressed),
+                              onChanged: (key, pressed) =>
+                                  widget.input.setButton(key, pressed),
                             ),
                             const SizedBox(height: 18),
                             _AnalogStick(
                               label: 'RIGHT STICK',
                               size: stickSize,
-                              onChanged: (x, y) => widget.input.setStick('right', x, y),
+                              onChanged: (x, y) =>
+                                  widget.input.setStick('right', x, y),
                             ),
                           ],
                         ),
@@ -512,19 +583,22 @@ class _GamepadViewState extends State<GamepadView> {
                       _HoldButton(
                         label: 'VIEW',
                         compact: true,
-                        onChanged: (value) => widget.input.setButton('BACK', value),
+                        onChanged: (value) =>
+                            widget.input.setButton('BACK', value),
                       ),
                       const SizedBox(width: 8),
                       _HoldButton(
                         label: _playStationLayout ? 'PS' : 'GUIDE',
                         compact: true,
-                        onChanged: (value) => widget.input.setButton('GUIDE', value),
+                        onChanged: (value) =>
+                            widget.input.setButton('GUIDE', value),
                       ),
                       const SizedBox(width: 8),
                       _HoldButton(
                         label: 'MENU',
                         compact: true,
-                        onChanged: (value) => widget.input.setButton('START', value),
+                        onChanged: (value) =>
+                            widget.input.setButton('START', value),
                       ),
                     ],
                   ),
@@ -695,37 +769,61 @@ class _TiltSteeringCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFF101A2A),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF293B56)),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: const Color(0xFF101A2A),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xFF293B56)),
+    ),
+    child: Column(
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          value: enabled,
+          onChanged: onToggle,
+          title: const Text(
+            'Tilt steering',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+          activeThumbColor: const Color(0xFF6B96FF),
         ),
-        child: Column(
+        Row(
           children: [
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              value: enabled,
-              onChanged: onToggle,
-              title: const Text('Tilt steering', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-              activeThumbColor: const Color(0xFF6B96FF),
+            Expanded(
+              child: Text(
+                status,
+                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 10),
+              ),
             ),
-            Row(
-              children: [
-                Expanded(child: Text(status, style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 10))),
-                TextButton(onPressed: enabled ? onCalibrate : null, child: const Text('Calibrate')),
-              ],
+            TextButton(
+              onPressed: enabled ? onCalibrate : null,
+              child: const Text('Calibrate'),
             ),
-            Row(
-              children: [
-                const Expanded(child: Text('Sensitivity', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700))),
-                Text('${sensitivity.toStringAsFixed(1)}×', style: const TextStyle(color: Color(0xFF8AB0FF), fontSize: 10)),
-              ],
-            ),
-            Slider(min: .5, max: 2.5, value: sensitivity, onChanged: enabled ? onSensitivityChanged : null),
           ],
         ),
-      );
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Sensitivity',
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Text(
+              '${sensitivity.toStringAsFixed(1)}×',
+              style: const TextStyle(color: Color(0xFF8AB0FF), fontSize: 10),
+            ),
+          ],
+        ),
+        Slider(
+          min: .5,
+          max: 2.5,
+          value: sensitivity,
+          onChanged: enabled ? onSensitivityChanged : null,
+        ),
+      ],
+    ),
+  );
 }
 
 class _TriggerControl extends StatelessWidget {
@@ -733,22 +831,27 @@ class _TriggerControl extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onChanged,
+    required this.leftTrigger,
     this.digital = false,
     this.compact = false,
+    this.driving = false,
   });
 
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
+  final bool leftTrigger;
   final bool digital;
   final bool compact;
+  final bool driving;
 
   @override
   Widget build(BuildContext context) {
     const activeGreen = Color(0xFF35D07F);
-    final isLeft = label.toUpperCase().contains('LEFT');
-    final triggerName = isLeft ? 'L2' : 'R2';
-    final purpose = isLeft ? 'AIM' : 'FIRE';
+    final triggerName = leftTrigger ? 'L2' : 'R2';
+    final purpose = digital
+        ? (leftTrigger ? 'AIM' : 'FIRE')
+        : (leftTrigger ? 'BRAKE' : 'THROTTLE');
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -757,7 +860,7 @@ class _TriggerControl extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                compact ? triggerName : label,
+                compact ? (driving ? purpose : triggerName) : label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -781,7 +884,7 @@ class _TriggerControl extends StatelessWidget {
         ),
         if (digital)
           _HoldButton(
-            label: compact ? 'HOLD $triggerName' : 'HOLD $triggerName · $purpose',
+            label: compact ? 'HOLD $triggerName' : 'HOLD $purpose',
             activeColor: activeGreen,
             compact: compact,
             onChanged: (pressed) => onChanged(pressed ? 255 : 0),
@@ -832,7 +935,8 @@ class _AnalogStickState extends State<_AnalogStick> {
   double _y = 0;
 
   void _update(PointerEvent event) {
-    final box = _stickSurfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    final box =
+        _stickSurfaceKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final local = box.globalToLocal(event.position);
     final center = Offset(box.size.width / 2, box.size.height / 2);
@@ -871,7 +975,15 @@ class _AnalogStickState extends State<_AnalogStick> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Text(widget.label, style: const TextStyle(color: Color(0xFF8196B5), fontSize: 8, fontWeight: FontWeight.w900, letterSpacing: .7)),
+        Text(
+          widget.label,
+          style: const TextStyle(
+            color: Color(0xFF8196B5),
+            fontSize: 8,
+            fontWeight: FontWeight.w900,
+            letterSpacing: .7,
+          ),
+        ),
         const SizedBox(height: 8),
         SizedBox(
           width: widget.size,
@@ -894,7 +1006,13 @@ class _AnalogStickState extends State<_AnalogStick> {
                 shape: BoxShape.circle,
                 color: const Color(0xFF0A1320),
                 border: Border.all(color: const Color(0xFF3C567A), width: 2),
-                boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 14, offset: Offset(0, 5))],
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 14,
+                    offset: Offset(0, 5),
+                  ),
+                ],
               ),
               child: Align(
                 alignment: Alignment(_x * .68, _y * .68),
@@ -908,8 +1026,17 @@ class _AnalogStickState extends State<_AnalogStick> {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
-                    border: Border.all(color: const Color(0xFF9DB9E4), width: 1.2),
-                    boxShadow: const [BoxShadow(color: Color(0x88000000), blurRadius: 10, offset: Offset(0, 4))],
+                    border: Border.all(
+                      color: const Color(0xFF9DB9E4),
+                      width: 1.2,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x88000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -922,27 +1049,36 @@ class _AnalogStickState extends State<_AnalogStick> {
 }
 
 class _Dpad extends StatelessWidget {
-  const _Dpad({required this.onChanged});
+  const _Dpad({required this.onChanged, this.compact = false});
   final void Function(String key, bool pressed) onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     Widget button(IconData icon, String key) => SizedBox(
-          width: 40,
-          height: 39,
-          child: _HoldButton(
-            label: key,
-            icon: icon,
-            compact: true,
-            onChanged: (pressed) => onChanged(key, pressed),
-          ),
-        );
+      width: compact ? 42 : 40,
+      height: compact ? 38 : 39,
+      child: _HoldButton(
+        label: key,
+        icon: icon,
+        compact: true,
+        onChanged: (pressed) => onChanged(key, pressed),
+      ),
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('D-PAD', style: TextStyle(color: Color(0xFF8196B5), fontSize: 8, fontWeight: FontWeight.w900, letterSpacing: .7)),
-        const SizedBox(height: 5),
+        const Text(
+          'D-PAD',
+          style: TextStyle(
+            color: Color(0xFF8196B5),
+            fontSize: 8,
+            fontWeight: FontWeight.w900,
+            letterSpacing: .7,
+          ),
+        ),
+        SizedBox(height: compact ? 3 : 5),
         button(Icons.keyboard_arrow_up_rounded, 'DPAD_UP'),
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -950,10 +1086,17 @@ class _Dpad extends StatelessWidget {
             button(Icons.keyboard_arrow_left_rounded, 'DPAD_LEFT'),
             const SizedBox(width: 4),
             Container(
-              width: 30,
-              height: 30,
-              decoration: const BoxDecoration(color: Color(0xFF1C2B41), shape: BoxShape.circle),
-              child: const Icon(Icons.circle, color: Color(0xFF6D84A5), size: 8),
+              width: compact ? 24 : 30,
+              height: compact ? 24 : 30,
+              decoration: const BoxDecoration(
+                color: Color(0xFF1C2B41),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.circle,
+                color: Color(0xFF6D84A5),
+                size: 8,
+              ),
             ),
             const SizedBox(width: 4),
             button(Icons.keyboard_arrow_right_rounded, 'DPAD_RIGHT'),
@@ -966,10 +1109,15 @@ class _Dpad extends StatelessWidget {
 }
 
 class _FacePad extends StatelessWidget {
-  const _FacePad({required this.playStation, required this.onChanged});
+  const _FacePad({
+    required this.playStation,
+    required this.onChanged,
+    this.compact = false,
+  });
 
   final bool playStation;
   final void Function(String key, bool pressed) onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -978,25 +1126,33 @@ class _FacePad extends StatelessWidget {
         : const {'Y': 'Y', 'X': 'X', 'B': 'B', 'A': 'A'};
 
     Widget button(String key, Color color) => SizedBox(
-          width: 43,
-          height: 43,
-          child: _FaceButton(
-            label: labels[key]!,
-            color: color,
-            onChanged: (pressed) => onChanged(key, pressed),
-          ),
-        );
+      width: compact ? 38 : 43,
+      height: compact ? 38 : 43,
+      child: _FaceButton(
+        label: labels[key]!,
+        color: color,
+        onChanged: (pressed) => onChanged(key, pressed),
+      ),
+    );
 
     return Column(
       children: [
-        const Text('ACTION BUTTONS', style: TextStyle(color: Color(0xFF8196B5), fontSize: 8, fontWeight: FontWeight.w900, letterSpacing: .7)),
-        const SizedBox(height: 7),
+        const Text(
+          'ACTION BUTTONS',
+          style: TextStyle(
+            color: Color(0xFF8196B5),
+            fontSize: 8,
+            fontWeight: FontWeight.w900,
+            letterSpacing: .7,
+          ),
+        ),
+        SizedBox(height: compact ? 2 : 7),
         button('Y', const Color(0xFFE6C36D)),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             button('X', const Color(0xFF9E91F0)),
-            const SizedBox(width: 18),
+            SizedBox(width: compact ? 12 : 18),
             button('B', const Color(0xFFEF8DA3)),
           ],
         ),
@@ -1007,7 +1163,11 @@ class _FacePad extends StatelessWidget {
 }
 
 class _FaceButton extends StatefulWidget {
-  const _FaceButton({required this.label, required this.color, required this.onChanged});
+  const _FaceButton({
+    required this.label,
+    required this.color,
+    required this.onChanged,
+  });
 
   final String label;
   final Color color;
@@ -1041,26 +1201,39 @@ class _FaceButtonState extends State<_FaceButton> {
 
   @override
   Widget build(BuildContext context) => Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: _down,
-        onPointerUp: _up,
-        onPointerCancel: _up,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: _pressed ? widget.color.withValues(alpha: .48) : widget.color.withValues(alpha: .15),
-            border: Border.all(color: widget.color, width: _pressed ? 2.4 : 1.3),
-            boxShadow: _pressed ? [BoxShadow(color: widget.color.withValues(alpha: .3), blurRadius: 12)] : const [],
-          ),
-          child: Center(
-            child: Text(
-              widget.label,
-              style: TextStyle(color: widget.color, fontWeight: FontWeight.w900, fontSize: 14),
-            ),
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: _down,
+    onPointerUp: _up,
+    onPointerCancel: _up,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 80),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: _pressed
+            ? widget.color.withValues(alpha: .48)
+            : widget.color.withValues(alpha: .15),
+        border: Border.all(color: widget.color, width: _pressed ? 2.4 : 1.3),
+        boxShadow: _pressed
+            ? [
+                BoxShadow(
+                  color: widget.color.withValues(alpha: .3),
+                  blurRadius: 12,
+                ),
+              ]
+            : const [],
+      ),
+      child: Center(
+        child: Text(
+          widget.label,
+          style: TextStyle(
+            color: widget.color,
+            fontWeight: FontWeight.w900,
+            fontSize: 14,
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _Eyebrow extends StatelessWidget {
@@ -1069,9 +1242,14 @@ class _Eyebrow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-        label,
-        style: const TextStyle(color: Color(0xFF66BFC5), fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.8),
-      );
+    label,
+    style: const TextStyle(
+      color: Color(0xFF66BFC5),
+      fontSize: 9,
+      fontWeight: FontWeight.w900,
+      letterSpacing: 1.8,
+    ),
+  );
 }
 
 class _Notice extends StatelessWidget {
@@ -1092,9 +1270,22 @@ class _Notice extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(warning ? Icons.info_outline_rounded : Icons.touch_app_rounded, color: color, size: 17),
+          Icon(
+            warning ? Icons.info_outline_rounded : Icons.touch_app_rounded,
+            color: color,
+            size: 17,
+          ),
           const SizedBox(width: 9),
-          Expanded(child: Text(message, style: const TextStyle(color: Color(0xFFB5C4D9), fontSize: 10, height: 1.45))),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xFFB5C4D9),
+                fontSize: 10,
+                height: 1.45,
+              ),
+            ),
+          ),
         ],
       ),
     );
