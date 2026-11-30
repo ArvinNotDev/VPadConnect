@@ -16,6 +16,10 @@ class RemoteInputService {
   final void Function(Map<String, Object> state)? onStateFrame;
   final ValueNotifier<String> status = ValueNotifier<String>('Connecting');
   final ValueNotifier<bool> connected = ValueNotifier<bool>(false);
+  final ValueNotifier<Map<String, dynamic>?> monitorData =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> layoutPreview =
+      ValueNotifier<Map<String, dynamic>?>(null);
 
   WebSocket? _socket;
   HttpClient? _client;
@@ -38,6 +42,7 @@ class RemoteInputService {
   DateTime _lastPong = DateTime.now();
   DateTime? _lastFallbackSend;
   String _mode = 'gamepad';
+  bool _monitorRequested = false;
 
   final Map<String, int> _buttons = {
     for (final key in const [
@@ -137,6 +142,9 @@ class RemoteInputService {
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 3), (_) {
         _sendHeartbeat();
       });
+      if (_monitorRequested) {
+        socket.add(jsonEncode({'type': 'monitor_start'}));
+      }
       _scheduleFlush();
     } catch (error) {
       _handleClosed(error.toString());
@@ -163,6 +171,24 @@ class RemoteInputService {
     }
     if (packet['type'] == 'pong') {
       _lastPong = DateTime.now();
+      return;
+    }
+    if (packet['type'] == 'monitor_data' &&
+        packet['metrics'] is Map<String, dynamic>) {
+      monitorData.value = Map<String, dynamic>.from(
+        packet['metrics'] as Map<String, dynamic>,
+      );
+      return;
+    }
+    if (packet['type'] == 'layout_preview' &&
+        packet['layout'] is Map<String, dynamic>) {
+      layoutPreview.value = Map<String, dynamic>.from(
+        packet['layout'] as Map<String, dynamic>,
+      );
+      return;
+    }
+    if (packet['type'] == 'layout_preview_stop') {
+      layoutPreview.value = null;
       return;
     }
     if (packet['type'] == 'error') {
@@ -246,6 +272,39 @@ class RemoteInputService {
   void setMode(String mode) {
     _mode = mode == 'mouse' ? 'mouse' : 'gamepad';
     _scheduleFlush(immediate: true);
+  }
+
+  void startMonitor() {
+    _monitorRequested = true;
+    final socket = _socket;
+    if (connected.value &&
+        socket != null &&
+        socket.readyState == WebSocket.open) {
+      socket.add(jsonEncode({'type': 'monitor_start'}));
+    }
+  }
+
+  void stopMonitor() {
+    _monitorRequested = false;
+    final socket = _socket;
+    if (socket != null && socket.readyState == WebSocket.open) {
+      socket.add(jsonEncode({'type': 'monitor_stop'}));
+    }
+    monitorData.value = null;
+  }
+
+  void sendProtocolMessage(Map<String, Object?> message) {
+    final socket = _socket;
+    if (!connected.value ||
+        socket == null ||
+        socket.readyState != WebSocket.open) {
+      return;
+    }
+    try {
+      socket.add(jsonEncode(message));
+    } catch (_) {
+      status.value = 'Reconnecting';
+    }
   }
 
   void setButton(String key, bool pressed) {
@@ -509,6 +568,9 @@ class RemoteInputService {
 
     if (socket != null && socket.readyState == WebSocket.open) {
       try {
+        if (_monitorRequested) {
+          socket.add(jsonEncode({'type': 'monitor_stop'}));
+        }
         socket.add(
           jsonEncode({
             'type': 'state',
@@ -545,5 +607,7 @@ class RemoteInputService {
     _fallbackClient = null;
     status.dispose();
     connected.dispose();
+    monitorData.dispose();
+    layoutPreview.dispose();
   }
 }

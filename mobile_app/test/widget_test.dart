@@ -8,5 +8,8 @@ void main() {
 
     expect(find.text('Scan desktop QR code'), findsOneWidget);
     expect(find.text('Enter details manually'), findsOneWidget);
+    // PairingScreen starts a bounded UDP discovery scan on launch.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 100));
   });
 }

@@ -6,6 +6,8 @@ import '../services/remote_input_service.dart';
 import 'gamepad_view.dart' show GamepadView;
 import 'touchpad_view.dart' show TouchpadView;
 import 'remote_view.dart' show RemoteView;
+import 'system_monitor_view.dart' show SystemMonitorView;
+import 'controller_layout_editor_view.dart' show ControllerLayoutEditorView;
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -34,7 +36,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _input = RemoteInputService(widget.session);
     _input.status.addListener(_handleTerminalConnection);
+    _input.layoutPreview.addListener(_handleLayoutPreview);
     _input.connect();
+  }
+
+  void _handleLayoutPreview() {
+    if (!mounted) return;
+    if (_input.layoutPreview.value != null && _selectedIndex != 5) {
+      _input.releaseAll();
+      setState(() => _selectedIndex = 5);
+    }
   }
 
   void _handleTerminalConnection() {
@@ -53,6 +64,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _input.status.removeListener(_handleTerminalConnection);
+    _input.layoutPreview.removeListener(_handleLayoutPreview);
     _input.dispose();
     super.dispose();
   }
@@ -65,8 +77,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (resumed) {
       _input.connect();
+      if (_selectedIndex == 6) _input.startMonitor();
     } else {
       _input.releaseAll();
+      if (_selectedIndex == 6) _input.stopMonitor();
     }
   }
 
@@ -79,6 +93,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (_selectedIndex == 5) {
+      return ControllerLayoutEditorView(
+        input: _input,
+        onExit: () => _selectTab(0),
+      );
+    }
+    if (_selectedIndex == 6) {
+      return SystemMonitorView(
+        input: _input,
+        pcName: widget.session.pcName.isEmpty
+            ? widget.session.baseUri.host
+            : widget.session.pcName,
+        onExit: () => _selectTab(0),
+      );
+    }
     final pages = [
       HomeView(session: widget.session, onOpenTab: _selectTab),
       GamepadView(
@@ -316,7 +345,7 @@ class HomeView extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Text(
-                session.baseUri.host,
+                session.pcName.isEmpty ? session.baseUri.host : session.pcName,
                 style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
@@ -366,6 +395,22 @@ class HomeView extends StatelessWidget {
           subtitle: 'Keyboard, media, clipboard and desktop tools',
           accent: const Color(0xFFBA9BFF),
           onTap: () => onOpenTab(3),
+        ),
+        const SizedBox(height: 10),
+        _ToolCard(
+          icon: Icons.dashboard_customize_rounded,
+          title: 'Controller layouts',
+          subtitle: 'Build, save and use a custom touch controller',
+          accent: const Color(0xFF75D9A5),
+          onTap: () => onOpenTab(5),
+        ),
+        const SizedBox(height: 10),
+        _ToolCard(
+          icon: Icons.monitor_heart_rounded,
+          title: 'System Monitor',
+          subtitle: 'Live PC metrics and full-screen Dock Mode',
+          accent: const Color(0xFFF0B66B),
+          onTap: () => onOpenTab(6),
         ),
         const SizedBox(height: 22),
         const _InfoBanner(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../models/pairing_target.dart';
+import '../models/paired_device.dart';
 import '../services/pairing_service.dart';
 import 'qr_scanner_screen.dart';
 
@@ -19,7 +20,96 @@ class _PairingScreenState extends State<PairingScreen> {
   final _nameController = TextEditingController(text: 'VPadConnect Mobile');
 
   bool _busy = false;
+  bool _discovering = true;
   String? _error;
+  List<PairedDevice> _pairedDevices = const [];
+  List<DiscoveredPc> _discoveredPcs = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPairedDevices();
+    _scanLocalNetwork();
+  }
+
+  Future<void> _loadPairedDevices() async {
+    final devices = await _service.loadPairedDevices();
+    if (mounted) setState(() => _pairedDevices = devices);
+  }
+
+  Future<void> _scanLocalNetwork() async {
+    if (mounted) setState(() => _discovering = true);
+    try {
+      final found = await _service.discoverLocalPcs();
+      if (mounted) setState(() => _discoveredPcs = found);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Local network discovery failed: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _discovering = false);
+    }
+  }
+
+  Future<void> _connectSaved(PairedDevice device) async {
+    final matches = _discoveredPcs
+        .where((item) => item.pcId == device.pcId)
+        .toList();
+    final discovered = matches.isEmpty ? null : matches.first;
+    if (discovered != null && discovered.fingerprint != device.fingerprint) {
+      setState(
+        () => _error =
+            'The TLS certificate for ${device.name} has changed. Re-pair it with the desktop QR code to trust the new identity.',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final session = await _service.reconnect(
+        device,
+        discoveredAddress: discovered?.baseUri,
+      );
+      if (!mounted) return;
+      Navigator.of(
+        context,
+      ).pushReplacementNamed('/companion', arguments: session);
+    } on PairingException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Could not reconnect: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _forget(PairedDevice device) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Forget this PC?'),
+        content: Text(
+          'Remove the saved trust for ${device.name}? You will need to scan its QR code to pair again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _service.forgetPairedDevice(device);
+    await _loadPairedDevices();
+    if (mounted) setState(() => _error = null);
+  }
 
   @override
   void dispose() {
@@ -30,9 +120,9 @@ class _PairingScreenState extends State<PairingScreen> {
   }
 
   Future<void> _scanQr() async {
-    final value = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-    );
+    final value = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (_) => const QrScannerScreen()));
     if (value == null || !mounted) return;
 
     try {
@@ -200,10 +290,9 @@ class _PairingScreenState extends State<PairingScreen> {
         deviceName: _nameController.text,
       );
       if (!mounted) return;
-      Navigator.of(context).pushReplacementNamed(
-        '/companion',
-        arguments: session,
-      );
+      Navigator.of(
+        context,
+      ).pushReplacementNamed('/companion', arguments: session);
     } on PairingException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (error) {
@@ -257,7 +346,10 @@ class _PairingScreenState extends State<PairingScreen> {
                         SizedBox(height: 2),
                         Text(
                           'Mobile Companion',
-                          style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+                          style: TextStyle(
+                            color: Color(0xFF94A5BE),
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
@@ -282,6 +374,116 @@ class _PairingScreenState extends State<PairingScreen> {
                     fontSize: 15,
                   ),
                 ),
+                const SizedBox(height: 27),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'PAIRED PCS',
+                        style: TextStyle(
+                          color: Color(0xFF8194B0),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ),
+                    if (_discovering)
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      IconButton(
+                        tooltip: 'Search local network again',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _busy ? null : _scanLocalNetwork,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                  ],
+                ),
+                if (_pairedDevices.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 14),
+                    child: Text(
+                      'Your trusted PCs will appear here after the first QR pairing.',
+                      style: TextStyle(
+                        color: Color(0xFF94A5BE),
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  )
+                else
+                  ..._pairedDevices.map((device) {
+                    final matches = _discoveredPcs
+                        .where((item) => item.pcId == device.pcId)
+                        .toList();
+                    final discovered = matches.isEmpty ? null : matches.first;
+                    final changed =
+                        discovered != null &&
+                        discovered.fingerprint != device.fingerprint;
+                    final subtitle = changed
+                        ? 'Certificate changed · reconnect blocked'
+                        : discovered != null
+                        ? 'Available · ${discovered.baseUri.host}'
+                        : 'Unavailable · last address ${device.baseUri.host}';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 9),
+                      child: _ConnectionCard(
+                        icon: discovered == null
+                            ? Icons.cloud_off_rounded
+                            : Icons.computer_rounded,
+                        title: device.name,
+                        subtitle: subtitle,
+                        primary: discovered != null && !changed,
+                        onTap: _busy || changed
+                            ? null
+                            : () => _connectSaved(device),
+                        trailing: IconButton(
+                          tooltip: 'Forget ${device.name}',
+                          onPressed: _busy ? null : () => _forget(device),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Color(0xFFFF929C),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ..._discoveredPcs
+                    .where(
+                      (pc) => !_pairedDevices.any(
+                        (device) => device.pcId == pc.pcId,
+                      ),
+                    )
+                    .map(
+                      (pc) => Padding(
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: _ConnectionCard(
+                          icon: Icons.devices_other_rounded,
+                          title: pc.name,
+                          subtitle:
+                              'New PC found · scan its desktop QR code to pair securely',
+                          onTap: _busy ? null : _scanQr,
+                        ),
+                      ),
+                    ),
+                if (!_discovering &&
+                    _pairedDevices.isEmpty &&
+                    _discoveredPcs.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 14),
+                    child: Text(
+                      'No VPadConnect PCs found yet. Check that the desktop server is running on this Wi-Fi network. A network firewall can block discovery; QR pairing is still available.',
+                      style: TextStyle(
+                        color: Color(0xFF94A5BE),
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 30),
                 _ConnectionCard(
                   icon: Icons.qr_code_scanner_rounded,
@@ -328,12 +530,18 @@ class _PairingScreenState extends State<PairingScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.error_outline_rounded, color: Color(0xFFFF8791)),
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          color: Color(0xFFFF8791),
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             _error!,
-                            style: const TextStyle(color: Color(0xFFFFC2C7), height: 1.4),
+                            style: const TextStyle(
+                              color: Color(0xFFFFC2C7),
+                              height: 1.4,
+                            ),
                           ),
                         ),
                       ],
@@ -344,12 +552,20 @@ class _PairingScreenState extends State<PairingScreen> {
                 const Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.shield_outlined, color: Color(0xFF54D6D0), size: 19),
+                    Icon(
+                      Icons.shield_outlined,
+                      color: Color(0xFF54D6D0),
+                      size: 19,
+                    ),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'Local connection · HTTPS certificate verification · No account required',
-                        style: TextStyle(color: Color(0xFF778AA6), fontSize: 11, height: 1.5),
+                        style: TextStyle(
+                          color: Color(0xFF778AA6),
+                          fontSize: 11,
+                          height: 1.5,
+                        ),
                       ),
                     ),
                   ],
@@ -370,6 +586,7 @@ class _ConnectionCard extends StatelessWidget {
     required this.subtitle,
     required this.onTap,
     this.primary = false,
+    this.trailing,
   });
 
   final IconData icon;
@@ -377,6 +594,7 @@ class _ConnectionCard extends StatelessWidget {
   final String subtitle;
   final VoidCallback? onTap;
   final bool primary;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -406,7 +624,9 @@ class _ConnectionCard extends StatelessWidget {
                 ),
                 child: Icon(
                   icon,
-                  color: primary ? const Color(0xFF9AB7FF) : const Color(0xFFB6C6DE),
+                  color: primary
+                      ? const Color(0xFF9AB7FF)
+                      : const Color(0xFFB6C6DE),
                   size: 23,
                 ),
               ),
@@ -415,16 +635,26 @@ class _ConnectionCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       subtitle,
-                      style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+                      style: const TextStyle(
+                        color: Color(0xFF94A5BE),
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: Color(0xFF8194B0)),
+              trailing ??
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFF8194B0),
+                  ),
             ],
           ),
         ),

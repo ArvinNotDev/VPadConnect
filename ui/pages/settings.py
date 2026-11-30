@@ -14,6 +14,7 @@ from ui.animations import AnimatedStackedWidget, AnimatedTabBar
 from ui.icons import SMALL_ICON_SIZE, icon
 from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 from core.dev_logging import configure_developer_logging, resolve_log_path, clear_log_file as clear_developer_log_file
+from core import windows_startup
 
 
 class _WheelSafeSpinBox(QSpinBox):
@@ -87,6 +88,7 @@ def _numeric_stepper(control: QAbstractSpinBox) -> QHBoxLayout:
 class SettingsPage(QWidget):
     vibration_enabled_changed = Signal(bool)
     raw_hid_monitor_state_changed = Signal(bool)
+    controller_layout_editor_requested = Signal()
 
     def __init__(self, theme_manager, settings: object, profile_manager=None):
         super().__init__()
@@ -169,6 +171,22 @@ class SettingsPage(QWidget):
         # Checkboxes
         self.chk_reconnect = QCheckBox("Auto reconnect")
         device_form.addRow(self.chk_reconnect)
+
+        self.chk_windows_startup = QCheckBox("Start VPadConnect when I sign in to Windows")
+        self.chk_windows_startup.setToolTip(
+            "Register VPadConnect for the current Windows user. No administrator access is required."
+        )
+        device_form.addRow(self.chk_windows_startup)
+
+        self.chk_auto_start_server = QCheckBox("Automatically start the PC control server")
+        self.chk_auto_start_server.setToolTip(
+            "Start the secure Web Companion server whenever VPadConnect launches."
+        )
+        device_form.addRow(self.chk_auto_start_server)
+
+        self.btn_layout_editor = QPushButton("Open Visual Controller Editor")
+        self.btn_layout_editor.clicked.connect(self.controller_layout_editor_requested.emit)
+        device_form.addRow("Virtual touch controls", self.btn_layout_editor)
 
         self.chk_dpad_mouse = QCheckBox("D-Pad as mouse")
         device_form.addRow(self.chk_dpad_mouse)
@@ -526,6 +544,9 @@ class SettingsPage(QWidget):
         except Exception:
             self.chk_reconnect.setChecked(False)
 
+        self.chk_windows_startup.setChecked(windows_startup.is_enabled())
+        self.chk_auto_start_server.setChecked(self.settings.get_auto_start_control_server())
+
         try:
             self.chk_dpad_mouse.setChecked(self.settings.get_dpad_as_mouse())
         except Exception:
@@ -653,6 +674,7 @@ class SettingsPage(QWidget):
         for widget, signal_name in (
             (self.spin_poll, "valueChanged"),
             (self.chk_reconnect, "toggled"),
+            (self.chk_auto_start_server, "toggled"),
             (self.chk_dpad_mouse, "toggled"),
             (self.chk_mouse_mode, "toggled"),
             (self.chk_vibration, "toggled"),
@@ -673,6 +695,7 @@ class SettingsPage(QWidget):
             getattr(getattr(widget, signal_name), "connect")(self._schedule_autosave)
 
         self.chk_vibration.toggled.connect(self._on_vibration_toggled)
+        self.chk_windows_startup.toggled.connect(self._on_windows_startup_toggled)
 
         self.dev_restore.clicked.connect(self.restore_device_defaults)
         self.dev_apply.clicked.connect(self.apply_device)
@@ -776,7 +799,8 @@ class SettingsPage(QWidget):
         """Refresh every control after a profile changes the live settings."""
         self._autosave_timer.stop()
         widgets = [
-            self.spin_poll, self.chk_reconnect, self.chk_dpad_mouse,
+            self.spin_poll, self.chk_reconnect, self.chk_windows_startup,
+            self.chk_auto_start_server, self.chk_dpad_mouse,
             self.chk_mouse_mode, self.chk_vibration, self.spin_mouse_sens,
             self.mouse_deadzone_slider, self.left_slider, self.right_slider, self.chk_left_invert_x,
             self.chk_left_invert_y, self.chk_right_invert_x,
@@ -788,6 +812,8 @@ class SettingsPage(QWidget):
         try:
             self.spin_poll.setValue(int(round(self.settings.get_poll_interval_ms())))
             self.chk_reconnect.setChecked(self.settings.get_auto_reconnect())
+            self.chk_windows_startup.setChecked(windows_startup.is_enabled())
+            self.chk_auto_start_server.setChecked(self.settings.get_auto_start_control_server())
             self.chk_dpad_mouse.setChecked(self.settings.get_dpad_as_mouse())
             self.chk_mouse_mode.setChecked(self.settings.get_mouse_mode())
             self.chk_vibration.setChecked(self.settings.get_vibration_enabled())
@@ -841,6 +867,7 @@ class SettingsPage(QWidget):
         # Device
         self.settings.set_poll_interval_ms(self.spin_poll.value())
         self.settings.set_auto_reconnect(self.chk_reconnect.isChecked())
+        self.settings.set_auto_start_control_server(self.chk_auto_start_server.isChecked())
         self.settings.set_dpad_as_mouse(self.chk_dpad_mouse.isChecked())
         self.settings.set_mouse_mode(self.chk_mouse_mode.isChecked())
         self.settings.set_vibration_enabled(self.chk_vibration.isChecked())
@@ -875,6 +902,15 @@ class SettingsPage(QWidget):
         """Apply the change to active controllers without a restart."""
         self.settings.set_vibration_enabled(enabled)
         self.vibration_enabled_changed.emit(bool(enabled))
+
+    def _on_windows_startup_toggled(self, enabled: bool) -> None:
+        try:
+            windows_startup.set_enabled(enabled)
+        except OSError as exc:
+            QMessageBox.warning(self, "Windows startup setting", str(exc))
+            blocked = self.chk_windows_startup.blockSignals(True)
+            self.chk_windows_startup.setChecked(windows_startup.is_enabled())
+            self.chk_windows_startup.blockSignals(blocked)
 
     def _save_current_values(self) -> None:
         """Write the current controls to disk and refresh the save indicator."""
@@ -1018,6 +1054,7 @@ class SettingsPage(QWidget):
         polling = self.spin_poll.value()
         self.settings.set_poll_interval_ms(polling)
         self.settings.set_auto_reconnect(self.chk_reconnect.isChecked())
+        self.settings.set_auto_start_control_server(self.chk_auto_start_server.isChecked())
         self.settings.set_dpad_as_mouse(self.chk_dpad_mouse.isChecked())
         self.settings.set_mouse_mode(self.chk_mouse_mode.isChecked())
         self.settings.set_vibration_enabled(self.chk_vibration.isChecked())

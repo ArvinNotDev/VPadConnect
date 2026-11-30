@@ -106,6 +106,14 @@ class SettingsManager:
             self.config.add_section("device")
         self.config.set("device", "auto_reconnect", "true" if enabled else "false")
 
+    def get_auto_start_control_server(self) -> bool:
+        return self.config.getboolean("startup", "auto_start_control_server", fallback=False)
+
+    def set_auto_start_control_server(self, enabled: bool) -> None:
+        if not self.config.has_section("startup"):
+            self.config.add_section("startup")
+        self.config.set("startup", "auto_start_control_server", "true" if enabled else "false")
+
     def get_dpad_as_mouse(self):
         return self.config.getboolean("device", "dpad_as_mouse", fallback=True)
 

@@ -338,15 +338,29 @@ class WebRemotePage(QWidget):
     def _toggle_server(self) -> None:
         if self._server_busy:
             return
-        self._server_busy = True
-        self.start_button.setEnabled(False)
         if self.web_server.running:
+            self._server_busy = True
+            self.start_button.setEnabled(False)
             self.start_button.setText("Stopping…")
             target = self._stop_server_worker
         else:
-            self.start_button.setText("Starting…")
-            target = self._start_server_worker
+            self.start_server()
+            return
         self._server_worker = threading.Thread(target=target, name="VPadConnectWebSetup", daemon=True)
+        self._server_worker.start()
+
+    def start_server(self) -> None:
+        """Start the existing HTTPS control server, including for app startup."""
+        if self._server_busy or self.web_server.running:
+            return
+        self._server_busy = True
+        self.start_button.setEnabled(False)
+        self.start_button.setText("Starting…")
+        self._server_worker = threading.Thread(
+            target=self._start_server_worker,
+            name="VPadConnectWebSetup",
+            daemon=True,
+        )
         self._server_worker.start()
 
     def _start_server_worker(self) -> None:

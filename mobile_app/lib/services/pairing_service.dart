@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../models/paired_device.dart';
 import '../models/pairing_target.dart';
 
 class PairingException implements Exception {
@@ -22,6 +23,10 @@ class PairedSession {
     required this.deviceName,
     required this.fingerprint,
     required this.gamepadAvailable,
+    this.pcName = '',
+    this.pcId = '',
+    this.deviceId = '',
+    this.resumeToken = '',
   });
 
   final Uri baseUri;
@@ -29,13 +34,144 @@ class PairedSession {
   final String deviceName;
   final String fingerprint;
   final bool gamepadAvailable;
+  final String pcName;
+  final String pcId;
+  final String deviceId;
+  final String resumeToken;
 }
 
 class PairingService {
   PairingService({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
+  static const _pairedDevicesKey = 'vpadconnect.paired_devices.v1';
+
+  Future<List<PairedDevice>> loadPairedDevices() async {
+    final encoded = await _storage.read(key: _pairedDevicesKey);
+    if (encoded == null || encoded.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(encoded);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(PairedDevice.fromJson)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _savePairedDevice(PairedDevice device) async {
+    final devices = await loadPairedDevices();
+    final updated = [
+      ...devices.where((item) => item.pcId != device.pcId),
+      device,
+    ];
+    await _storage.write(
+      key: _pairedDevicesKey,
+      value: jsonEncode(updated.map((item) => item.toJson()).toList()),
+    );
+  }
+
+  Future<void> forgetPairedDevice(PairedDevice device) async {
+    // Remove the local credential even when the PC is offline. If reachable,
+    // revoke the matching desktop-side trust record first.
+    final client = _newClient();
+    final fingerprint = normalizeFingerprint(device.fingerprint);
+    client.badCertificateCallback = (certificate, host, port) =>
+        normalizeFingerprint(sha256.convert(certificate.der).toString()) ==
+        fingerprint;
+    try {
+      final request = await client.postUrl(
+        _endpoint(device.baseUri, '/api/unpair'),
+      );
+      request.headers.contentType = ContentType.json;
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer ${device.resumeToken}',
+      );
+      request.add(utf8.encode(jsonEncode({'device_id': device.deviceId})));
+      await request.close().timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Local unpair is still available while the paired PC is offline.
+    } finally {
+      client.close(force: true);
+    }
+    final devices = await loadPairedDevices();
+    await _storage.write(
+      key: _pairedDevicesKey,
+      value: jsonEncode(
+        devices
+            .where((item) => item.pcId != device.pcId)
+            .map((item) => item.toJson())
+            .toList(),
+      ),
+    );
+  }
+
+  Future<List<DiscoveredPc>> discoverLocalPcs({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    final nonce = List<int>.generate(
+      16,
+      (_) => Random.secure().nextInt(256),
+    ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    final found = <String, DiscoveredPc>{};
+    socket.broadcastEnabled = true;
+    final request = utf8.encode(
+      jsonEncode({'service': 'vpadconnect-discovery-v1', 'nonce': nonce}),
+    );
+    socket.send(request, InternetAddress('255.255.255.255'), 8766);
+    final subscription = socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      Datagram? datagram;
+      while ((datagram = socket.receive()) != null) {
+        try {
+          final decoded = jsonDecode(utf8.decode(datagram!.data));
+          if (decoded is! Map<String, dynamic> ||
+              decoded['service'] != 'vpadconnect-discovery-v1' ||
+              decoded['nonce'] != nonce) {
+            continue;
+          }
+          final pcId = decoded['pc_id'];
+          final host = decoded['host'];
+          final port = decoded['port'];
+          final fingerprint = normalizeFingerprint(
+            (decoded['fingerprint'] ?? '').toString(),
+          );
+          if (pcId is! String ||
+              !RegExp(r'^[a-f0-9]{32}$').hasMatch(pcId) ||
+              host is! String ||
+              InternetAddress.tryParse(host) == null ||
+              port is! int ||
+              port < 1024 ||
+              port > 65535 ||
+              !RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint)) {
+            continue;
+          }
+          final device = DiscoveredPc(
+            pcId: pcId,
+            name:
+                (decoded['name'] is String &&
+                    (decoded['name'] as String).isNotEmpty)
+                ? decoded['name'] as String
+                : 'VPadConnect PC',
+            baseUri: Uri(scheme: 'https', host: host, port: port),
+            fingerprint: fingerprint,
+          );
+          found[pcId] = device;
+        } catch (_) {
+          continue;
+        }
+      }
+    });
+    await Future<void>.delayed(timeout);
+    await subscription.cancel();
+    socket.close();
+    return found.values.toList(growable: false);
+  }
 
   Future<String> discoverFingerprint(Uri baseUri) async {
     final client = _newClient();
@@ -49,28 +185,42 @@ class PairingService {
 
     try {
       final info = await _readInfo(client, baseUri);
-      final reported = normalizeFingerprint((info['fingerprint'] ?? '').toString());
+      final reported = normalizeFingerprint(
+        (info['fingerprint'] ?? '').toString(),
+      );
       if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(reported)) {
-        throw const PairingException('The PC did not provide a valid TLS fingerprint.');
+        throw const PairingException(
+          'The PC did not provide a valid TLS fingerprint.',
+        );
       }
       if (info['secure'] != true) {
-        throw const PairingException('The desktop companion is not using HTTPS.');
+        throw const PairingException(
+          'The desktop companion is not using HTTPS.',
+        );
       }
       if (observedFingerprint != null &&
           normalizeFingerprint(observedFingerprint!) != reported) {
-        throw const PairingException('The presented TLS certificate does not match the PC fingerprint.');
+        throw const PairingException(
+          'The presented TLS certificate does not match the PC fingerprint.',
+        );
       }
       return reported;
     } on PairingException {
       rethrow;
     } on SocketException {
-      throw const PairingException('Could not reach the PC. Check the address, port, firewall, and Wi-Fi network.');
+      throw const PairingException(
+        'Could not reach the PC. Check the address, port, firewall, and Wi-Fi network.',
+      );
     } on HandshakeException {
-      throw const PairingException('The TLS handshake failed. Check that VPadConnect is running on the PC.');
+      throw const PairingException(
+        'The TLS handshake failed. Check that VPadConnect is running on the PC.',
+      );
     } on HttpException {
       throw const PairingException('The PC returned an invalid HTTP response.');
     } on FormatException {
-      throw const PairingException('The PC returned an invalid server identity.');
+      throw const PairingException(
+        'The PC returned an invalid server identity.',
+      );
     } catch (error) {
       throw PairingException('Could not read the PC identity: $error');
     } finally {
@@ -84,7 +234,9 @@ class PairingService {
   }) async {
     final fingerprint = normalizeFingerprint(target.fingerprint ?? '');
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint)) {
-      throw const PairingException('A verified certificate fingerprint is required before pairing.');
+      throw const PairingException(
+        'A verified certificate fingerprint is required before pairing.',
+      );
     }
 
     final client = _newClient();
@@ -95,54 +247,198 @@ class PairingService {
 
     try {
       final info = await _readInfo(client, target.baseUri);
-      final reported = normalizeFingerprint((info['fingerprint'] ?? '').toString());
+      final reported = normalizeFingerprint(
+        (info['fingerprint'] ?? '').toString(),
+      );
       if (reported != fingerprint || info['secure'] != true) {
-        throw const PairingException('TLS fingerprint verification failed. Pairing was stopped.');
+        throw const PairingException(
+          'TLS fingerprint verification failed. Pairing was stopped.',
+        );
       }
 
       final installationId = await _installationId();
-      final request = await client.postUrl(_endpoint(target.baseUri, '/api/pair'));
+      final request = await client.postUrl(
+        _endpoint(target.baseUri, '/api/pair'),
+      );
       request.headers.contentType = ContentType.json;
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-      request.add(utf8.encode(jsonEncode({
-        'code': target.code,
-        'name': deviceName.trim().isEmpty ? 'VPadConnect Mobile' : deviceName.trim(),
-        'device_id': installationId,
-      })));
+      request.add(
+        utf8.encode(
+          jsonEncode({
+            'code': target.code,
+            'name': deviceName.trim().isEmpty
+                ? 'VPadConnect Mobile'
+                : deviceName.trim(),
+            'device_id': installationId,
+          }),
+        ),
+      );
 
-      final response = await request.close().timeout(const Duration(seconds: 12));
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
       final body = await response.transform(utf8.decoder).join();
       final data = _decodeObject(body);
-      if (response.statusCode < 200 || response.statusCode >= 300 || data['ok'] != true) {
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          data['ok'] != true) {
         throw PairingException(
           '${data['error'] ?? 'Pairing failed.'} (HTTP ${response.statusCode})',
         );
       }
 
       final token = data['token'];
-      if (token is! String || token.isEmpty) {
-        throw const PairingException('The PC did not return a valid session token.');
+      final resumeToken = data['resume_token'];
+      final pcId = data['pc_id'];
+      final pairedDeviceId = data['device_id'];
+      if (token is! String ||
+          token.isEmpty ||
+          resumeToken is! String ||
+          resumeToken.isEmpty ||
+          pcId is! String ||
+          pairedDeviceId is! String) {
+        throw const PairingException(
+          'The PC did not return a valid session token.',
+        );
       }
-
-      return PairedSession(
+      final session = PairedSession(
         baseUri: target.baseUri,
         token: token,
         deviceName: (data['name'] ?? deviceName).toString(),
         fingerprint: fingerprint,
         gamepadAvailable: data['gamepad_available'] != false,
+        pcName: (data['pc_name'] ?? data['name'] ?? 'VPadConnect PC')
+            .toString(),
+        pcId: pcId,
+        deviceId: pairedDeviceId,
+        resumeToken: resumeToken,
       );
+      await _savePairedDevice(
+        PairedDevice(
+          pcId: session.pcId,
+          deviceId: session.deviceId,
+          name: session.pcName,
+          baseUri: session.baseUri,
+          fingerprint: session.fingerprint,
+          resumeToken: session.resumeToken,
+          gamepadAvailable: session.gamepadAvailable,
+        ),
+      );
+      return session;
     } on PairingException {
       rethrow;
     } on SocketException {
-      throw const PairingException('Could not reach the PC. Check the address, port, firewall, and Wi-Fi network.');
+      throw const PairingException(
+        'Could not reach the PC. Check the address, port, firewall, and Wi-Fi network.',
+      );
     } on HandshakeException {
-      throw const PairingException('The PC certificate did not match the verified fingerprint.');
+      throw const PairingException(
+        'The PC certificate did not match the verified fingerprint.',
+      );
     } on HttpException {
       throw const PairingException('The PC returned an invalid HTTP response.');
     } on FormatException {
-      throw const PairingException('The PC returned an invalid pairing response.');
+      throw const PairingException(
+        'The PC returned an invalid pairing response.',
+      );
     } catch (error) {
       throw PairingException('Pairing failed: $error');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<PairedSession> reconnect(
+    PairedDevice device, {
+    Uri? discoveredAddress,
+  }) async {
+    final baseUri = discoveredAddress ?? device.baseUri;
+    final client = _newClient();
+    final fingerprint = normalizeFingerprint(device.fingerprint);
+    String? observedFingerprint;
+    client.badCertificateCallback = (certificate, host, port) {
+      observedFingerprint = sha256.convert(certificate.der).toString();
+      return normalizeFingerprint(observedFingerprint!) == fingerprint;
+    };
+    try {
+      final info = await _readInfo(client, baseUri);
+      if (info['pc_id'] != device.pcId ||
+          normalizeFingerprint((info['fingerprint'] ?? '').toString()) !=
+              fingerprint ||
+          info['secure'] != true ||
+          (observedFingerprint != null &&
+              normalizeFingerprint(observedFingerprint!) != fingerprint)) {
+        throw const PairingException(
+          'The discovered PC identity or TLS certificate does not match this trusted device.',
+        );
+      }
+      final request = await client.postUrl(
+        _endpoint(baseUri, '/api/reconnect'),
+      );
+      request.headers.contentType = ContentType.json;
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer ${device.resumeToken}',
+      );
+      request.add(utf8.encode(jsonEncode({'device_id': device.deviceId})));
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      final data = _decodeObject(await response.transform(utf8.decoder).join());
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          data['ok'] != true) {
+        throw PairingException(
+          (data['error'] ?? 'Could not reconnect to this PC.').toString(),
+        );
+      }
+      final token = data['token'];
+      if (token is! String || token.isEmpty || data['pc_id'] != device.pcId) {
+        throw const PairingException(
+          'The PC returned an invalid reconnect response.',
+        );
+      }
+      final session = PairedSession(
+        baseUri: baseUri,
+        token: token,
+        deviceName: (data['name'] ?? device.name).toString(),
+        fingerprint: device.fingerprint,
+        gamepadAvailable: data['gamepad_available'] != false,
+        pcName: (data['pc_name'] ?? device.name).toString(),
+        pcId: device.pcId,
+        deviceId: device.deviceId,
+        resumeToken: device.resumeToken,
+      );
+      await _savePairedDevice(
+        PairedDevice(
+          pcId: session.pcId,
+          deviceId: session.deviceId,
+          name: session.pcName,
+          baseUri: baseUri,
+          fingerprint: session.fingerprint,
+          resumeToken: session.resumeToken,
+          gamepadAvailable: session.gamepadAvailable,
+        ),
+      );
+      return session;
+    } on PairingException {
+      rethrow;
+    } on SocketException {
+      throw const PairingException(
+        'Could not find this PC on the local network. Refresh discovery and try again.',
+      );
+    } on HandshakeException {
+      throw const PairingException(
+        'The PC certificate did not match its saved fingerprint.',
+      );
+    } on HttpException {
+      throw const PairingException(
+        'The PC returned an invalid reconnect response.',
+      );
+    } on FormatException {
+      throw const PairingException(
+        'The PC returned an invalid reconnect response.',
+      );
     } finally {
       client.close(force: true);
     }
@@ -152,13 +448,19 @@ class PairingService {
     final client = _newClient();
     final fingerprint = normalizeFingerprint(session.fingerprint);
     client.badCertificateCallback = (certificate, host, port) {
-      return normalizeFingerprint(sha256.convert(certificate.der).toString()) == fingerprint;
+      return normalizeFingerprint(sha256.convert(certificate.der).toString()) ==
+          fingerprint;
     };
 
     try {
-      final request = await client.postUrl(_endpoint(session.baseUri, '/api/disconnect'));
+      final request = await client.postUrl(
+        _endpoint(session.baseUri, '/api/disconnect'),
+      );
       request.headers.contentType = ContentType.json;
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${session.token}');
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer ${session.token}',
+      );
       request.add(utf8.encode('{}'));
       await request.close().timeout(const Duration(seconds: 5));
     } catch (_) {
@@ -207,9 +509,10 @@ class PairingService {
     }
 
     final random = Random.secure();
-    final generated = List<int>.generate(16, (_) => random.nextInt(256))
-        .map((value) => value.toRadixString(16).padLeft(2, '0'))
-        .join();
+    final generated = List<int>.generate(
+      16,
+      (_) => random.nextInt(256),
+    ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
     await _storage.write(key: key, value: generated);
     return generated;
   }
