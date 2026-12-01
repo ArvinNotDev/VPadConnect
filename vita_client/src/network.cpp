@@ -124,8 +124,9 @@ FrameReadResult recv_exact(SSL* ssl, std::vector<unsigned char>& buf,
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(timeout_ms);
     bool wait_for_write = false;
+    bool wait_for_socket = false;
     while (buf.size() < count) {
-        if (SSL_pending(ssl) <= 0 && !SSL_has_pending(ssl)) {
+        if (SSL_pending(ssl) <= 0 && (wait_for_socket || !SSL_has_pending(ssl))) {
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) return FrameReadResult::Timeout;
             const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now);
@@ -143,6 +144,7 @@ FrameReadResult recv_exact(SSL* ssl, std::vector<unsigned char>& buf,
                 if (errno == EINTR) continue;
                 return FrameReadResult::Error;
             }
+            wait_for_socket = false;
         }
 
         unsigned char chunk[2048];
@@ -152,19 +154,26 @@ FrameReadResult recv_exact(SSL* ssl, std::vector<unsigned char>& buf,
             if (ssl_error == SSL_ERROR_ZERO_RETURN ||
                 (ssl_error == SSL_ERROR_SYSCALL && n == 0))
                 return FrameReadResult::Closed;
-            if (ssl_error == SSL_ERROR_WANT_READ) wait_for_write = false;
-            else if (ssl_error == SSL_ERROR_WANT_WRITE) wait_for_write = true;
-            else if (ssl_error == SSL_ERROR_SYSCALL &&
-                     (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+            if (ssl_error == SSL_ERROR_WANT_READ) {
                 wait_for_write = false;
-            else
+                wait_for_socket = true;
+            } else if (ssl_error == SSL_ERROR_WANT_WRITE) {
+                wait_for_write = true;
+                wait_for_socket = true;
+            } else if (ssl_error == SSL_ERROR_SYSCALL &&
+                       (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                wait_for_write = false;
+                wait_for_socket = true;
+            } else {
                 return FrameReadResult::Error;
+            }
             if (std::chrono::steady_clock::now() >= deadline)
                 return FrameReadResult::Timeout;
             continue;
         }
         buf.insert(buf.end(), chunk, chunk + n);
         wait_for_write = false;
+        wait_for_socket = false;
     }
     return FrameReadResult::Frame;
 }
