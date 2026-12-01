@@ -266,8 +266,8 @@ void adjust_setting(uint32_t pad) {
  else if(setting_index==7&&dir){settings.rear_left_action=static_cast<uint8_t>((settings.rear_left_action+6+dir)%6);changed=true;}
  else if(setting_index==8&&dir){settings.rear_right_action=static_cast<uint8_t>((settings.rear_right_action+6+dir)%6);changed=true;}
  else if(setting_index==9&&dir){settings.rear_split=static_cast<uint8_t>(std::clamp<int>(settings.rear_split+dir*2,30,70));changed=true;}
- else if(setting_index==10&&dir){settings.l2_mode=static_cast<uint8_t>(1-settings.l2_mode);changed=true;}
- else if(setting_index==11&&dir){settings.r2_mode=static_cast<uint8_t>(1-settings.r2_mode);changed=true;}
+ else if(setting_index==10&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.l2_mode=static_cast<uint8_t>(1-settings.l2_mode);changed=true;}
+ else if(setting_index==11&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.r2_mode=static_cast<uint8_t>(1-settings.r2_mode);changed=true;}
  else if(setting_index>=12&&setting_index<24&&dir){int i=setting_index-12;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
  else if(setting_index==24&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
  else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
@@ -285,7 +285,7 @@ void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
    ui_touch_id=touch_id;
    const int touch_x=front.report[0].x*960/1920;
    const int touch_y=front.report[0].y*544/1088;
-   if(touch_x>=880&&touch_y>=68&&touch_y<=128) {
+   if(touch_x>=860&&touch_y>=68&&touch_y<=128) {
     screen=Screen::Home;
     raw=RawInput{};
     ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
@@ -406,7 +406,7 @@ void process_play_touch(const SceTouchData& td,RawInput& raw) {
   const int x=p.x*960/1920;
   const int y=p.y*544/1088;
   // The upper-right X control is reserved for touch-to-exit, not mouse motion.
-  if(x>=880&&y>=68&&y<=128)continue;
+  if(x>=860&&y>=68&&y<=128)continue;
   points[count++]={p.id,p.x,p.y};
  }
  const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
