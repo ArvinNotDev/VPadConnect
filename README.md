@@ -75,7 +75,7 @@ The recommended way to install VPadConnect is the **Windows x64 setup installer*
 
 The installer is self-contained: it includes the application and the official ViGEmBus 1.22.0 installer. Python and an internet connection during installation are not required. The release also provides <code>SHA256SUMS.txt</code> for checksum verification.
 
-The upcoming **Beta 6** release will include three platform downloads:
+The **Beta 6** release includes three platform downloads:
 
 | File | Platform | Notes |
 |---|---|---|
@@ -83,7 +83,7 @@ The upcoming **Beta 6** release will include three platform downloads:
 | <code>VPadConnect.apk</code> | Android | The existing Beta 5 APK, reused byte-for-byte; no new Android build is planned |
 | <code>VPadConnect-Vita.vpk</code> | PS Vita | The tested native Vita companion package |
 
-All three files will be attached to the same [Beta 6 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
+All three files are attached to the same [Beta 6 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
 
 ### System requirements
 
