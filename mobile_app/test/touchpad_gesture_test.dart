@@ -69,6 +69,85 @@ void main() {
     await input.dispose();
   });
 
+  testWidgets('tap recognition delay controls single-click latency', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(180);
+    const location = Offset(100, 100);
+
+    gestureState.dispatchTestPointerDown(1, location);
+    gestureState.dispatchTestPointerUp(1, location);
+    await tester.pump(const Duration(milliseconds: 179));
+    expect(leftPressTransitions(), 0);
+
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(leftPressTransitions(), 1);
+    expect(mouse(frames.last)['left'], 1);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(mouse(frames.last)['left'], 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('tap recognition delay is adjustable in touchpad preferences', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    expect(find.text('Tap recognition delay'), findsOneWidget);
+    expect(find.text('450 ms'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('double tap remains recognized inside configured delay', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(220);
+    const location = Offset(100, 100);
+
+    gestureState.dispatchTestPointerDown(1, location);
+    gestureState.dispatchTestPointerUp(1, location);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    gestureState.dispatchTestPointerDown(2, location);
+    gestureState.dispatchTestPointerUp(2, location);
+    await tester.pump();
+    expect(leftPressTransitions(), 1);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(leftPressTransitions(), 2);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(mouse(frames.last)['left'], 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('tap after configured delay becomes a separate click', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(140);
+    const location = Offset(100, 100);
+
+    gestureState.dispatchTestPointerDown(1, location);
+    gestureState.dispatchTestPointerUp(1, location);
+    await tester.pump(const Duration(milliseconds: 141));
+    expect(leftPressTransitions(), 1);
+
+    gestureState.dispatchTestPointerDown(2, location);
+    gestureState.dispatchTestPointerUp(2, location);
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(leftPressTransitions(), 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
   testWidgets('second tap does not click until it is released', (tester) async {
     await mountSurface(tester);
     const location = Offset(100, 100);
@@ -165,6 +244,7 @@ void main() {
     tester,
   ) async {
     await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(220);
     const location = Offset(100, 100);
     gestureState.dispatchTestPointerDown(1, location);
     await tester.pump(const Duration(milliseconds: 40));
