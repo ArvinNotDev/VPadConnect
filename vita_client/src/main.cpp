@@ -59,7 +59,7 @@ std::array<bool,SCE_TOUCH_MAX_REPORT> previous_touch_valid{};
 
 void text(int x,int y,unsigned color,float scale,const char* fmt,...) {
  char b[512]; va_list args; va_start(args,fmt); std::vsnprintf(b,sizeof(b),fmt,args); va_end(args);
- if(font) vita2d_pgf_draw_text(font,x,y,color,scale,b);
+ if(font) vita2d_pgf_draw_text(font,x,y,color,scale*1.05f,b);
 }
 void box(float x,float y,float w,float h,unsigned color){vita2d_draw_rectangle(x,y,w,h,color);}
 void label(const char* s,int x,int y,unsigned color=MUTED,float scale=0.78f){text(x,y,color,scale,"%s",s);}
@@ -334,7 +334,7 @@ void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
     pairing_hint="Field selected. Press X to edit.";
    }
    else if(screen==Screen::Pair&&y>=448)update_pairing();
-   else if(screen==Screen::Settings&&y>=84&&y<492)setting_index=std::clamp(visible_top()+(y-84)/42,0,SETTINGS_COUNT-1);
+   else if(screen==Screen::Settings&&y>=84&&y<504)setting_index=std::clamp(visible_top()+(y-84)/42,0,SETTINGS_COUNT-1);
   }
  } else ui_touch_id=-1;
  if(pressed(pad,SCE_CTRL_START)&&screen==Screen::Home){running=false;return;}
