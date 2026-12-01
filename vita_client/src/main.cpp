@@ -155,6 +155,7 @@ void draw_pair() {
  box(34,429,892,54,PANEL2);
  text(54,452,link_color(ls),0.61f,"%s",link_label(ls).c_str());
  text(210,452,WHITE,0.58f,"%s",ls.message.c_str());
+ label(pairing_hint.c_str(),54,475,GOLD,0.50f);
  if(!profile.fingerprint.empty())text(38,505,MUTED,0.45f,"Pinned PC identity: %.32s...",profile.fingerprint.c_str());
  footer(pair_editing
         ?"D-pad Up/Down: character   X: add   Square: erase   Triangle: clear"
@@ -410,7 +411,6 @@ int main() {
   }
   uint32_t buttons=pad.buttons;
   if((buttons&(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))running=false;
-  update_pair_keyboard();
   process_ui(buttons,front);draw(state);
   previous_buttons=buttons;
   sceKernelDelayThread(16667);
