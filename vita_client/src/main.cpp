@@ -27,7 +27,7 @@ namespace {
 using namespace vpad;
 constexpr unsigned C(unsigned r,unsigned g,unsigned b,unsigned a=255){return r|(g<<8)|(b<<16)|(a<<24);}
 constexpr unsigned PANEL=C(24,32,47), PANEL2=C(31,43,62), BLUE=C(69,139,255), WHITE=C(239,244,252), MUTED=C(151,165,184), GREEN=C(76,208,145), RED=C(255,107,107), GOLD=C(255,198,89);
-enum class Screen { Home, Pair, Controller, Touchpad, Settings };
+enum class Screen { Home, Pair, Play, Controller, Touchpad, Settings };
 Screen screen=Screen::Home;
 Profile profile;
 Settings settings;
@@ -35,6 +35,8 @@ Network* net=nullptr;
 vita2d_pgf* font=nullptr;
 SceUID net_mem=-1;
 bool net_initialized=false, running=true;
+bool enter_play_when_connected=false;
+constexpr int SETTINGS_COUNT=29;
 bool pair_editing=false;
 int char_pos=0;
 std::string pairing_hint="Choose a field with the D-pad and press X to edit.";
@@ -68,10 +70,12 @@ bool pressed(uint32_t now,uint32_t bit){return (now&bit)&&!(previous_buttons&bit
 void begin_frame(){vita2d_start_drawing();vita2d_clear_screen();}
 void end_frame(){vita2d_end_drawing();vita2d_swap_buffers();}
 void header(const char* page) {
- box(0,0,960,58,C(18,25,38)); text(32,38,WHITE,1.05f,"VPadConnect"); label(page,250,37,BLUE,0.86f);
- box(0,57,960,2,BLUE);
+ box(0,0,960,64,C(18,25,38));
+ text(32,43,WHITE,1.10f,"VPadConnect");
+ label(page,260,42,BLUE,0.90f);
+ box(0,62,960,2,BLUE);
 }
-void footer(const char* s){box(0,512,960,32,C(18,25,38));label(s,28,534,MUTED,0.62f);}
+void footer(const char* s){box(0,508,960,36,C(18,25,38));label(s,28,532,MUTED,0.66f);}
 
 std::string* pair_value(int field) {
  static std::string* fields[] = {&edit_host, &edit_port, &edit_code, &edit_name};
@@ -91,26 +95,26 @@ const char* pair_characters(int field) {
 }
 void draw_home(const LinkStatus& ls) {
  header("VITA EDITION");
- box(30,78,900,104,PANEL);
- text(56,116,WHITE,1.18f,"VPadConnect Vita");
- label("A native controller and touch companion for your Windows PC.",56,145,MUTED,0.66f);
- box(700,96,206,48,PANEL2);
- box(718,114,10,10,link_color(ls));
- text(740,123,link_color(ls),0.68f,"%s",link_label(ls).c_str());
- box(30,194,900,66,PANEL2);
- text(52,220,WHITE,0.68f,"%.38s",profile.host.empty()?"No PC paired":profile.host.c_str());
- text(52,244,MUTED,0.58f,"Web Companion port %d",profile.port);
- text(470,232,MUTED,0.62f,"%.54s",ls.message.c_str());
+ box(30,76,900,116,PANEL);
+ text(56,116,WHITE,1.08f,"VPadConnect Vita - github.com/ArvinNotDev");
+ label("Native Vita controller and touch-mouse companion for Windows.",56,151,MUTED,0.73f);
+ box(708,95,198,52,PANEL2);
+ box(726,116,12,12,link_color(ls));
+ text(750,128,link_color(ls),0.72f,"%s",link_label(ls).c_str());
+ box(30,204,900,72,PANEL2);
+ text(52,233,WHITE,0.74f,"%.38s",profile.host.empty()?"No PC paired":profile.host.c_str());
+ text(52,258,MUTED,0.64f,"Web Companion port %d",profile.port);
+ text(470,244,MUTED,0.68f,"%.54s",ls.message.c_str());
  const char* items[]={"Pair with a PC","Controller diagnostics","Immersive touchpad","Settings and mappings"};
  const char* details[]={"Securely pair with your Windows PC","Inspect buttons, sticks and rear triggers","Use the front panel as a precision mouse","Customize controls and connection behavior"};
  for(int i=0;i<4;i++){
-  const int y=276+i*49;const bool selected=menu_index==i;
-  box(30,y,900,42,selected?PANEL2:PANEL);
+  const int y=286+i*50;const bool selected=menu_index==i;
+  box(30,y,900,44,selected?PANEL2:PANEL);
   if(selected)box(30,y,5,42,BLUE);
-  text(54,y+19,selected?BLUE:MUTED,0.55f,"0%d",i+1);
-  text(92,y+19,WHITE,0.72f,"%s",items[i]);
-  text(92,y+35,MUTED,0.52f,"%s",details[i]);
-  if(selected)text(886,y+27,GOLD,0.60f,"X");
+  text(54,y+20,selected?BLUE:MUTED,0.60f,"0%d",i+1);
+  text(92,y+21,WHITE,0.78f,"%s",items[i]);
+  text(92,y+38,MUTED,0.56f,"%s",details[i]);
+  if(selected)text(886,y+29,GOLD,0.64f,"X");
  }
  footer("D-pad: navigate     X: open     Start: exit");
 }
@@ -170,34 +174,57 @@ void draw_controller(const State& s,const LinkStatus& ls) {
  box(478,78,454,344,PANEL);
  const int sx[]={590,790},sy[]={210,355};const uint8_t axes[][2]={{s.lx,s.ly},{s.rx,s.ry}};
  for(int k=0;k<2;k++){box(sx[k]-75,sy[k]-75,150,150,PANEL2);box(sx[k]-1,sy[k]-75,2,150,C(70,83,103));box(sx[k]-75,sy[k]-1,150,2,C(70,83,103));int px=sx[k]-60+axes[k][0]*120/255,py=sy[k]-60+axes[k][1]*120/255;box(px-6,py-6,12,12,BLUE);text(sx[k]-28,sy[k]+100,WHITE,0.66f,"%s stick",k?"Right":"Left");}
- text(50,459,link_color(ls),0.65f,"L2/R2 are binary rear touch zones. Sticks and buttons update together.");
- text(50,484,MUTED,0.6f,"Back zone: L2 | Right zone: R2 by default. Change zones in Settings.");
+ text(50,459,link_color(ls),0.70f,"Rear L2/R2 send analog position or binary shooting input.");
+ text(50,484,MUTED,0.64f,"Configure each trigger independently in Settings.");
  footer("Circle: back     Hold Select+Start+L+R: quit");
 }
 int visible_top(){return (setting_index/10)*10;}
+const char* trigger_mode_names[]={"ANALOG","SHOOTING"};
 const char* rear_names[]={"L2","R2","GUIDE","L3","R3","OFF"};
 const char* mapping_names[]={"A","B","X","Y","LB","RB","BACK","START","GUIDE","L3","R3","UP","DOWN","LEFT","RIGHT"};
 const char* physical_names[]={"Cross","Circle","Square","Triangle","L","R","Select","Start","Up","Down","Left","Right"};
 void draw_settings() {
  header("SETTINGS & MAPPINGS");int top=visible_top();
- for(int row=top;row<std::min(27,top+10);row++){
-  int y=86+(row-top)*40;box(30,y,900,34,row==setting_index?PANEL2:PANEL);
-  if(row==0)text(48,y+24,WHITE,0.68f,"Stick deadzone: %u",settings.deadzone);
-  else if(row==1)text(48,y+24,WHITE,0.68f,"Stick sensitivity: %.1fx",settings.stick_sensitivity);
-  else if(row==2)text(48,y+24,WHITE,0.68f,"Touch sensitivity: %.1fx",settings.touch_sensitivity);
-  else if(row>=3&&row<=6){const char* a[]={"Invert left X","Invert left Y","Invert right X","Invert right Y"};bool v[]={settings.invert_lx,settings.invert_ly,settings.invert_rx,settings.invert_ry};text(48,y+24,WHITE,0.68f,"%s: %s",a[row-3],v[row-3]?"Yes":"No");}
-  else if(row==7)text(48,y+24,WHITE,0.68f,"Rear left zone: %s",rear_names[std::min<int>(5,settings.rear_left_action)]);
-  else if(row==8)text(48,y+24,WHITE,0.68f,"Rear right zone: %s",rear_names[std::min<int>(5,settings.rear_right_action)]);
-  else if(row==9)text(48,y+24,WHITE,0.68f,"Rear touch split: %u%%",settings.rear_split);
-  else if(row>=10&&row<22){int i=row-10;text(48,y+24,WHITE,0.65f,"%s maps to %s",physical_names[i],mapping_names[settings.button_map[i]]);}
-  else if(row==22)text(48,y+24,WHITE,0.68f,"Automatic reconnect: %s",profile.auto_reconnect?"On":"Off");
-  else if(row==23)text(48,y+24,WHITE,0.68f,"Rear touch mouse: %s",settings.rear_mouse_mode?"On":"Off");
-  else if(row==24)text(48,y+24,WHITE,0.68f,"Tap to click: %s",settings.tap_to_click?"On":"Off");
-  else if(row==25)text(48,y+24,RED,0.68f,"Disconnect from PC and release all controls");
-  else text(48,y+24,GOLD,0.68f,"Reset controller and touch settings");
+ for(int row=top;row<std::min(SETTINGS_COUNT,top+10);row++){
+  int y=84+(row-top)*42;box(30,y,900,36,row==setting_index?PANEL2:PANEL);
+  if(row==0)text(48,y+25,WHITE,0.72f,"Stick deadzone: %u",settings.deadzone);
+  else if(row==1)text(48,y+25,WHITE,0.72f,"Stick sensitivity: %.1fx",settings.stick_sensitivity);
+  else if(row==2)text(48,y+25,WHITE,0.72f,"Touch sensitivity: %.1fx",settings.touch_sensitivity);
+  else if(row>=3&&row<=6){const char* a[]={"Invert left X","Invert left Y","Invert right X","Invert right Y"};bool v[]={settings.invert_lx,settings.invert_ly,settings.invert_rx,settings.invert_ry};text(48,y+25,WHITE,0.72f,"%s: %s",a[row-3],v[row-3]?"Yes":"No");}
+  else if(row==7)text(48,y+25,WHITE,0.72f,"Rear left zone: %s",rear_names[std::min<int>(5,settings.rear_left_action)]);
+  else if(row==8)text(48,y+25,WHITE,0.72f,"Rear right zone: %s",rear_names[std::min<int>(5,settings.rear_right_action)]);
+  else if(row==9)text(48,y+25,WHITE,0.72f,"Rear touch split: %u%%",settings.rear_split);
+  else if(row==10)text(48,y+25,WHITE,0.72f,"L2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.l2_mode)]);
+  else if(row==11)text(48,y+25,WHITE,0.72f,"R2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.r2_mode)]);
+  else if(row>=12&&row<24){int i=row-12;text(48,y+25,WHITE,0.69f,"%s maps to %s",physical_names[i],mapping_names[settings.button_map[i]]);}
+  else if(row==24)text(48,y+25,WHITE,0.72f,"Automatic reconnect: %s",profile.auto_reconnect?"On":"Off");
+  else if(row==25)text(48,y+25,WHITE,0.72f,"Rear touch mouse: %s",settings.rear_mouse_mode?"On":"Off");
+  else if(row==26)text(48,y+25,WHITE,0.72f,"Tap to click: %s",settings.tap_to_click?"On":"Off");
+  else if(row==27)text(48,y+25,RED,0.72f,"Disconnect from PC and release all controls");
+  else text(48,y+25,GOLD,0.72f,"Reset controller and touch settings");
  }
- text(42,505,MUTED,0.58f,"D-pad: choose/change     X: toggle     L/R: adjust     Square: default map");
+ text(42,505,MUTED,0.62f,"D-pad: choose/change     X: toggle     L/R: adjust     Square: default map");
  footer("Circle: back");
+}
+void draw_play(const LinkStatus& ls) {
+ header("PLAY MODE");
+ box(28,82,904,346,PANEL);
+ text(58,124,WHITE,1.08f,"Controller + Touch Mouse");
+ text(58,154,link_color(ls),0.76f,"%s",link_label(ls).c_str());
+ text(58,184,MUTED,0.68f,"Your physical buttons and both sticks are forwarded to the PC.");
+ box(58,210,390,78,PANEL2);
+ text(82,242,BLUE,0.82f,"FRONT TOUCH");
+ text(82,269,WHITE,0.68f,"Move mouse  |  Tap for left click");
+ box(470,210,420,78,PANEL2);
+ text(494,242,GREEN,0.82f,"VITA CONTROLS");
+ text(494,269,WHITE,0.68f,"Buttons + D-pad + L/R + both analog sticks");
+ box(58,310,832,76,PANEL2);
+ text(82,342,GOLD,0.82f,"REAR TOUCHPAD");
+ text(82,370,WHITE,0.68f,"L2 / R2 use analog position or full-strength shooting mode");
+ box(868,72,64,52,RED);
+ text(891,108,WHITE,1.04f,"X");
+ label("Touch X to leave Play Mode",58,410,MUTED,0.56f);
+ footer("Exit: hold Select + R (R1) + right rear touch (R2)   |   Circle remains a game button");
 }
 void draw_touchpad(const LinkStatus& ls) {
  header("TOUCHPAD");box(18,69,924,428,C(20,28,42));
@@ -213,7 +240,7 @@ void draw_touchpad(const LinkStatus& ls) {
 }
 void draw(const State& state) {
  LinkStatus ls=net?net->status():LinkStatus{};begin_frame();
- switch(screen){case Screen::Home:draw_home(ls);break;case Screen::Pair:draw_pair();break;case Screen::Controller:draw_controller(state,ls);break;case Screen::Touchpad:draw_touchpad(ls);break;case Screen::Settings:draw_settings();break;}
+ switch(screen){case Screen::Home:draw_home(ls);break;case Screen::Pair:draw_pair();break;case Screen::Play:draw_play(ls);break;case Screen::Controller:draw_controller(state,ls);break;case Screen::Touchpad:draw_touchpad(ls);break;case Screen::Settings:draw_settings();break;}
  end_frame();
 }
 void update_pairing() {
@@ -226,7 +253,7 @@ void update_pairing() {
  if(port<1||port>65535){pairing_hint="Port must be between 1 and 65535.";return;}
  profile.host=edit_host;profile.port=port;profile.code=edit_code;
  if(!edit_name.empty())profile.device_name=edit_name;
- profile.token.clear();profile.fingerprint.clear();save_profile(profile);net->pair(profile);
+ profile.token.clear();profile.fingerprint.clear();save_profile(profile);enter_play_when_connected=true;net->pair(profile);
  pairing_hint="Checking the PC certificate and pairing code...";
 }
 void adjust_setting(uint32_t pad) {
@@ -239,16 +266,39 @@ void adjust_setting(uint32_t pad) {
  else if(setting_index==7&&dir){settings.rear_left_action=static_cast<uint8_t>((settings.rear_left_action+6+dir)%6);changed=true;}
  else if(setting_index==8&&dir){settings.rear_right_action=static_cast<uint8_t>((settings.rear_right_action+6+dir)%6);changed=true;}
  else if(setting_index==9&&dir){settings.rear_split=static_cast<uint8_t>(std::clamp<int>(settings.rear_split+dir*2,30,70));changed=true;}
- else if(setting_index>=10&&setting_index<22&&dir){int i=setting_index-10;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
- else if(setting_index==22&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
- else if(setting_index==23&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
- else if(setting_index==24&&pressed(pad,SCE_CTRL_CROSS)){settings.tap_to_click=!settings.tap_to_click;changed=true;}
- else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){net->disconnect();profile.token.clear();profile.fingerprint.clear();changed=true;}
- else if(setting_index==26&&pressed(pad,SCE_CTRL_CROSS)){settings=Settings{};changed=true;}
- if(pressed(pad,SCE_CTRL_SQUARE)&&setting_index>=10&&setting_index<22){int i=setting_index-10;const uint8_t defaults[]={0,1,2,3,4,5,6,7,11,12,13,14};settings.button_map[i]=defaults[i];changed=true;}
+ else if(setting_index==10&&dir){settings.l2_mode=static_cast<uint8_t>((settings.l2_mode+1+dir)%2);changed=true;}
+ else if(setting_index==11&&dir){settings.r2_mode=static_cast<uint8_t>((settings.r2_mode+1+dir)%2);changed=true;}
+ else if(setting_index>=12&&setting_index<24&&dir){int i=setting_index-12;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
+ else if(setting_index==24&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
+ else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
+ else if(setting_index==26&&pressed(pad,SCE_CTRL_CROSS)){settings.tap_to_click=!settings.tap_to_click;changed=true;}
+ else if(setting_index==27&&pressed(pad,SCE_CTRL_CROSS)){net->disconnect();profile.token.clear();profile.fingerprint.clear();changed=true;}
+ else if(setting_index==28&&pressed(pad,SCE_CTRL_CROSS)){settings=Settings{};changed=true;}
+ if(pressed(pad,SCE_CTRL_SQUARE)&&setting_index>=12&&setting_index<24){int i=setting_index-12;const uint8_t defaults[]={0,1,2,3,4,5,6,7,11,12,13,14};settings.button_map[i]=defaults[i];changed=true;}
  if(changed){profile.settings=settings;save_profile(profile);}
 }
-void process_ui(uint32_t pad,const SceTouchData& front) {
+void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
+ if(screen==Screen::Play) {
+  const int touch_id=front.reportNum?front.report[0].id:-1;
+  if(touch_id<0)ui_touch_id=-1;
+  else if(touch_id!=ui_touch_id) {
+   ui_touch_id=touch_id;
+   const int touch_x=front.report[0].x*960/1920;
+   const int touch_y=front.report[0].y*544/1088;
+   if(touch_x>=880&&touch_y>=68&&touch_y<=128) {
+    screen=Screen::Home;
+    raw=RawInput{};
+    ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+   }
+  }
+  const uint32_t exit_buttons=SCE_CTRL_SELECT|SCE_CTRL_RTRIGGER;
+  if((pad&exit_buttons)==exit_buttons&&raw.rear_right) {
+   screen=Screen::Home;
+   raw=RawInput{};
+   ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+  }
+  return;
+ }
  if(screen!=Screen::Touchpad) {
   int touch_id=front.reportNum?front.report[0].id:-1;
   if(touch_id<0)ui_touch_id=-1;
@@ -266,7 +316,7 @@ void process_ui(uint32_t pad,const SceTouchData& front) {
     pairing_hint="Field selected. Press X to edit.";
    }
    else if(screen==Screen::Pair&&y>=448)update_pairing();
-   else if(screen==Screen::Settings&&y>=86&&y<486)setting_index=std::clamp(visible_top()+(y-86)/40,0,26);
+   else if(screen==Screen::Settings&&y>=84&&y<492)setting_index=std::clamp(visible_top()+(y-84)/42,0,SETTINGS_COUNT-1);
   }
  } else ui_touch_id=-1;
  if(pressed(pad,SCE_CTRL_START)&&screen==Screen::Home){running=false;return;}
@@ -317,8 +367,8 @@ void process_ui(uint32_t pad,const SceTouchData& front) {
   }
   if(pressed(pad,SCE_CTRL_START))update_pairing();
  } else if(screen==Screen::Settings) {
-  if(pressed(pad,SCE_CTRL_DOWN))setting_index=(setting_index+1)%27;
-  if(pressed(pad,SCE_CTRL_UP))setting_index=(setting_index+26)%27;
+  if(pressed(pad,SCE_CTRL_DOWN))setting_index=(setting_index+1)%SETTINGS_COUNT;
+  if(pressed(pad,SCE_CTRL_UP))setting_index=(setting_index+SETTINGS_COUNT-1)%SETTINGS_COUNT;
   adjust_setting(pad);
  } else if(screen==Screen::Touchpad&&pressed(pad,SCE_CTRL_TRIANGLE))screen=Screen::Home;
 }
@@ -348,6 +398,23 @@ void process_touchpad(const SceTouchData& td,const SceCtrlData& pad,vpad::RawInp
  raw.mouse_right=Clock::now()<click_until[1]||(pad.buttons&SCE_CTRL_CIRCLE);
  raw.mouse_middle=Clock::now()<click_until[2]||(pad.buttons&SCE_CTRL_SQUARE);
 }
+void process_play_touch(const SceTouchData& td,RawInput& raw) {
+ std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};
+ size_t count=0;
+ for(unsigned i=0;i<std::min<unsigned>(td.reportNum,SCE_TOUCH_MAX_REPORT);i++) {
+  const auto& p=td.report[i];
+  const int x=p.x*960/1920;
+  const int y=p.y*544/1088;
+  // The upper-right X control is reserved for touch-to-exit, not mouse motion.
+  if(x>=880&&y>=68&&y<=128)continue;
+  points[count++]={p.id,p.x,p.y};
+ }
+ const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
+ raw.mouse_dx=std::clamp(raw.mouse_dx+touch.dx,-2048,2048);
+ raw.mouse_dy=std::clamp(raw.mouse_dy+touch.dy,-2048,2048);
+ raw.scroll=std::clamp(raw.scroll+touch.scroll,-20,20);
+ if(touch.click&&settings.tap_to_click)raw.mouse_left=true;
+}
 void poll_input(SceCtrlData& pad,SceTouchData& front,SceTouchData& back,RawInput& raw) {
  sceCtrlPeekBufferPositive(0,&pad,1);sceTouchPeek(SCE_TOUCH_PORT_FRONT,&front,1);sceTouchPeek(SCE_TOUCH_PORT_BACK,&back,1);
  uint32_t b=pad.buttons;
@@ -355,19 +422,26 @@ void poll_input(SceCtrlData& pad,SceTouchData& front,SceTouchData& back,RawInput
  raw.up=b&SCE_CTRL_UP;raw.down=b&SCE_CTRL_DOWN;raw.left=b&SCE_CTRL_LEFT;raw.right=b&SCE_CTRL_RIGHT;
  raw.l=b&SCE_CTRL_LTRIGGER;raw.r=b&SCE_CTRL_RTRIGGER;raw.start=b&SCE_CTRL_START;raw.select=b&SCE_CTRL_SELECT;
  raw.lx=pad.lx;raw.ly=pad.ly;raw.rx=pad.rx;raw.ry=pad.ry;
- if(settings.rear_mouse_mode) {
-  std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};size_t count=std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);
-  for(size_t i=0;i<count;i++)points[i]={back.report[i].id,back.report[i].x,back.report[i].y};
-  TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
-  raw.mouse_dx=std::clamp(raw.mouse_dx+motion.dx,-2048,2048);raw.mouse_dy=std::clamp(raw.mouse_dy+motion.dy,-2048,2048);
- } else {
-  back_tracker.reset();
-  const int split=back_info.minAaX+(back_info.maxAaX-back_info.minAaX)*settings.rear_split/100;
-  for(unsigned i=0;i<std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);i++) {
-   if(back.report[i].x<split)raw.rear_left=true;else raw.rear_right=true;
+ const int split=back_info.minAaX+(back_info.maxAaX-back_info.minAaX)*settings.rear_split/100;
+ for(unsigned i=0;i<std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);i++) {
+  const auto& point=back.report[i];
+  const uint8_t value=rear_touch_value_from_y(point.y,back_info.minAaY,back_info.maxAaY);
+  if(point.x<split) {
+   raw.rear_left=true;
+   raw.rear_left_value=std::max(raw.rear_left_value,value);
+  } else {
+   raw.rear_right=true;
+   raw.rear_right_value=std::max(raw.rear_right_value,value);
   }
  }
- if(screen==Screen::Touchpad)process_touchpad(front,pad,raw);
+ if(settings.rear_mouse_mode) {
+  std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};
+  const size_t count=std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);
+  for(size_t i=0;i<count;i++)points[i]={back.report[i].id,back.report[i].x,back.report[i].y};
+  const TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
+  raw.mouse_dx=std::clamp(raw.mouse_dx+motion.dx,-2048,2048);
+  raw.mouse_dy=std::clamp(raw.mouse_dy+motion.dy,-2048,2048);
+ } else back_tracker.reset();
 }
 void init_network() {
  sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
@@ -398,9 +472,14 @@ int main() {
  profile=load_profile();settings=profile.settings;save_profile(profile);
  vita2d_init();font=vita2d_load_default_pgf();
  net=new Network(profile);net->start();
+ enter_play_when_connected=!profile.token.empty();
  SceCtrlData pad{};SceTouchData front{},back{};
  while(running) {
   RawInput raw{};poll_input(pad,front,back,raw);
+  const uint32_t buttons=pad.buttons;
+  process_ui(buttons,front,raw);
+  if(screen==Screen::Play)process_play_touch(front,raw);
+  else if(screen==Screen::Touchpad)process_touchpad(front,pad,raw);
   State state=map_input(raw,settings);
   if(net) {
    net->set_input(state);
@@ -408,10 +487,16 @@ int main() {
    if(live.token!=profile.token||live.fingerprint!=profile.fingerprint) {
     profile.token=live.token;profile.fingerprint=live.fingerprint;save_profile(profile);
    }
+   if(enter_play_when_connected&&net->status().state==LinkState::Connected) {
+    screen=Screen::Play;
+    enter_play_when_connected=false;
+    pair_editing=false;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+   }
   }
-  uint32_t buttons=pad.buttons;
-  if((buttons&(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))running=false;
-  process_ui(buttons,front);draw(state);
+  if(screen!=Screen::Play&&
+     (buttons&(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==
+     (SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))running=false;
+  draw(state);
   previous_buttons=buttons;
   sceKernelDelayThread(16667);
  }
