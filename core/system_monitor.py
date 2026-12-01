@@ -44,11 +44,16 @@ class SystemMonitor:
             try:
                 result["cpu"].update(available=True, percent=round(float(psutil.cpu_percent(interval=None)), 1))
                 temps = psutil.sensors_temperatures(fahrenheit=False) or {}
-                values = [
-                    float(sensor.current)
-                    for sensors in temps.values() for sensor in sensors
-                    if getattr(sensor, "current", None) is not None and -20 <= float(sensor.current) <= 150
-                ]
+                values = []
+                for group, sensors in temps.items():
+                    for sensor in sensors:
+                        label = f"{group} {getattr(sensor, 'label', '')}".casefold()
+                        current = getattr(sensor, "current", None)
+                        if (current is not None
+                                and any(tag in label for tag in ("cpu", "core", "package", "tctl", "tdie"))):
+                            value = float(current)
+                            if -20 <= value <= 150:
+                                values.append(value)
                 if values:
                     result["cpu"]["temperature_c"] = round(max(values), 1)
             except Exception:

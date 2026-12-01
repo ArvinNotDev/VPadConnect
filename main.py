@@ -39,6 +39,11 @@ def main():
 
     from PySide6.QtWidgets import QApplication
     from core.utils.paths import APP_NAME, initialize_storage
+    from core.windows_startup import acquire_single_instance
+
+    if not acquire_single_instance():
+        _close_splash(splash)
+        return 0
 
     app = QApplication(sys.argv)
     app.setOrganizationName(APP_NAME)

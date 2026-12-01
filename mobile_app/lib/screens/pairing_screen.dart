@@ -86,29 +86,54 @@ class _PairingScreenState extends State<PairingScreen> {
   }
 
   Future<void> _forget(PairedDevice device) async {
-    final confirmed = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Forget this PC?'),
+        title: const Text('Manage PC trust'),
         content: Text(
-          'Remove the saved trust for ${device.name}? You will need to scan its QR code to pair again.',
+          'Revoking on the PC requires it to be reachable. Removing this entry from the phone only does not revoke trust on ${device.name}.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Cancel'),
           ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'local'),
+            child: const Text('Remove only here'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Forget'),
+            onPressed: () => Navigator.pop(dialogContext, 'revoke'),
+            child: const Text('Revoke on PC'),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
-    await _service.forgetPairedDevice(device);
-    await _loadPairedDevices();
-    if (mounted) setState(() => _error = null);
+    if (choice == null) return;
+    if (choice == 'local') {
+      await _service.removePairedDeviceLocally(device);
+      await _loadPairedDevices();
+      if (mounted) {
+        setState(
+          () => _error =
+              'Removed from this phone only. The PC may still trust this device. To revoke desktop trust, use Settings > Web Companion > Manage trusted mobile devices on that PC.',
+        );
+      }
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _service.revokePairedDeviceTrust(device);
+      await _loadPairedDevices();
+      if (mounted) setState(() => _error = null);
+    } on PairingException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override

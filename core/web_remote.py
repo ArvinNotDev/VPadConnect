@@ -131,7 +131,7 @@ def validate_web_controller_state(candidate: Any) -> dict[str, Any] | None:
             "joystick": full_sticks, "mouse": mouse}
 
 
-def _ensure_windows_firewall_rule(port: int) -> None:
+def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> None:
     """Request a narrowly scoped private-network rule when Windows Firewall lacks one."""
     if os.name != "nt":
         return
@@ -143,6 +143,8 @@ def _ensure_windows_firewall_rule(port: int) -> None:
         )
         details = (check.stdout + check.stderr).lower()
         if rule_name.lower() in details and "no rules match" not in details:
+            return
+        if not allow_prompt:
             return
         rule_args = (
             "advfirewall firewall add rule "
@@ -331,6 +333,29 @@ class WebRemoteServer:
 
     def controller_layouts(self) -> list[dict[str, Any]]:
         return load_controller_layouts()
+
+    def trusted_devices_snapshot(self) -> list[dict[str, Any]]:
+        """Return safe trust metadata for the local desktop management UI."""
+        with self._lock:
+            trusted = self._trusted_devices()
+            active = {
+                str(session.get("device_id"))
+                for session in self._sessions.values()
+                if session.get("device_id")
+            }
+        return [
+            {"device_id": device_id, "name": value["name"], "connected": device_id in active}
+            for device_id, value in sorted(
+                trusted.items(), key=lambda item: (item[1]["name"].casefold(), item[0])
+            )
+        ]
+
+    def revoke_trusted_device(self, device_id: str) -> bool:
+        """Revoke one device from the desktop without needing its mobile token."""
+        if (not isinstance(device_id, str) or len(device_id) != 32
+                or any(char not in "0123456789abcdef" for char in device_id.lower())):
+            return False
+        return self._forget_trusted_device(device_id.lower())
 
     def send_layout_preview(self, session_id: str, layout: dict[str, Any]) -> bool:
         try:
@@ -566,7 +591,7 @@ class WebRemoteServer:
                 except OSError:
                     continue
 
-    def start(self, port: int | None = None) -> None:
+    def start(self, port: int | None = None, *, request_firewall_consent: bool = False) -> None:
         if self.running:
             return
         if port is not None:
@@ -574,7 +599,7 @@ class WebRemoteServer:
                 raise ValueError("The HTTPS port must be between 1024 and 65535.")
             self.port = port
         self._advertised_host = get_lan_ip()
-        _ensure_windows_firewall_rule(self.port)
+        _ensure_windows_firewall_rule(self.port, allow_prompt=request_firewall_consent)
         tls_context, self.fingerprint = create_web_server_ssl_context([self._advertised_host])
         self._stop_event.clear()
         self.rotate_pairing_code()
@@ -810,8 +835,11 @@ class WebRemoteServer:
         with self._lock:
             if self._sessions.get(token) is not session or session.get("closed", False):
                 return
+            was_active = bool(session.get("monitor_active", False))
             session["monitor_active"] = bool(active)
             if active:
+                if not was_active:
+                    session["monitor_sequence"] = self._monitor_sequence
                 self._monitor_consumers.add(token)
                 if self._monitor_thread is None or not self._monitor_thread.is_alive():
                     self._monitor_thread = threading.Thread(
@@ -835,15 +863,21 @@ class WebRemoteServer:
                     if self._monitor_thread is current:
                         self._monitor_thread = None
                     return
+            sample_started = time.monotonic()
             try:
                 snapshot = sampler.snapshot()
             except Exception:
                 self.app.logger.exception("System monitor sampling failed")
                 snapshot = {"error": "System metrics are temporarily unavailable."}
             with self._lock:
+                if not self._monitor_consumers:
+                    if self._monitor_thread is current:
+                        self._monitor_thread = None
+                    return
                 self._monitor_snapshot = snapshot
                 self._monitor_sequence += 1
-            time.sleep(1.5)
+            remaining = max(0.0, 1.5 - (time.monotonic() - sample_started))
+            self._stop_event.wait(remaining)
         with self._lock:
             if self._monitor_thread is current:
                 self._monitor_thread = None

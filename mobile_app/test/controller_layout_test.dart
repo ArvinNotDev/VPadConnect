@@ -36,4 +36,41 @@ void main() {
     first['action'] = 'A';
     expect(() => ControllerControl.fromJson(first), throwsFormatException);
   });
+
+  test('unsupported properties and non-normalized canvases are rejected', () {
+    final original = ControllerLayout.createDefault();
+    expect(
+      () => ControllerLayout.fromJson({
+        ...original.toJson(),
+        'vendor_extension': {'custom': true},
+      }),
+      throwsFormatException,
+    );
+    expect(
+      () => ControllerLayout.fromJson({
+        ...original.toJson(),
+        'canvas': {'width': 800, 'height': 600},
+      }),
+      throwsFormatException,
+    );
+  });
+
+  test('the existing Guide button mapping round trips', () {
+    final layout = ControllerLayout.createDefault();
+    final button = layout.controls.firstWhere(
+      (control) => control.type == 'button',
+    );
+    final guide = button.copyWith(action: 'GUIDE', label: 'GUIDE');
+    final encoded = layout.copyWith(
+      controls: [
+        guide,
+        ...layout.controls.where((control) => control.id != button.id),
+      ],
+    );
+
+    expect(
+      ControllerLayout.fromJson(encoded.toJson()).controls.first.action,
+      'GUIDE',
+    );
+  });
 }

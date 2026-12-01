@@ -64,3 +64,18 @@ def test_pair_reconnect_and_unpair_use_persisted_token_hash(tmp_path, monkeypatc
         assert rejected.status_code == 401
     finally:
         server.stop()
+
+
+def test_desktop_can_revoke_an_offline_device_without_its_token(tmp_path, monkeypatch):
+    import core.web_remote as web_remote
+
+    monkeypatch.setattr(web_remote, "data_path", lambda *parts: tmp_path.joinpath(*parts))
+    server = web_remote.WebRemoteServer(object(), object(), object())
+    device_id = "b" * 32
+    server._save_trusted_device(device_id, "resume-token-with-enough-entropy-123456", "Offline phone")
+
+    snapshot = server.trusted_devices_snapshot()
+    assert snapshot == [{"device_id": device_id, "name": "Offline phone", "connected": False}]
+    assert server.revoke_trusted_device(device_id) is True
+    assert server.trusted_devices_snapshot() == []
+    assert server.revoke_trusted_device(device_id) is False

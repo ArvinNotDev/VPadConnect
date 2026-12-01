@@ -15,6 +15,7 @@ from ui.icons import SMALL_ICON_SIZE, icon
 from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 from core.dev_logging import configure_developer_logging, resolve_log_path, clear_log_file as clear_developer_log_file
 from core import windows_startup
+from core import windows_firewall
 
 
 class _WheelSafeSpinBox(QSpinBox):
@@ -177,6 +178,22 @@ class SettingsPage(QWidget):
             "Register VPadConnect for the current Windows user. No administrator access is required."
         )
         device_form.addRow(self.chk_windows_startup)
+
+        self.chk_discovery_firewall = QCheckBox(
+            "Allow LAN discovery through Windows Firewall (Private networks)"
+        )
+        self.chk_discovery_firewall.setToolTip(
+            "Adds or removes only VPadConnect's inbound UDP 8766 rule, limited to this executable, the local subnet, and the Private profile. Enabling or disabling it may show a Windows UAC prompt."
+        )
+        self.chk_discovery_firewall.setVisible(os.name == "nt")
+        device_form.addRow(self.chk_discovery_firewall)
+        self.lbl_discovery_firewall_status = QLabel()
+        self.lbl_discovery_firewall_status.setWordWrap(True)
+        self.lbl_discovery_firewall_status.setStyleSheet(
+            "color: #8497B2; font-size: 11px;"
+        )
+        self.lbl_discovery_firewall_status.setVisible(os.name == "nt")
+        device_form.addRow(self.lbl_discovery_firewall_status)
 
         self.chk_auto_start_server = QCheckBox("Automatically start the PC control server")
         self.chk_auto_start_server.setToolTip(
@@ -546,6 +563,7 @@ class SettingsPage(QWidget):
 
         self.chk_windows_startup.setChecked(windows_startup.is_enabled())
         self.chk_auto_start_server.setChecked(self.settings.get_auto_start_control_server())
+        self._refresh_discovery_firewall_status()
 
         try:
             self.chk_dpad_mouse.setChecked(self.settings.get_dpad_as_mouse())
@@ -696,6 +714,9 @@ class SettingsPage(QWidget):
 
         self.chk_vibration.toggled.connect(self._on_vibration_toggled)
         self.chk_windows_startup.toggled.connect(self._on_windows_startup_toggled)
+        self.chk_discovery_firewall.toggled.connect(
+            self._on_discovery_firewall_toggled
+        )
 
         self.dev_restore.clicked.connect(self.restore_device_defaults)
         self.dev_apply.clicked.connect(self.apply_device)
@@ -800,6 +821,7 @@ class SettingsPage(QWidget):
         self._autosave_timer.stop()
         widgets = [
             self.spin_poll, self.chk_reconnect, self.chk_windows_startup,
+            self.chk_discovery_firewall,
             self.chk_auto_start_server, self.chk_dpad_mouse,
             self.chk_mouse_mode, self.chk_vibration, self.spin_mouse_sens,
             self.mouse_deadzone_slider, self.left_slider, self.right_slider, self.chk_left_invert_x,
@@ -813,6 +835,7 @@ class SettingsPage(QWidget):
             self.spin_poll.setValue(int(round(self.settings.get_poll_interval_ms())))
             self.chk_reconnect.setChecked(self.settings.get_auto_reconnect())
             self.chk_windows_startup.setChecked(windows_startup.is_enabled())
+            self._refresh_discovery_firewall_status()
             self.chk_auto_start_server.setChecked(self.settings.get_auto_start_control_server())
             self.chk_dpad_mouse.setChecked(self.settings.get_dpad_as_mouse())
             self.chk_mouse_mode.setChecked(self.settings.get_mouse_mode())
@@ -911,6 +934,47 @@ class SettingsPage(QWidget):
             blocked = self.chk_windows_startup.blockSignals(True)
             self.chk_windows_startup.setChecked(windows_startup.is_enabled())
             self.chk_windows_startup.blockSignals(blocked)
+
+    def _set_discovery_firewall_status(self, enabled: bool, detail: str = "") -> None:
+        if enabled:
+            message = (
+                "LAN discovery is allowed on Private networks only (UDP 8766, local subnet, this executable)."
+            )
+        else:
+            message = (
+                "LAN discovery firewall access is off. Windows Firewall may block discovery; QR and manual pairing still work. Enable this option later to request access."
+            )
+        if detail:
+            message = f"{detail} {message if enabled else ''}".strip()
+        blocked = self.chk_discovery_firewall.blockSignals(True)
+        self.chk_discovery_firewall.setChecked(enabled)
+        self.chk_discovery_firewall.blockSignals(blocked)
+        self.lbl_discovery_firewall_status.setText(message)
+
+    def _refresh_discovery_firewall_status(self) -> None:
+        if os.name != "nt":
+            return
+        try:
+            enabled = windows_firewall.is_lan_discovery_enabled()
+        except windows_firewall.FirewallIntegrationError as exc:
+            self._set_discovery_firewall_status(
+                False,
+                f"Could not check the firewall rule: {exc}. QR and manual pairing remain available.",
+            )
+            return
+        self._set_discovery_firewall_status(enabled)
+
+    def _on_discovery_firewall_toggled(self, enabled: bool) -> None:
+        try:
+            windows_firewall.set_lan_discovery_enabled(enabled)
+        except windows_firewall.FirewallAccessCancelled:
+            self._refresh_discovery_firewall_status()
+            return
+        except windows_firewall.FirewallIntegrationError as exc:
+            QMessageBox.warning(self, "LAN discovery firewall access", str(exc))
+            self._refresh_discovery_firewall_status()
+            return
+        self._refresh_discovery_firewall_status()
 
     def _save_current_values(self) -> None:
         """Write the current controls to disk and refresh the save indicator."""

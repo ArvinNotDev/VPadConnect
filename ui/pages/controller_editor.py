@@ -559,10 +559,21 @@ class ControllerLayoutEditorDialog(QDialog):
         selected = self.preview_target.currentData() if self.preview_target.count() else ""
         self.preview_target.clear()
         self.preview_target.addItem("Select a connected phone", "")
+        available = set()
         if self.server is not None:
             for session in self.server.sessions_snapshot():
-                self.preview_target.addItem(session.get("name", "Mobile Device"), session.get("session_id", ""))
+                session_id = session.get("session_id", "")
+                if session_id:
+                    available.add(session_id)
+                self.preview_target.addItem(session.get("name", "Mobile Device"), session_id)
         index = self.preview_target.findData(selected)
+        if self._preview_active and selected and selected not in available:
+            self._preview_timer.stop()
+            self._preview_active = False
+            self.preview_button.setText("Preview on phone")
+            self.preview_status.setText(
+                "Phone disconnected. Live preview stopped; reconnect and start it again."
+            )
         self.preview_target.setCurrentIndex(max(0, index))
 
     def _toggle_preview(self):

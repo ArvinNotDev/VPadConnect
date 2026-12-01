@@ -224,6 +224,8 @@ class WebRemotePage(QWidget):
         self.client_list.setMinimumHeight(48)
         self.client_list.setMaximumHeight(60)
         self.client_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.trusted_devices_button = QPushButton("Manage trusted mobile devices")
+        self.trusted_devices_button.clicked.connect(self._manage_trusted_devices)
         code_column.addWidget(code_title)
         code_column.addWidget(self.code_label)
         code_column.addWidget(self.expiry_label)
@@ -231,6 +233,7 @@ class WebRemotePage(QWidget):
         code_column.addSpacing(2)
         code_column.addWidget(clients_title)
         code_column.addWidget(self.client_list, 1)
+        code_column.addWidget(self.trusted_devices_button)
         pairing_layout.addLayout(code_column, 1)
         root.addWidget(pairing)
 
@@ -335,6 +338,68 @@ class WebRemotePage(QWidget):
     def _set_vigem_available(self, available: bool) -> None:
         self.vigem_notice.setVisible(not bool(available))
 
+    def _manage_trusted_devices(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Trusted mobile devices")
+        dialog.setMinimumWidth(440)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel(
+            "These devices can reconnect to this PC. Revoking a device also disconnects any active session."
+        ))
+        devices = QListWidget(dialog)
+        status = QLabel()
+        revoke_button = QPushButton("Revoke selected device")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(devices, 1)
+        layout.addWidget(status)
+        layout.addWidget(revoke_button)
+        layout.addWidget(buttons)
+
+        def refresh() -> None:
+            devices.clear()
+            for item in self.web_server.trusted_devices_snapshot():
+                state = "Connected" if item["connected"] else "Not connected"
+                row = QListWidgetItem(
+                    f"{item['name']} · {state} · ID {item['device_id'][:8]}"
+                )
+                row.setData(Qt.ItemDataRole.UserRole, item["device_id"])
+                devices.addItem(row)
+            revoke_button.setEnabled(devices.count() > 0)
+            if devices.count() == 0:
+                status.setText("No trusted mobile devices are saved on this PC.")
+
+        def revoke() -> None:
+            row = devices.currentItem()
+            if row is None:
+                return
+            device_id = row.data(Qt.ItemDataRole.UserRole)
+            answer = QMessageBox.question(
+                dialog,
+                "Revoke mobile device",
+                f"Revoke trust for {row.text()}? Any active session will be disconnected.",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                removed = self.web_server.revoke_trusted_device(device_id)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(dialog, "Could not revoke device", str(exc))
+                return
+            if not removed:
+                status.setText("That trust entry no longer exists.")
+            else:
+                status.setText("Device trust was revoked on this PC.")
+            refresh()
+
+        devices.currentRowChanged.connect(
+            lambda _row: revoke_button.setEnabled(devices.currentItem() is not None)
+        )
+        revoke_button.clicked.connect(revoke)
+        refresh()
+        dialog.exec()
+
     def _toggle_server(self) -> None:
         if self._server_busy:
             return
@@ -344,12 +409,12 @@ class WebRemotePage(QWidget):
             self.start_button.setText("Stopping…")
             target = self._stop_server_worker
         else:
-            self.start_server()
+            self.start_server(request_firewall_consent=True)
             return
         self._server_worker = threading.Thread(target=target, name="VPadConnectWebSetup", daemon=True)
         self._server_worker.start()
 
-    def start_server(self) -> None:
+    def start_server(self, *, request_firewall_consent: bool = False) -> None:
         """Start the existing HTTPS control server, including for app startup."""
         if self._server_busy or self.web_server.running:
             return
@@ -358,14 +423,17 @@ class WebRemotePage(QWidget):
         self.start_button.setText("Starting…")
         self._server_worker = threading.Thread(
             target=self._start_server_worker,
+            kwargs={"request_firewall_consent": request_firewall_consent},
             name="VPadConnectWebSetup",
             daemon=True,
         )
         self._server_worker.start()
 
-    def _start_server_worker(self) -> None:
+    def _start_server_worker(self, *, request_firewall_consent: bool = False) -> None:
         try:
-            self.web_server.start()
+            self.web_server.start(
+                request_firewall_consent=request_firewall_consent,
+            )
         except Exception as exc:
             self._signals.start_failed.emit(str(exc))
         else:

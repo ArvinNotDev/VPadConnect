@@ -9,6 +9,7 @@ const controllerActions = <String>[
   'RB',
   'BACK',
   'START',
+  'GUIDE',
   'L3',
   'R3',
   'DPAD_UP',
@@ -113,6 +114,22 @@ class ControllerControl {
     if (value is! Map<String, dynamic>) {
       throw const FormatException('A control must be an object.');
     }
+    if (value.keys.toSet().difference({
+      'id',
+      'type',
+      'x',
+      'y',
+      'width',
+      'height',
+      'label',
+      'action',
+      'visual',
+      'config',
+    }).isNotEmpty) {
+      throw const FormatException(
+        'A control has unsupported fields; importing it would discard data.',
+      );
+    }
     final type = value['type'];
     final id = value['id'];
     final x = value['x'];
@@ -146,6 +163,15 @@ class ControllerControl {
     final background = visual['background'];
     final foreground = visual['foreground'];
     final opacity = visual['opacity'];
+    if (visual.keys.toSet().difference({
+      'background',
+      'foreground',
+      'opacity',
+    }).isNotEmpty) {
+      throw const FormatException(
+        'Control visuals have unsupported fields; importing them would discard data.',
+      );
+    }
     if (background is! String ||
         !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(background) ||
         foreground is! String ||
@@ -287,6 +313,27 @@ class ControllerLayout {
         'This controller layout is invalid or uses an unsupported version.',
       );
     }
+    if (value.keys.toSet().difference({
+      'schema_version',
+      'id',
+      'name',
+      'orientation',
+      'canvas',
+      'controls',
+    }).isNotEmpty) {
+      throw const FormatException(
+        'This layout has unsupported fields; importing it would discard data.',
+      );
+    }
+    final canvas = value['canvas'] ?? const {'width': 1.0, 'height': 1.0};
+    if (canvas is! Map<String, dynamic> ||
+        canvas.keys.toSet().difference({'width', 'height'}).isNotEmpty ||
+        !_isUnitCanvasValue(canvas['width']) ||
+        !_isUnitCanvasValue(canvas['height'])) {
+      throw const FormatException(
+        'Only the normalized 1 × 1 layout canvas is supported; importing this file would change its coordinates.',
+      );
+    }
     final controls = (value['controls'] as List)
         .map(ControllerControl.fromJson)
         .toList();
@@ -392,4 +439,7 @@ class ControllerLayout {
           ),
         ],
       );
+
+  static bool _isUnitCanvasValue(Object? value) =>
+      value is num && value.isFinite && (value.toDouble() - 1).abs() <= 1e-6;
 }

@@ -601,16 +601,16 @@ class _ControllerLayoutEditorViewState
                 ),
                 Text('Width ${(width * 100).round()}%'),
                 Slider(
-                  value: width.clamp(.06, .7),
+                  value: width.clamp(.06, 1.0),
                   min: .06,
-                  max: .7,
+                  max: 1.0,
                   onChanged: (value) => sheetSetState(() => width = value),
                 ),
                 Text('Height ${(height * 100).round()}%'),
                 Slider(
-                  value: height.clamp(.06, .7),
+                  value: height.clamp(.06, 1.0),
                   min: .06,
-                  max: .7,
+                  max: 1.0,
                   onChanged: (value) => sheetSetState(() => height = value),
                 ),
                 const SizedBox(height: 10),
@@ -1056,7 +1056,7 @@ class _ControllerLayoutEditorViewState
             : _playing &&
                   control.type == 'touchpad' &&
                   control.config['tap_to_click'] != false
-            ? _sendTouchClick
+            ? () => _sendTouchClick(control.action)
             : null,
         onTapDown: _playing
             ? (details) => _handleTapDown(control, details.localPosition, size)
@@ -1239,10 +1239,10 @@ class _ControllerLayoutEditorViewState
     }
   }
 
-  Future<void> _sendTouchClick() async {
-    widget.input.setMouseButton('left', true);
+  Future<void> _sendTouchClick(String button) async {
+    widget.input.setMouseButton(button, true);
     await Future<void>.delayed(const Duration(milliseconds: 65));
-    widget.input.setMouseButton('left', false);
+    widget.input.setMouseButton(button, false);
   }
 
   void _handlePlayUpdate(

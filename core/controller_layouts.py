@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -15,7 +16,7 @@ SCHEMA_VERSION = 1
 CONTROL_TYPES = {"button", "joystick", "touchpad", "slider"}
 ORIENTATIONS = {"auto", "portrait", "landscape"}
 CONTROL_ACTIONS = {
-    "A", "B", "X", "Y", "LB", "RB", "BACK", "START", "L3", "R3",
+    "A", "B", "X", "Y", "LB", "RB", "BACK", "START", "GUIDE", "L3", "R3",
     "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "left", "right", "L2", "R2",
 }
 _CONTROL_ACTIONS = {
@@ -64,6 +65,13 @@ def validate_controller_layout(value: Any) -> dict[str, Any]:
             or type(value.get("schema_version")) is not int
             or value.get("schema_version") != SCHEMA_VERSION):
         raise ControllerLayoutError("Unsupported controller layout schema.")
+    allowed_layout_fields = {
+        "schema_version", "id", "name", "orientation", "canvas", "controls",
+    }
+    if set(value) - allowed_layout_fields:
+        raise ControllerLayoutError(
+            "This layout contains unsupported fields; importing it would discard data."
+        )
     layout_id, name, orientation, controls = (
         value.get("id"), value.get("name"), value.get("orientation"), value.get("controls")
     )
@@ -72,11 +80,29 @@ def validate_controller_layout(value: Any) -> dict[str, Any]:
             or not isinstance(orientation, str) or orientation not in ORIENTATIONS
             or not isinstance(controls, list) or len(controls) > 32):
         raise ControllerLayoutError("Controller layout metadata is invalid.")
+    canvas = value.get("canvas", {"width": 1.0, "height": 1.0})
+    if (not isinstance(canvas, dict)
+            or set(canvas) - {"width", "height"}
+            or any(isinstance(canvas.get(key), bool)
+                   or not isinstance(canvas.get(key), (int, float))
+                   or not math.isclose(float(canvas[key]), 1.0, abs_tol=1e-6)
+                   for key in ("width", "height"))):
+        raise ControllerLayoutError(
+            "Only the normalized 1 × 1 layout canvas is supported; importing this file would change its coordinates."
+        )
     normalized_controls = []
     ids: set[str] = set()
     for control in controls:
         if not isinstance(control, dict):
             raise ControllerLayoutError("Each control must be a JSON object.")
+        allowed_control_fields = {
+            "id", "type", "x", "y", "width", "height", "label", "action",
+            "visual", "config",
+        }
+        if set(control) - allowed_control_fields:
+            raise ControllerLayoutError(
+                "A control contains unsupported fields; importing it would discard data."
+            )
         control_id, kind, label, action = (
             control.get("id"), control.get("type"), control.get("label"), control.get("action")
         )
@@ -100,6 +126,10 @@ def validate_controller_layout(value: Any) -> dict[str, Any]:
         background, foreground, opacity = (
             visual.get("background"), visual.get("foreground"), visual.get("opacity")
         )
+        if set(visual) - {"background", "foreground", "opacity"}:
+            raise ControllerLayoutError(
+                "Control visuals contain unsupported fields; importing them would discard data."
+            )
         if (not isinstance(background, str) or not _COLOR.fullmatch(background)
                 or not isinstance(foreground, str) or not _COLOR.fullmatch(foreground)
                 or isinstance(opacity, bool) or not isinstance(opacity, (int, float)) or not 0 <= opacity <= 1):

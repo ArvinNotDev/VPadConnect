@@ -46,3 +46,29 @@ def test_imported_layouts_replace_by_id_and_reject_future_versions(tmp_path):
     assert [item["name"] for item in load_controller_layouts(path)] == ["Renamed"]
     with pytest.raises(ControllerLayoutError, match="schema"):
         validate_controller_layout(dict(layout, schema_version=2))
+
+
+def test_unsupported_layout_properties_are_rejected_instead_of_dropped():
+    layout = default_controller_layout()
+    layout["vendor_extension"] = {"custom": True}
+    with pytest.raises(ControllerLayoutError, match="discard data"):
+        validate_controller_layout(layout)
+
+    layout = default_controller_layout()
+    layout["controls"][0]["vendor_setting"] = 3
+    with pytest.raises(ControllerLayoutError, match="discard data"):
+        validate_controller_layout(layout)
+
+    layout = default_controller_layout()
+    layout["canvas"] = {"width": 800, "height": 600}
+    with pytest.raises(ControllerLayoutError, match="change its coordinates"):
+        validate_controller_layout(layout)
+
+
+def test_guide_button_is_supported_by_the_shared_mapping_schema():
+    layout = default_controller_layout()
+    button = next(control for control in layout["controls"] if control["type"] == "button")
+    button["action"] = "GUIDE"
+    button["label"] = "GUIDE"
+
+    assert validate_controller_layout(layout)["controls"][2]["action"] == "GUIDE"
