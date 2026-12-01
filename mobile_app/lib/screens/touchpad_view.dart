@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -21,6 +22,11 @@ class TouchpadView extends StatefulWidget {
 
 class _TouchpadViewState extends State<TouchpadView>
     with WidgetsBindingObserver {
+  static const FlutterSecureStorage _settingsStorage =
+      FlutterSecureStorage();
+  static const String _tapRecognitionDelayStorageKey =
+      'touchpad.tapRecognitionDelayMs';
+
   final Map<int, _TouchPoint> _active = {};
   final List<_TouchPoint> _gesturePoints = [];
   final AirMouseMotionProcessor _airMouseProcessor = AirMouseMotionProcessor(
@@ -47,6 +53,7 @@ class _TouchpadViewState extends State<TouchpadView>
   bool _calibrating = false;
   bool _tapToClick = true;
   bool _reverseScroll = false;
+  int _tapRecognitionDelayMs = 450;
   bool _focusMode = false;
 
   double _scrollAccumulator = 0;
@@ -60,6 +67,36 @@ class _TouchpadViewState extends State<TouchpadView>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshDisplayRotation();
+    _loadTapRecognitionDelay();
+  }
+
+  Future<void> _loadTapRecognitionDelay() async {
+    try {
+      final stored = await _settingsStorage.read(
+        key: _tapRecognitionDelayStorageKey,
+      );
+      final parsed = int.tryParse(stored ?? '');
+      if (parsed == null || !mounted) return;
+      final normalized = parsed.clamp(100, 500).toInt();
+      if (normalized == _tapRecognitionDelayMs) return;
+      setState(() => _tapRecognitionDelayMs = normalized);
+      if (_pendingTapTimer?.isActive ?? false) {
+        _schedulePendingSingleTap();
+      }
+    } catch (_) {
+      // Keep the backward-compatible default if secure storage is unavailable.
+    }
+  }
+
+  Future<void> _persistTapRecognitionDelay(int milliseconds) async {
+    try {
+      await _settingsStorage.write(
+        key: _tapRecognitionDelayStorageKey,
+        value: milliseconds.clamp(100, 500).toString(),
+      );
+    } catch (_) {
+      // The in-memory setting remains usable when storage is unavailable.
+    }
   }
 
   @override
@@ -125,8 +162,8 @@ class _TouchpadViewState extends State<TouchpadView>
 
       final isSecondTap =
           _tapToClick &&
+          (_pendingTapTimer?.isActive ?? false) &&
           _lastTapAt != null &&
-          now.difference(_lastTapAt!).inMilliseconds <= 450 &&
           _lastTapPosition != null &&
           (event.localPosition - _lastTapPosition!).distance <= 36;
 
@@ -208,6 +245,11 @@ class _TouchpadViewState extends State<TouchpadView>
   @visibleForTesting
   void dispatchTestPointerCancel(int pointer, Offset position) {
     _pointerCancel(PointerCancelEvent(pointer: pointer, position: position));
+  }
+
+  @visibleForTesting
+  void setTapRecognitionDelayForTesting(int milliseconds) {
+    _tapRecognitionDelayMs = milliseconds.clamp(100, 500).toInt();
   }
 
   void _pointerMove(PointerMoveEvent event) {
@@ -330,13 +372,7 @@ class _TouchpadViewState extends State<TouchpadView>
         } else {
           _lastTapAt = point.endedAt;
           _lastTapPosition = point.start;
-          _pendingTapTimer?.cancel();
-          _pendingTapTimer = Timer(const Duration(milliseconds: 450), () {
-            _pendingTapTimer = null;
-            _lastTapAt = null;
-            _lastTapPosition = null;
-            _click('left');
-          });
+          _schedulePendingSingleTap();
         }
       } else {
         _lastTapAt = null;
@@ -345,6 +381,31 @@ class _TouchpadViewState extends State<TouchpadView>
     }
 
     _resetGestureTracking();
+  }
+
+  void _schedulePendingSingleTap() {
+    _pendingTapTimer?.cancel();
+    final tapAt = _lastTapAt;
+    if (tapAt == null) return;
+
+    final elapsed = DateTime.now().difference(tapAt).inMilliseconds;
+    final remaining = _tapRecognitionDelayMs - elapsed;
+    if (remaining <= 0) {
+      _dispatchPendingSingleTap();
+      return;
+    }
+
+    _pendingTapTimer = Timer(
+      Duration(milliseconds: remaining),
+      _dispatchPendingSingleTap,
+    );
+  }
+
+  void _dispatchPendingSingleTap() {
+    _pendingTapTimer = null;
+    _lastTapAt = null;
+    _lastTapPosition = null;
+    _click('left');
   }
 
   void _pointerCancel(PointerCancelEvent event) {
@@ -745,7 +806,7 @@ class _TouchpadViewState extends State<TouchpadView>
           const SizedBox(height: 12),
           _SettingsCard(
             title: 'Touchpad preferences',
-            subtitle: 'Adjust pointer speed and scrolling behavior.',
+            subtitle: 'Adjust pointer speed, click timing and scrolling behavior.',
             child: Column(
               children: [
                 _ValueSlider(
@@ -762,6 +823,25 @@ class _TouchpadViewState extends State<TouchpadView>
                   max: 3,
                   onChanged: (value) =>
                       setState(() => _scrollSensitivity = value),
+                ),
+                _ValueSlider(
+                  label: 'Tap recognition delay',
+                  value: _tapRecognitionDelayMs.toDouble(),
+                  min: 100,
+                  max: 500,
+                  divisions: 40,
+                  valueSuffix: ' ms',
+                  decimalPlaces: 0,
+                  onChanged: (value) {
+                    setState(() {
+                      _tapRecognitionDelayMs = value.round();
+                    });
+                    if (_pendingTapTimer?.isActive ?? false) {
+                      _schedulePendingSingleTap();
+                    }
+                  },
+                  onChangeEnd: (value) =>
+                      unawaited(_persistTapRecognitionDelay(value.round())),
                 ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -813,6 +893,10 @@ class _ValueSlider extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
+    this.divisions,
+    this.onChangeEnd,
+    this.valueSuffix = '×',
+    this.decimalPlaces = 1,
   });
 
   final String label;
@@ -820,6 +904,10 @@ class _ValueSlider extends StatelessWidget {
   final double min;
   final double max;
   final ValueChanged<double> onChanged;
+  final int? divisions;
+  final ValueChanged<double>? onChangeEnd;
+  final String valueSuffix;
+  final int decimalPlaces;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -834,7 +922,7 @@ class _ValueSlider extends StatelessWidget {
             ),
           ),
           Text(
-            '${value.toStringAsFixed(1)}×',
+            '${value.toStringAsFixed(decimalPlaces)}$valueSuffix',
             style: const TextStyle(
               color: Color(0xFF8AB0FF),
               fontSize: 11,
@@ -843,7 +931,14 @@ class _ValueSlider extends StatelessWidget {
           ),
         ],
       ),
-      Slider(min: min, max: max, value: value, onChanged: onChanged),
+      Slider(
+        min: min,
+        max: max,
+        value: value,
+        divisions: divisions,
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+      ),
     ],
   );
 }

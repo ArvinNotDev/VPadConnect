@@ -102,6 +102,45 @@ def test_invalid_browser_input_is_rejected():
         assert validate_web_controller_state(value) is None
 
 
+
+def test_combined_mode_applies_gamepad_and_mouse_without_disabling_either(monkeypatch):
+    from core.web_remote import WebRemoteServer
+
+    mappers = _install_mock_mappers(monkeypatch)
+    server = WebRemoteServer(object(), object(), object())
+    token = _pair_browser(server, "PS Vita")
+
+    combined = {
+        "mode": "combined",
+        "buttons": {"A": True},
+        "analog": {"L2": 180},
+        "joystick": {"left_x": 12, "right_y": 240},
+        "mouse": {"dx": 9, "dy": -4, "scroll": 1, "left": True},
+    }
+    normalized = validate_web_controller_state(combined)
+    assert normalized is not None
+    assert normalized["mode"] == "combined"
+    assert _send_browser_state(server, token, combined).status_code == 200
+
+    mapper = mappers[0]
+    assert mapper.calls == ["hid", "mouse"]
+    assert mapper.hid_inputs[-1]["buttons"]["A"] == 1
+    assert mapper.hid_inputs[-1]["analog"]["L2"] == 180
+    assert mapper.hid_inputs[-1]["joystick"]["left_x"] == 12
+    assert mapper.mouse_inputs[-1]["dx"] == 9
+    assert mapper.mouse_inputs[-1]["dy"] == -4
+    assert mapper.mouse_state["left"] == 1
+
+    # Leaving combined mode for gamepad releases only mouse buttons.
+    assert _send_browser_state(server, token, {"mode": "gamepad", "buttons": {"B": True}}).status_code == 200
+    assert mapper.calls[-2:] == ["release_mouse_buttons", "hid"]
+    assert mapper.gamepad_state["buttons"]["B"] == 1
+
+    # Leaving gamepad mode for mouse resets only the gamepad.
+    assert _send_browser_state(server, token, {"mode": "mouse", "mouse": {"right": True}}).status_code == 200
+    assert mapper.calls[-2:] == ["reset_gamepad", "mouse"]
+    assert mapper.mouse_state["right"] == 1
+
 def test_bounded_touch_mouse_state_accepts_boolean_button_values():
     result = validate_web_controller_state({"mode": "mouse", "mouse": {"dx": -2048, "dy": 2048, "scroll": -20, "left": True}})
     assert result is not None
@@ -151,6 +190,8 @@ def test_persistent_websocket_stream_applies_states_and_releases_inputs(monkeypa
             time.sleep(0.01)
         assert "reset_gamepad" in mappers[0].calls
         assert "release_mouse_buttons" in mappers[0].calls
+        assert token in app_server._sessions
+        assert app_server._sessions[token]["stream_disconnected_at"] is not None
     finally:
         if client is not None:
             client.close()
@@ -183,8 +224,40 @@ def test_desktop_shutdown_notifies_active_browser_streams():
     assert stream.messages == [{"type": "error", "error": "server_shutdown"}]
     assert stream.closed == [{
         "reason": 1001,
-        "message": b"Desktop application stopped",
+        "message": "Desktop application stopped",
     }]
+
+
+def test_websocket_rejects_expired_auth_with_text_close_reason():
+    import json
+    import threading
+
+    from simple_websocket import Client, ConnectionClosed
+    from werkzeug.serving import make_server as make_test_server
+    from core.web_remote import WebRemoteServer
+
+    app_server = WebRemoteServer(object(), object(), object())
+    http_server = make_test_server("127.0.0.1", 0, app_server.app, threaded=True)
+    thread = threading.Thread(target=http_server.serve_forever, daemon=True)
+    thread.start()
+    client = None
+    try:
+        client = Client.connect(f"ws://127.0.0.1:{http_server.server_port}/api/stream")
+        client.send(json.dumps({"type": "auth", "token": "not-a-live-session"}))
+        response = json.loads(client.receive(timeout=2))
+        assert response == {"type": "error", "error": "session_expired"}
+        try:
+            client.receive(timeout=2)
+        except ConnectionClosed:
+            pass
+        else:
+            raise AssertionError("The server did not close the expired WebSocket session")
+    finally:
+        if client is not None:
+            client.close()
+        http_server.shutdown()
+        http_server.server_close()
+        thread.join(timeout=2)
 
 
 def test_persistent_controller_stream_route_is_registered():
@@ -616,6 +689,42 @@ def test_concurrent_mode_changes_on_one_browser_are_serialized(monkeypatch):
     assert mapper.calls == ["reset_gamepad", "mouse", "release_mouse_buttons", "hid"]
     assert mapper.mouse_state == {"left": 0, "right": 0, "middle": 0}
     assert server._sessions[token]["mode"] == "gamepad"
+
+
+def test_abnormal_stream_drop_gets_reconnect_grace_then_expires(monkeypatch):
+    import time
+    from core.web_remote import STREAM_RECONNECT_GRACE_SECONDS, WebRemoteServer
+
+    _install_mock_mappers(monkeypatch)
+    server = WebRemoteServer(object(), object(), object())
+    token = _pair_browser(server, "Reconnectable client")
+    session = server._sessions[token]
+
+    session["stream_ws"] = None
+    session["stream_disconnected_at"] = time.monotonic()
+    assert server._touch_stream_session(token, session) is True
+    assert session["stream_disconnected_at"] is None
+
+    session["stream_disconnected_at"] = time.monotonic() - STREAM_RECONNECT_GRACE_SECONDS - 1
+    authorized_token, authorized_session = server._authorize(f"Bearer {token}")
+    assert authorized_token is None
+    assert authorized_session is None
+    assert token not in server._sessions
+    assert server.client_count == 0
+
+
+def test_normal_websocket_close_uses_shorter_desktop_cleanup_grace():
+    from core.web_remote import (
+        STREAM_NORMAL_CLOSE_GRACE_SECONDS,
+        STREAM_RECONNECT_GRACE_SECONDS,
+        _stream_reconnect_grace,
+    )
+
+    assert _stream_reconnect_grace({"stream_close_reason": 1000}) == STREAM_NORMAL_CLOSE_GRACE_SECONDS
+    assert _stream_reconnect_grace({"stream_close_reason": 1001}) == STREAM_NORMAL_CLOSE_GRACE_SECONDS
+    assert STREAM_NORMAL_CLOSE_GRACE_SECONDS < STREAM_RECONNECT_GRACE_SECONDS
+    assert _stream_reconnect_grace({"stream_close_reason": 1006}) == STREAM_RECONNECT_GRACE_SECONDS
+    assert _stream_reconnect_grace({}) == STREAM_RECONNECT_GRACE_SECONDS
 
 
 def test_disconnect_releases_the_browser_controller_session():
