@@ -125,7 +125,7 @@ FrameReadResult recv_exact(SSL* ssl, std::vector<unsigned char>& buf,
                           std::chrono::milliseconds(timeout_ms);
     bool wait_for_write = false;
     while (buf.size() < count) {
-        if (SSL_pending(ssl) <= 0) {
+        if (SSL_pending(ssl) <= 0 && !SSL_has_pending(ssl)) {
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline) return FrameReadResult::Timeout;
             const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now);
@@ -279,12 +279,20 @@ void Network::stop() {
         int code = 0;
         http_request(p, "POST", "/api/disconnect", "{}", p.fingerprint,
                      fp, code, body, error, p.token);
+    }
+
+    Profile persisted;
+    {
         std::lock_guard<std::mutex> g(mutex_);
-        if (profile_.token == p.token) {
+        if (!p.token.empty() && profile_.token == p.token) {
             profile_.token.clear();
             profile_.fingerprint.clear();
         }
+        persisted = profile_;
     }
+    // Persist the cleared token after the best-effort server disconnect so
+    // the next Vita launch does not try to reuse a session we just closed.
+    save_profile(persisted);
 }
 void Network::pair(const Profile& target) {
     std::lock_guard<std::mutex> g(mutex_); profile_.host=target.host; profile_.port=target.port; profile_.code=target.code;

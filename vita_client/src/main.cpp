@@ -46,7 +46,7 @@ std::array<std::chrono::steady_clock::time_point,3> click_until{};
 int ui_touch_id=-1;
 SceTouchPanelInfo back_info{};
 std::string edit_host,edit_port,edit_code,edit_name;
-int pair_field=0,char_pos=0,menu_index=0,setting_index=0;
+int pair_field=0,menu_index=0,setting_index=0;
 uint32_t previous_buttons=0;
 using Clock=std::chrono::steady_clock;
 Clock::time_point tap_release{};
