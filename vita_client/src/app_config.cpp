@@ -26,6 +26,8 @@ Profile load_profile() {
   else if(k=="rear_left_action")p.settings.rear_left_action=static_cast<uint8_t>(std::clamp(std::atoi(v.c_str()),0,5));
   else if(k=="rear_right_action")p.settings.rear_right_action=static_cast<uint8_t>(std::clamp(std::atoi(v.c_str()),0,5));
   else if(k=="rear_split")p.settings.rear_split=static_cast<uint8_t>(std::clamp(std::atoi(v.c_str()),30,70));
+  else if(k=="l2_mode")p.settings.l2_mode=static_cast<uint8_t>(std::clamp(std::atoi(v.c_str()),0,1));
+  else if(k=="r2_mode")p.settings.r2_mode=static_cast<uint8_t>(std::clamp(std::atoi(v.c_str()),0,1));
   else if(k=="rear_mouse_mode")p.settings.rear_mouse_mode=v=="1";
   else if(k=="tap_to_click")p.settings.tap_to_click=v!="0";
   else if(k.size()==4 && k.compare(0,3,"map")==0) { int i=k[3]-'0'; if(i>=0&&i<10)p.settings.button_map[i]=std::clamp(std::atoi(v.c_str()),0,14); }
@@ -47,7 +49,7 @@ bool save_profile(const Profile& p) {
  <<"\ndevice_id="<<clean(p.device_id)<<"\ntoken="<<clean(p.token)<<"\nfingerprint="<<clean(p.fingerprint)<<"\nauto_reconnect="<<(p.auto_reconnect?1:0)
  <<"\ndeadzone="<<static_cast<int>(p.settings.deadzone)<<"\nstick_sensitivity="<<p.settings.stick_sensitivity<<"\ntouch_sensitivity="<<p.settings.touch_sensitivity
  <<"\ninvert_lx="<<p.settings.invert_lx<<"\ninvert_ly="<<p.settings.invert_ly<<"\ninvert_rx="<<p.settings.invert_rx<<"\ninvert_ry="<<p.settings.invert_ry
- <<"\nrear_left_action="<<static_cast<int>(p.settings.rear_left_action)<<"\nrear_right_action="<<static_cast<int>(p.settings.rear_right_action)<<"\nrear_split="<<static_cast<int>(p.settings.rear_split)<<"\nrear_mouse_mode="<<p.settings.rear_mouse_mode<<"\ntap_to_click="<<p.settings.tap_to_click<<"\n";
+ <<"\nrear_left_action="<<static_cast<int>(p.settings.rear_left_action)<<"\nrear_right_action="<<static_cast<int>(p.settings.rear_right_action)<<"\nrear_split="<<static_cast<int>(p.settings.rear_split)<<"\nl2_mode="<<static_cast<int>(p.settings.l2_mode)<<"\nr2_mode="<<static_cast<int>(p.settings.r2_mode)<<"\nrear_mouse_mode="<<p.settings.rear_mouse_mode<<"\ntap_to_click="<<p.settings.tap_to_click<<"\n";
  for(int i=0;i<12;i++) f<<"map"<<i<<"="<<static_cast<int>(p.settings.button_map[i])<<"\n";
  return f.good();
 }
