@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import ipaddress
+import hashlib
+import hmac
 import json
 import os
 import logging
+import platform
+import queue
 import secrets
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -26,6 +31,11 @@ from core.remote_actions import (
 )
 from core.remote_protocol import PROTOCOL_VERSION
 from core.remote_security import create_web_server_ssl_context
+from core.controller_layouts import (
+    ControllerLayoutError, load_controller_layouts, save_controller_layout,
+    validate_controller_layout,
+)
+from core.utils.paths import data_path
 from core.vigem import is_vigem_installed
 
 BUTTON_KEYS = {"A", "B", "X", "Y", "LB", "RB", "BACK", "START", "GUIDE", "L3", "R3",
@@ -38,6 +48,30 @@ STREAM_RECONNECT_GRACE_SECONDS = 90.0
 STREAM_NORMAL_CLOSE_GRACE_SECONDS = 20.0
 PAIRING_LIFETIME_SECONDS = 300.0
 MAX_WEB_SESSIONS = 8
+DISCOVERY_PORT = 8766
+DISCOVERY_SERVICE = "vpadconnect-discovery-v1"
+
+
+def _read_or_create_pc_id() -> str:
+    path = data_path("remote_security", "device_id")
+    try:
+        value = path.read_text(encoding="ascii").strip().lower()
+        if len(value) == 32 and all(char in "0123456789abcdef" for char in value):
+            return value
+    except OSError:
+        pass
+    value = uuid.uuid4().hex
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    try:
+        temporary.write_text(value, encoding="ascii")
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return value
 
 
 def _stream_reconnect_grace(session: dict[str, Any]) -> float:
@@ -110,7 +144,7 @@ def validate_web_controller_state(candidate: Any) -> dict[str, Any] | None:
             "joystick": full_sticks, "mouse": mouse}
 
 
-def _ensure_windows_firewall_rule(port: int) -> None:
+def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> None:
     """Request a narrowly scoped private-network rule when Windows Firewall lacks one."""
     if os.name != "nt":
         return
@@ -122,6 +156,8 @@ def _ensure_windows_firewall_rule(port: int) -> None:
         )
         details = (check.stdout + check.stderr).lower()
         if rule_name.lower() in details and "no rules match" not in details:
+            return
+        if not allow_prompt:
             return
         rule_args = (
             "advfirewall firewall add rule "
@@ -189,6 +225,9 @@ class WebRemoteServer:
         self.session_removed = session_removed
         self.host = host
         self.port = int(port)
+        self.device_id = _read_or_create_pc_id()
+        self.device_name = platform.node().strip()[:64] or "VPadConnect PC"
+        self._trusted_devices_path = data_path("remote_security", "paired_devices.json")
         self.fingerprint = ""
         self._advertised_host = ""
         self.pairing_code = ""
@@ -197,15 +236,87 @@ class WebRemoteServer:
         self._sessions: dict[str, dict[str, Any]] = {}
         self._pending_pairs = 0
         self._pair_failures: dict[str, list[float]] = {}
+        self._monitor_consumers: set[str] = set()
+        self._monitor_thread: threading.Thread | None = None
+        self._monitor_sequence = 0
+        self._monitor_snapshot: dict[str, Any] | None = None
         self._server = None
         self._thread: threading.Thread | None = None
         self._watchdog: threading.Thread | None = None
+        self._discovery_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         root = Path(__file__).resolve().parent.parent / "ui" / "web"
         self.app = Flask("vpadconnect_web_remote", template_folder=str(root / "templates"),
                          static_folder=str(root / "static"), static_url_path="/static")
         self.app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
         self._register_routes()
+
+    def _trusted_devices(self) -> dict[str, dict[str, str]]:
+        """Read persistent resume-token hashes without exposing credentials."""
+        try:
+            raw = json.loads(self._trusted_devices_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {}
+        devices = raw.get("devices") if isinstance(raw, dict) else None
+        if not isinstance(devices, dict):
+            return {}
+        valid: dict[str, dict[str, str]] = {}
+        for key, value in devices.items():
+            if (isinstance(key, str) and len(key) == 32
+                    and all(char in "0123456789abcdef" for char in key.lower())
+                    and isinstance(value, dict)
+                    and isinstance(value.get("token_hash"), str)
+                    and len(value["token_hash"]) == 64
+                    and isinstance(value.get("name"), str)):
+                valid[key.lower()] = {
+                    "token_hash": value["token_hash"].lower(),
+                    "name": value["name"][:64],
+                }
+        return valid
+
+    def _write_trusted_devices(self, devices: dict[str, dict[str, str]]) -> None:
+        self._trusted_devices_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"version": 1, "devices": devices}, ensure_ascii=False, indent=2)
+        temporary: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=self._trusted_devices_path.parent,
+                prefix=self._trusted_devices_path.name + ".", suffix=".tmp", delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self._trusted_devices_path)
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _save_trusted_device(self, device_id: str, resume_token: str, name: str) -> None:
+        with self._lock:
+            devices = self._trusted_devices()
+            devices[device_id] = {
+                "token_hash": hashlib.sha256(resume_token.encode("utf-8")).hexdigest(),
+                "name": name[:64],
+            }
+            self._write_trusted_devices(devices)
+
+    def _forget_trusted_device(self, device_id: str) -> bool:
+        with self._lock:
+            devices = self._trusted_devices()
+            if device_id not in devices:
+                return False
+            del devices[device_id]
+            self._write_trusted_devices(devices)
+        with self._lock:
+            tokens = [token for token, item in self._sessions.items()
+                      if item.get("device_id") == device_id]
+        for token in tokens:
+            self._remove_session_token(token)
+        return True
 
     @property
     def running(self) -> bool:
@@ -232,6 +343,91 @@ class WebRemoteServer:
                 self._session_event_payload(session)
                 for session in self._sessions.values()
             ]
+
+    def controller_layouts(self) -> list[dict[str, Any]]:
+        return load_controller_layouts()
+
+    def trusted_devices_snapshot(self) -> list[dict[str, Any]]:
+        """Return safe trust metadata for the local desktop management UI."""
+        with self._lock:
+            trusted = self._trusted_devices()
+            active = {
+                str(session.get("device_id"))
+                for session in self._sessions.values()
+                if session.get("device_id")
+            }
+        return [
+            {"device_id": device_id, "name": value["name"], "connected": device_id in active}
+            for device_id, value in sorted(
+                trusted.items(), key=lambda item: (item[1]["name"].casefold(), item[0])
+            )
+        ]
+
+    def revoke_trusted_device(self, device_id: str) -> bool:
+        """Revoke one device from the desktop without needing its mobile token."""
+        if (not isinstance(device_id, str) or len(device_id) != 32
+                or any(char not in "0123456789abcdef" for char in device_id.lower())):
+            return False
+        return self._forget_trusted_device(device_id.lower())
+
+    def send_layout_preview(self, session_id: str, layout: dict[str, Any]) -> bool:
+        try:
+            validated = validate_controller_layout(layout)
+        except ControllerLayoutError:
+            return False
+        with self._lock:
+            session = next((item for item in self._sessions.values()
+                            if item.get("uuid") == session_id), None)
+            if session is None or session.get("closed", False) or session.get("stream_ws") is None:
+                return False
+            outbound = session.get("outbound")
+        if outbound is None:
+            return False
+        packet = {"type": "layout_preview", "layout": validated}
+        try:
+            outbound.put_nowait(packet)
+        except queue.Full:
+            try:
+                outbound.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                outbound.put_nowait(packet)
+            except queue.Full:
+                return False
+        return True
+
+    def stop_layout_preview(self, session_id: str) -> bool:
+        with self._lock:
+            session = next((item for item in self._sessions.values()
+                            if item.get("uuid") == session_id), None)
+            if session is None or session.get("closed", False):
+                return False
+            outbound = session.get("outbound")
+        if outbound is None:
+            return False
+        try:
+            outbound.put_nowait({"type": "layout_preview_stop"})
+        except queue.Full:
+            try:
+                outbound.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                outbound.put_nowait({"type": "layout_preview_stop"})
+            except queue.Full:
+                return False
+        return True
+
+    def get_layout_preview(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            session = next((item for item in self._sessions.values()
+                            if item.get("uuid") == session_id), None)
+            value = session.get("layout_preview") if session else None
+        try:
+            return validate_controller_layout(value) if value is not None else None
+        except ControllerLayoutError:
+            return None
 
     @staticmethod
     def _session_event_payload(session: dict[str, Any]) -> dict[str, Any]:
@@ -358,7 +554,57 @@ class WebRemoteServer:
             self._pair_failures.clear()
             return self.pairing_code
 
-    def start(self, port: int | None = None) -> None:
+    @staticmethod
+    def _discovery_reply_host(client_address: tuple[str, int], fallback: str) -> str:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect(client_address)
+                return route.getsockname()[0]
+        except OSError:
+            return fallback
+
+    def _serve_discovery(self) -> None:
+        """Answer small LAN discovery broadcasts; trust is still decided by pinned HTTPS."""
+        try:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("0.0.0.0", DISCOVERY_PORT))
+            listener.settimeout(0.5)
+        except OSError:
+            self.app.logger.warning("LAN discovery could not bind UDP port %s", DISCOVERY_PORT)
+            return
+        with listener:
+            while not self._stop_event.is_set():
+                try:
+                    packet, address = listener.recvfrom(512)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                try:
+                    request = json.loads(packet.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                nonce = request.get("nonce") if isinstance(request, dict) else None
+                if (not isinstance(request, dict)
+                        or request.get("service") != DISCOVERY_SERVICE
+                        or not isinstance(nonce, str) or len(nonce) > 64):
+                    continue
+                response = {
+                    "service": DISCOVERY_SERVICE,
+                    "nonce": nonce,
+                    "pc_id": self.device_id,
+                    "name": self.device_name,
+                    "host": self._discovery_reply_host(address, self._advertised_host),
+                    "port": self.port,
+                    "fingerprint": "".join(char for char in self.fingerprint.lower() if char in "0123456789abcdef"),
+                }
+                try:
+                    listener.sendto(json.dumps(response, separators=(",", ":")).encode("utf-8"), address)
+                except OSError:
+                    continue
+
+    def start(self, port: int | None = None, *, request_firewall_consent: bool = False) -> None:
         if self.running:
             return
         if port is not None:
@@ -366,7 +612,7 @@ class WebRemoteServer:
                 raise ValueError("The HTTPS port must be between 1024 and 65535.")
             self.port = port
         self._advertised_host = get_lan_ip()
-        _ensure_windows_firewall_rule(self.port)
+        _ensure_windows_firewall_rule(self.port, allow_prompt=request_firewall_consent)
         tls_context, self.fingerprint = create_web_server_ssl_context([self._advertised_host])
         self._stop_event.clear()
         self.rotate_pairing_code()
@@ -375,13 +621,20 @@ class WebRemoteServer:
         self._server = make_server(self.host, self.port, self.app, threaded=True, ssl_context=tls_context)
         self._thread = threading.Thread(target=self._server.serve_forever, name="VPadConnectWebHTTPS", daemon=True)
         self._watchdog = threading.Thread(target=self._watch_expired_sessions, name="VPadConnectWebWatchdog", daemon=True)
+        self._discovery_thread = threading.Thread(
+            target=self._serve_discovery, name="VPadConnectDiscovery", daemon=True
+        )
         self._thread.start()
         self._watchdog.start()
+        self._discovery_thread.start()
 
     def stop(self) -> None:
         self._notify_streams_shutdown()
         self._stop_event.set()
-        server, thread, watchdog = self._server, self._thread, self._watchdog
+        server, thread, watchdog, discovery, monitor = (
+            self._server, self._thread, self._watchdog, self._discovery_thread,
+            self._monitor_thread,
+        )
         self._server = None
         if server is not None:
             try:
@@ -394,9 +647,14 @@ class WebRemoteServer:
             thread.join(timeout=2)
         if watchdog is not None and watchdog is not current:
             watchdog.join(timeout=1)
+        if discovery is not None and discovery is not current:
+            discovery.join(timeout=1)
+        if monitor is not None and monitor is not current:
+            monitor.join(timeout=2)
         with self._lock:
             sessions = list(self._sessions.values())
             self._sessions.clear()
+            self._monitor_consumers.clear()
         for session in sessions:
             self._close_session(session)
             self._notify_session_removed(session)
@@ -540,6 +798,152 @@ class WebRemoteServer:
             session["stream_close_reason"] = None
             return True
 
+    def _new_remote_session(self, device_id: str, name: str) -> tuple[str | None, dict[str, Any] | None, str | None]:
+        """Create one authenticated input session through the existing mapper path."""
+        with self._lock:
+            if len(self._sessions) + self._pending_pairs >= MAX_WEB_SESSIONS:
+                return None, None, "The web companion already has the maximum of eight active controllers."
+            self._pending_pairs += 1
+
+        session_uuid = "web-" + uuid.uuid4().hex
+        gamepad_available = is_vigem_installed()
+        try:
+            from core.mapper import Phone_mapper
+            if gamepad_available:
+                try:
+                    mapper = Phone_mapper(
+                        session_uuid, "x360", self.controllers_page,
+                        self.hotkey_page, self.settings,
+                    )
+                except Exception:
+                    self.app.logger.exception(
+                        "ViGEmBus was detected but XInput initialization failed; using remote-only mode"
+                    )
+                    gamepad_available = False
+                    mapper = Phone_mapper(
+                        session_uuid, "none", self.controllers_page,
+                        self.hotkey_page, self.settings,
+                    )
+            else:
+                mapper = Phone_mapper(
+                    session_uuid, "none", self.controllers_page,
+                    self.hotkey_page, self.settings,
+                )
+        except Exception:
+            with self._lock:
+                self._pending_pairs = max(0, self._pending_pairs - 1)
+            self.app.logger.exception("Could not initialize mobile session")
+            return None, None, "Could not initialize this mobile session on the PC."
+
+        token = secrets.token_urlsafe(32)
+        session = {
+            "uuid": session_uuid, "device_id": device_id, "name": name,
+            "mapper": mapper, "remote": RemoteActionSession(),
+            "permissions": load_device_remote_permissions(device_id),
+            "last_seen": time.monotonic(), "mode": "gamepad",
+            "gamepad_available": gamepad_available,
+            "lock": threading.RLock(), "closed": False, "stream_ws": None,
+            "monitor_active": False, "monitor_sequence": 0,
+            "outbound": queue.Queue(maxsize=8),
+        }
+        with self._lock:
+            self._pending_pairs = max(0, self._pending_pairs - 1)
+            if self._stop_event.is_set() or len(self._sessions) >= MAX_WEB_SESSIONS:
+                rejected = True
+            else:
+                self._sessions[token] = session
+                rejected = False
+        if rejected:
+            self._close_session(session)
+            return None, None, "The web server stopped or reached its controller limit. Try again."
+        if self.mapper_added is not None and mapper.emulator is not None:
+            try:
+                self.mapper_added(mapper.emulator)
+            except Exception:
+                with self._lock:
+                    self._sessions.pop(token, None)
+                self._close_session(session)
+                self.app.logger.exception("Could not register the mobile controller with the desktop UI")
+                return None, None, "Could not register this controller with the desktop UI."
+        self._notify_session_added(session)
+        return token, session, None
+
+    def _set_monitor_subscription(self, token: str, session: dict[str, Any], active: bool) -> None:
+        with self._lock:
+            if self._sessions.get(token) is not session or session.get("closed", False):
+                return
+            was_active = bool(session.get("monitor_active", False))
+            session["monitor_active"] = bool(active)
+            if active:
+                if not was_active:
+                    session["monitor_sequence"] = self._monitor_sequence
+                self._monitor_consumers.add(token)
+                if self._monitor_thread is None or not self._monitor_thread.is_alive():
+                    self._monitor_thread = threading.Thread(
+                        target=self._monitor_loop,
+                        name="VPadConnectSystemMonitor",
+                        daemon=True,
+                    )
+                    self._monitor_thread.start()
+            else:
+                self._monitor_consumers.discard(token)
+
+    def _monitor_loop(self) -> None:
+        """Sample once per 1.5 seconds while at least one authenticated consumer is active."""
+        from core.system_monitor import SystemMonitor
+
+        sampler = SystemMonitor()
+        current = threading.current_thread()
+        while not self._stop_event.is_set():
+            with self._lock:
+                if not self._monitor_consumers:
+                    if self._monitor_thread is current:
+                        self._monitor_thread = None
+                    return
+            sample_started = time.monotonic()
+            try:
+                snapshot = sampler.snapshot()
+            except Exception:
+                self.app.logger.exception("System monitor sampling failed")
+                snapshot = {"error": "System metrics are temporarily unavailable."}
+            with self._lock:
+                if not self._monitor_consumers:
+                    if self._monitor_thread is current:
+                        self._monitor_thread = None
+                    return
+                self._monitor_snapshot = snapshot
+                self._monitor_sequence += 1
+            remaining = max(0.0, 1.5 - (time.monotonic() - sample_started))
+            self._stop_event.wait(remaining)
+        with self._lock:
+            if self._monitor_thread is current:
+                self._monitor_thread = None
+
+    def _send_monitor_update(self, websocket: WebSocketServer, session: dict[str, Any]) -> None:
+        outbound = session.get("outbound")
+        while outbound is not None:
+            try:
+                packet = outbound.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                websocket.send(json.dumps(packet, separators=(",", ":")))
+            except (ConnectionClosed, OSError, RuntimeError, ValueError):
+                return
+        with self._lock:
+            if not session.get("monitor_active", False):
+                return
+            sequence = self._monitor_sequence
+            snapshot = self._monitor_snapshot
+            if snapshot is None or sequence <= int(session.get("monitor_sequence", 0)):
+                return
+            session["monitor_sequence"] = sequence
+        try:
+            websocket.send(json.dumps({"type": "monitor_data", "sequence": sequence,
+                                      "metrics": snapshot}, separators=(",", ":")))
+        except (ConnectionClosed, OSError, RuntimeError, ValueError):
+            pass
+
     @staticmethod
     def _release_stream_inputs(session: dict[str, Any]) -> None:
         """Release any held controls if the persistent input channel closes."""
@@ -578,6 +982,8 @@ class WebRemoteServer:
         @app.get("/api/info")
         def info():
             return jsonify({"app": "VPadConnect Web Companion", "protocol_version": PROTOCOL_VERSION,
+                            "pc_id": self.device_id, "name": self.device_name,
+                            "port": self.port,
                             "fingerprint": self.fingerprint,
                             "pairing_seconds": max(0, int(self.pairing_deadline - time.monotonic())),
                             "gamepad_available": is_vigem_installed(),
@@ -659,7 +1065,8 @@ class WebRemoteServer:
                        "last_seen": time.monotonic(), "mode": "gamepad",
                        "gamepad_available": gamepad_available,
                        "lock": threading.RLock(), "closed": False, "stream_ws": None,
-                       "stream_disconnected_at": None, "stream_close_reason": None}
+                       "monitor_active": False, "monitor_sequence": 0,
+                       "outbound": queue.Queue(maxsize=8)}
             with self._lock:
                 self._pending_pairs = max(0, self._pending_pairs - 1)
                 if self._stop_event.is_set() or len(self._sessions) >= MAX_WEB_SESSIONS:
@@ -678,9 +1085,70 @@ class WebRemoteServer:
                         self._sessions.pop(token, None)
                     self._close_session(session)
                     return jsonify({"ok": False, "error": "Could not register this controller with the desktop UI."}), 500
+            resume_token = secrets.token_urlsafe(32)
+            try:
+                self._save_trusted_device(device_id, resume_token, session["name"])
+            except OSError:
+                self._remove_session_token(token)
+                app.logger.exception("Could not persist the trusted mobile device")
+                return jsonify({"ok": False, "error": "The trusted device could not be saved on this PC."}), 500
             self._notify_session_added(session)
-            return jsonify({"ok": True, "token": token, "name": session["name"],
+            return jsonify({"ok": True, "token": token, "resume_token": resume_token,
+                            "device_id": device_id, "pc_id": self.device_id,
+                            "name": session["name"], "pc_name": self.device_name,
                             "gamepad_available": gamepad_available})
+
+        @app.post("/api/reconnect")
+        def reconnect():
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or set(payload) != {"device_id"}:
+                return jsonify({"ok": False, "error": "Invalid reconnect request."}), 400
+            device_id = payload.get("device_id")
+            if (not isinstance(device_id, str) or len(device_id) != 32
+                    or any(character not in "0123456789abcdef" for character in device_id.lower())):
+                return jsonify({"ok": False, "error": "Invalid mobile installation identifier."}), 400
+            resume_token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+            if len(resume_token) < 32 or len(resume_token) > 128:
+                return jsonify({"ok": False, "error": "This device is not trusted by the PC."}), 401
+            device_id = device_id.lower()
+            with self._lock:
+                trusted = self._trusted_devices().get(device_id)
+            provided_hash = hashlib.sha256(resume_token.encode("utf-8")).hexdigest()
+            if trusted is None or not hmac.compare_digest(trusted["token_hash"], provided_hash):
+                return jsonify({"ok": False, "error": "This device is not trusted by the PC. Scan the QR code to pair again."}), 401
+            token, session, error = self._new_remote_session(device_id, trusted["name"])
+            if error or token is None or session is None:
+                status = 429 if error and "maximum" in error else 503
+                return jsonify({"ok": False, "error": error or "Reconnect failed."}), status
+            return jsonify({"ok": True, "token": token, "device_id": device_id,
+                            "pc_id": self.device_id, "name": session["name"],
+                            "pc_name": self.device_name,
+                            "gamepad_available": session["gamepad_available"]})
+
+        @app.post("/api/unpair")
+        def unpair():
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or set(payload) != {"device_id"}:
+                return jsonify({"ok": False, "error": "Invalid unpair request."}), 400
+            device_id = payload.get("device_id")
+            resume_token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+            if (not isinstance(device_id, str) or len(device_id) != 32
+                    or any(character not in "0123456789abcdef" for character in device_id.lower())):
+                return jsonify({"ok": False, "error": "Invalid mobile installation identifier."}), 400
+            device_id = device_id.lower()
+            with self._lock:
+                trusted = self._trusted_devices().get(device_id)
+            if (trusted is None or not resume_token
+                    or not hmac.compare_digest(
+                        trusted["token_hash"], hashlib.sha256(resume_token.encode("utf-8")).hexdigest()
+                    )):
+                return jsonify({"ok": False, "error": "This device is not trusted by the PC."}), 401
+            try:
+                self._forget_trusted_device(device_id)
+            except OSError:
+                app.logger.exception("Could not remove the trusted mobile device")
+                return jsonify({"ok": False, "error": "The trusted device could not be removed."}), 500
+            return jsonify({"ok": True})
 
         @app.route("/api/stream", methods=["GET"], websocket=True)
         def stream():
@@ -751,6 +1219,7 @@ class WebRemoteServer:
                         # timer needs to send a separate HTTP heartbeat.
                         if not self._touch_stream_session(token, session):
                             break
+                        self._send_monitor_update(ws, session)
                         continue
                     if isinstance(raw, bytes):
                         raw = raw.decode("utf-8", errors="strict")
@@ -767,8 +1236,53 @@ class WebRemoteServer:
                             ws.send(json.dumps({"type": "pong"}))
                         except (ConnectionClosed, OSError, RuntimeError, ValueError):
                             break
+                        self._send_monitor_update(ws, session)
+                        continue
+                    if message.get("type") == "monitor_start":
+                        self._set_monitor_subscription(token, session, True)
+                        if not self._touch_stream_session(token, session):
+                            break
+                        self._send_monitor_update(ws, session)
+                        continue
+                    if message.get("type") == "monitor_stop":
+                        self._set_monitor_subscription(token, session, False)
+                        if not self._touch_stream_session(token, session):
+                            break
+                        continue
+                    message_type = message.get("type")
+                    if message_type == "layout_preview" or message_type == "layout_save":
+                        if set(message) != {"type", "layout"}:
+                            continue
+                        try:
+                            layout = validate_controller_layout(message.get("layout"))
+                        except ControllerLayoutError:
+                            continue
+                        if message_type == "layout_preview":
+                            with session["lock"]:
+                                session["layout_preview"] = layout
+                        else:
+                            try:
+                                save_controller_layout(layout)
+                            except (ControllerLayoutError, OSError):
+                                app.logger.exception("Could not save a mobile controller layout")
+                                continue
+                            with session["lock"]:
+                                session["layout_preview"] = layout
+                            try:
+                                ws.send(json.dumps({"type": "layout_saved", "layout_id": layout["id"]}))
+                            except (ConnectionClosed, OSError, RuntimeError, ValueError):
+                                break
+                        if not self._touch_stream_session(token, session):
+                            break
+                        continue
+                    if message.get("type") == "layout_preview_stop":
+                        with session["lock"]:
+                            session.pop("layout_preview", None)
+                        if not self._touch_stream_session(token, session):
+                            break
                         continue
                     if message.get("type") != "state":
+                        self._send_monitor_update(ws, session)
                         continue
                     data = validate_web_controller_state(message.get("state"))
                     if data is None:
@@ -777,13 +1291,12 @@ class WebRemoteServer:
                         break
                     if not self._touch_stream_session(token, session):
                         break
-            except ConnectionClosed as exc:
-                close_reason = getattr(exc, "reason", close_reason)
-            except (OSError, RuntimeError, ValueError):
+                    self._send_monitor_update(ws, session)
+            except (ConnectionClosed, OSError, RuntimeError, ValueError):
                 pass
             finally:
                 if session is not None:
-                    detached = False
+                    self._set_monitor_subscription(token, session, False)
                     with self._lock:
                         if session.get("stream_ws") is ws:
                             session["stream_ws"] = None
