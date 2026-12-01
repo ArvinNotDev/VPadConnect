@@ -102,6 +102,45 @@ def test_invalid_browser_input_is_rejected():
         assert validate_web_controller_state(value) is None
 
 
+
+def test_combined_mode_applies_gamepad_and_mouse_without_disabling_either(monkeypatch):
+    from core.web_remote import WebRemoteServer
+
+    mappers = _install_mock_mappers(monkeypatch)
+    server = WebRemoteServer(object(), object(), object())
+    token = _pair_browser(server, "PS Vita")
+
+    combined = {
+        "mode": "combined",
+        "buttons": {"A": True},
+        "analog": {"L2": 180},
+        "joystick": {"left_x": 12, "right_y": 240},
+        "mouse": {"dx": 9, "dy": -4, "scroll": 1, "left": True},
+    }
+    normalized = validate_web_controller_state(combined)
+    assert normalized is not None
+    assert normalized["mode"] == "combined"
+    assert _send_browser_state(server, token, combined).status_code == 200
+
+    mapper = mappers[0]
+    assert mapper.calls == ["hid", "mouse"]
+    assert mapper.hid_inputs[-1]["buttons"]["A"] == 1
+    assert mapper.hid_inputs[-1]["analog"]["L2"] == 180
+    assert mapper.hid_inputs[-1]["joystick"]["left_x"] == 12
+    assert mapper.mouse_inputs[-1]["dx"] == 9
+    assert mapper.mouse_inputs[-1]["dy"] == -4
+    assert mapper.mouse_state["left"] == 1
+
+    # Leaving combined mode for gamepad releases only mouse buttons.
+    assert _send_browser_state(server, token, {"mode": "gamepad", "buttons": {"B": True}}).status_code == 200
+    assert mapper.calls[-2:] == ["release_mouse_buttons", "hid"]
+    assert mapper.gamepad_state["buttons"]["B"] == 1
+
+    # Leaving gamepad mode for mouse resets only the gamepad.
+    assert _send_browser_state(server, token, {"mode": "mouse", "mouse": {"right": True}}).status_code == 200
+    assert mapper.calls[-2:] == ["reset_gamepad", "mouse"]
+    assert mapper.mouse_state["right"] == 1
+
 def test_bounded_touch_mouse_state_accepts_boolean_button_values():
     result = validate_web_controller_state({"mode": "mouse", "mouse": {"dx": -2048, "dy": 2048, "scroll": -20, "left": True}})
     assert result is not None

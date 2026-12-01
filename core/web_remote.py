@@ -59,7 +59,7 @@ def validate_web_controller_state(candidate: Any) -> dict[str, Any] | None:
     if not isinstance(candidate, dict) or set(candidate) - {"mode", "buttons", "analog", "joystick", "mouse"}:
         return None
     mode = candidate.get("mode", "gamepad")
-    if mode not in ("gamepad", "mouse"):
+    if mode not in ("gamepad", "mouse", "combined"):
         return None
     buttons = _bounded_map(candidate.get("buttons", {}), BUTTON_KEYS, 0, 1, booleans=True)
     analog = _bounded_map(candidate.get("analog", {}), ANALOG_KEYS, 0, 255)
@@ -480,19 +480,24 @@ class WebRemoteServer:
                 return False
             mapper, previous, current = session["mapper"], session.get("mode"), data["mode"]
             if previous != current:
-                if previous == "gamepad":
+                previous_has_gamepad = previous in ("gamepad", "combined")
+                current_has_gamepad = current in ("gamepad", "combined")
+                previous_has_mouse = previous in ("mouse", "combined")
+                current_has_mouse = current in ("mouse", "combined")
+                if previous_has_gamepad and not current_has_gamepad:
                     mapper.reset_gamepad()
-                if previous == "mouse":
+                if previous_has_mouse and not current_has_mouse:
                     mapper.release_mouse_buttons()
                 session["mode"] = current
-            if current == "mouse":
-                mapper.handle_mouse_data(data["mouse"])
-            else:
+
+            if current in ("gamepad", "combined"):
                 mapper.handle_hid_data({
                     "buttons": data["buttons"],
                     "analog": data["analog"],
                     "joystick": data["joystick"],
                 })
+            if current in ("mouse", "combined"):
+                mapper.handle_mouse_data(data["mouse"])
         return True
 
     def _touch_stream_session(self, token: str, session: dict[str, Any]) -> bool:
