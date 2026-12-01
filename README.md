@@ -81,7 +81,7 @@ The **Beta 6** release includes three platform downloads:
 |---|---|---|
 | <code>VPadConnect-Setup.exe</code> | Windows x64 | Newly built desktop setup installer |
 | <code>VPadConnect.apk</code> | Android | The existing Beta 5 APK, reused byte-for-byte; no new Android build is planned |
-| <code>VPadConnect-Vita.vpk</code> | PS Vita | The tested native Vita companion package |
+| <code>VPadConnect-Vita.vpk</code> | PS Vita | Native homebrew companion package; hardware testing is still pending |
 
 All three files are attached to the same [Beta 6 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
 

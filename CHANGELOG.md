@@ -3,6 +3,34 @@
 All notable user-facing changes to VPadConnect are documented
 here. Version numbers follow semantic-versioning conventions where practical.
 
+## [0.2.1-beta.6] — 2026-12-02
+
+### New features
+
+- Added a native C++17 PS Vita companion with secure pairing, persistent input
+  streaming, automatic Play Mode, physical controller support, touchscreen
+  mouse input, and independent rear-touch L2/R2 trigger modes.
+- Added configurable per-controller input layouts for routing physical
+  controls to XInput, keyboard, mouse, or no output.
+- Added LAN discovery and persistent paired-device identity to the Windows Web
+  Companion to improve pairing and reconnect workflows.
+
+### Improvements and compatibility
+
+- Added controller and mouse combined input support for the Vita while keeping
+  existing browser and Android client modes compatible.
+- Improved reconnect and session-expiration handling for persistent companion
+  connections.
+- Rebuilt the Windows installer with product version `0.2.1-beta.6` and file
+  version `0.2.1.6`. The Beta 6 Android APK is reused unchanged from Beta 5.
+
+### Validation
+
+- Vita package validation and archive integrity checks passed. Physical PS Vita
+  testing has not been performed.
+- See the GitHub release notes for the build environment, package checksums,
+  and environment-specific test results.
+
 ## [0.2.1-beta.4] — 2026-11-16
 
 ### New features
@@ -194,6 +222,7 @@ current desktop and Web Companion work into a fresh downloadable Windows release
 - Added live vibration settings and XInput vibration testing.
 
 [0.2.1-beta.1]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.1
+[0.2.1-beta.6]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.6
 [0.2.1-beta.4]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.4
 [0.2.1-beta.3]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.3
 [2.0.8]: https://github.com/ArvinNotDev/VPadConnect/tree/3d4b900c1725c762c184bdd638288e07ebbcd906

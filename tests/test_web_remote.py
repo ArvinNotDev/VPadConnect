@@ -254,7 +254,11 @@ def test_websocket_rejects_expired_auth_with_text_close_reason():
             raise AssertionError("The server did not close the expired WebSocket session")
     finally:
         if client is not None:
-            client.close()
+            try:
+                client.close()
+            except ConnectionClosed:
+                # The server already closed the expired session as asserted above.
+                pass
         http_server.shutdown()
         http_server.server_close()
         thread.join(timeout=2)
