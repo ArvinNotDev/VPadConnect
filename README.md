@@ -44,6 +44,10 @@ It combines three workflows:
 
 The desktop application is built with **Python and PySide6**. The Web Companion runs in a browser and does not require a separate Android or iOS app.
 
+### PS Vita Edition
+
+VPadConnect includes a native C++17 VitaSDK companion for HENkaku-capable PS Vita systems. It streams physical buttons, both sticks, front touch mouse input, and rear touch trigger zones to the existing Windows Web Companion with certificate fingerprint pinning. See [the Vita Edition build and installation guide](docs/vita-edition.md) for the WSL build steps and VitaShell installation.
+
 > [!IMPORTANT]
 > VPadConnect is currently a **pre-1.0 beta**. Controller behavior depends on the device, its HID interface, connection type, and Windows environment. Automated tests do not mean every controller has been physically tested. Review the compatibility notes below before relying on a feature.
 
