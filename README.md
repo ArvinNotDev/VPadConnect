@@ -16,6 +16,8 @@
   <a href="https://github.com/ArvinNotDev/VPadConnect/releases/latest"><img src="https://img.shields.io/github/v/release/ArvinNotDev/VPadConnect?include_prereleases&label=latest%20release" alt="Latest release"></a>
   <a href="https://github.com/ArvinNotDev/VPadConnect/releases"><img src="https://img.shields.io/github/downloads/ArvinNotDev/VPadConnect/total?label=downloads" alt="Total downloads"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2B-0078D6" alt="Windows 10 or later">
+  <img src="https://img.shields.io/badge/platform-Android-3DDC84" alt="Android">
+  <img src="https://img.shields.io/badge/platform-PS%20Vita-006B9A" alt="PlayStation Vita">
   <img src="https://img.shields.io/badge/architecture-x64-64748b" alt="64-bit x64">
   <img src="https://img.shields.io/badge/status-pre--1.0%20beta-orange" alt="Pre-1.0 beta">
 </p>
@@ -25,6 +27,8 @@
   <a href="#features">Features</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#web-companion">Web Companion</a> ·
+  <a href="#android-companion">Android</a> ·
+  <a href="#ps-vita-edition">PS Vita</a> ·
   <a href="#security-and-privacy">Security</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#troubleshooting">Troubleshooting</a>
@@ -42,11 +46,15 @@ It combines three workflows:
 - **Desktop input:** use a physical controller for mouse movement and configured hotkeys without requiring virtual XInput output.
 - **Web Companion:** connect a phone, tablet, or another browser over your local network. Use a touch gamepad, touchpad, motion controls, and permission-controlled Windows PC actions.
 
-The desktop application is built with **Python and PySide6**. The Web Companion runs in a browser and does not require a separate Android or iOS app.
+The desktop application is built with **Python and PySide6**. The Web Companion runs in a browser and remains available without installing a phone app. Optional native companions are also provided for Android and PS Vita.
+
+### Android Companion
+
+The native Flutter Android app provides a mobile gamepad, Driving and Shooter controls, a touchpad, and motion-based Air Mouse input. It pairs with the Windows Web Companion over the same trusted local network. See [the Android client guide](mobile_app/README.md).
 
 ### PS Vita Edition
 
-VPadConnect includes a native C++17 VitaSDK companion for HENkaku-capable PS Vita systems. It streams physical buttons, both sticks, front touch mouse input, and rear touch trigger zones to the existing Windows Web Companion with certificate fingerprint pinning. See [the Vita Edition build and installation guide](docs/vita-edition.md) for the WSL build steps and VitaShell installation.
+VPadConnect includes a native C++17 VitaSDK companion for homebrew-enabled PS Vita systems. It streams physical buttons, both analog sticks, front touchscreen mouse input, and rear touchpad L2/R2 values to the existing Windows Web Companion with certificate fingerprint pinning. After pairing, it enters Play Mode automatically. See [the Vita Edition build and installation guide](docs/vita-edition.md) for WSL build steps, controls, trigger modes, and VitaShell installation.
 
 > [!IMPORTANT]
 > VPadConnect is currently a **pre-1.0 beta**. Controller behavior depends on the device, its HID interface, connection type, and Windows environment. Automated tests do not mean every controller has been physically tested. Review the compatibility notes below before relying on a feature.
@@ -67,6 +75,16 @@ The recommended way to install VPadConnect is the **Windows x64 setup installer*
 
 The installer is self-contained: it includes the application and the official ViGEmBus 1.22.0 installer. Python and an internet connection during installation are not required. The release also provides <code>SHA256SUMS.txt</code> for checksum verification.
 
+The upcoming **Beta 6** release will include three platform downloads:
+
+| File | Platform | Notes |
+|---|---|---|
+| <code>VPadConnect-Setup.exe</code> | Windows x64 | Newly built desktop setup installer |
+| <code>VPadConnect.apk</code> | Android | The existing Beta 5 APK, reused byte-for-byte; no new Android build is planned |
+| <code>VPadConnect-Vita.vpk</code> | PS Vita | The tested native Vita companion package |
+
+All three files will be attached to the same [Beta 6 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
+
 ### System requirements
 
 | Component | Requirement |
@@ -75,7 +93,9 @@ The installer is self-contained: it includes the application and the official Vi
 | Architecture | 64-bit x64 |
 | Permissions | Administrator approval for setup and any required driver installation |
 | Virtual Xbox output | ViGEmBus 1.22.0, installed by setup when a working compatible installation is not found |
-| Phone / tablet | A modern browser and access to the same trusted local network as the PC |
+| Phone / tablet — Web Companion | A modern browser and access to the same trusted local network as the PC |
+| Android companion | Android 7.0 (API 24) or later |
+| PS Vita companion | Homebrew-enabled PS Vita with VitaShell; the Vita and PC must share a trusted local network |
 
 A Windows restart may be required after driver installation. Setup does **not** restart Windows automatically.
 
@@ -145,6 +165,37 @@ Use your phone or tablet as a wireless input device through its browser:
 
 When ViGEmBus is unavailable, virtual gamepad output is disabled, but the touch mouse and supported PC Remote features remain usable.
 
+### Android Companion
+
+Install <code>VPadConnect.apk</code> from the same GitHub Release as the Windows installer. The current Android package is retained from Beta 5 and is not rebuilt for Beta 6.
+
+The native Android client includes:
+
+- Standard touchscreen gamepad controls.
+- Driving controls with tilt steering and analog brake/throttle values.
+- Shooter controls with digital trigger values.
+- Touchpad gestures, including click, double-click, drag, two-finger actions, and scrolling.
+- Air Mouse controls using the phone's motion sensors, with screen-rotation-aware axis mapping.
+- QR/manual pairing with certificate fingerprint verification and authenticated input streaming.
+
+The Android app requires Android 7.0 (API 24) or later. Its motion behavior and touch gestures should be checked on the target handset; automated tests do not replace physical-device validation.
+
+### PS Vita Edition
+
+The PS Vita companion is distributed as <code>VPadConnect-Vita.vpk</code>. Install it with VitaShell on a homebrew-enabled Vita.
+
+After a successful secure pairing, the app opens **Play Mode** automatically:
+
+- Physical buttons, D-pad, and both analog sticks are forwarded as a game controller.
+- The front touchscreen acts as a relative mouse surface.
+- <code>Circle</code> remains a normal game button and does not exit the app.
+- Leave Play Mode using the on-screen <code>X</code> in the upper-right corner, or hold <code>Select + R1 + R2</code> (with R2 supplied by touching the right half of the rear touchpad).
+- Use **Resume Play Mode** from the Home menu after visiting Settings or diagnostics.
+
+L2 and R2 each have independent **Analog** and **Shooting** modes. Analog mode maps rear touch position from 0 at the bottom to 255 at the top. Shooting mode sends 255 while touched and 0 when released. These are position-based touch values, not pressure-sensitive force measurements.
+
+See [the full PS Vita guide](docs/vita-edition.md) for pairing, controls, build instructions, and troubleshooting.
+
 ### PC Remote
 
 The Web Companion can also perform selected Windows actions. These are separate from gamepad input and are controlled by permission categories in the desktop application.
@@ -193,6 +244,14 @@ Start emulation when the mapping is ready.
 7. Complete pairing and choose the Gamepad, Mouse, or PC Remote controls you need.
 
 The default Web Companion port is <code>8765</code>. The server can request a narrowly scoped Windows Firewall rule for the Private network profile.
+
+### 5. Pair a PS Vita
+
+1. Install <code>VPadConnect-Vita.vpk</code> with VitaShell and launch the Vita app.
+2. Keep the PS Vita and Windows PC on the same trusted local network.
+3. On the Vita, enter the PC LAN address, Web Companion port (8765 by default), and the six-digit pairing code shown in the Windows app. Use the built-in character wheel: D-pad selects the field/character, <code>X</code> adds a character, <code>Square</code> deletes, <code>Triangle</code> clears, and <code>Circle</code> finishes editing.
+4. Start pairing and verify the certificate fingerprint. Once the secure stream is connected, the Vita enters Play Mode.
+5. Use the front touchscreen as a mouse and the Vita's physical controls as the gamepad. See [the Vita guide](docs/vita-edition.md) for the Play Mode exit shortcuts and rear trigger settings.
 
 > [!NOTE]
 > The Web Companion uses a local self-signed TLS certificate. A browser security warning can be expected. Do not bypass certificate warnings on an unfamiliar network: verify the SHA-256 fingerprint against the value displayed by VPadConnect first.
@@ -305,6 +364,32 @@ node --test tests/test_web_frontend.cjs
 
 The one-file executable is written to <code>dist\VPadConnect.exe</code>.
 
+### Build the Android APK
+
+From <code>mobile_app/</code>, install the Flutter dependencies, run the analyzer/tests, and build the release APK:
+
+~~~powershell
+cd mobile_app
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release
+~~~
+
+The APK is written to <code>mobile_app\build\app\outputs\flutter-apk\app-release.apk</code>. The Beta 6 release reuses the already published Beta 5 APK instead of rebuilding it.
+
+### Build the PS Vita VPK
+
+Build in WSL2 with VitaSDK, CMake, and the VitaSDK OpenSSL libraries:
+
+~~~sh
+export VITASDK="$HOME/vitasdk"
+export PATH="$VITASDK/bin:$PATH"
+./vita_client/build.sh
+~~~
+
+The script creates and validates <code>dist/VPadConnect-Vita.vpk</code>. See [docs/vita-edition.md](docs/vita-edition.md) for the complete VitaSDK setup and manual acceptance checklist.
+
 ### Build the installer
 
 Install Inno Setup 6, then run:
@@ -331,6 +416,8 @@ The final setup installer is self-contained. The one-file executable is an inter
 | <code>config/</code> | Default application configuration |
 | <code>scripts/</code> | Installer build and distribution scripts |
 | <code>tests/</code> | Python and browser-side regression tests |
+| <code>mobile_app/</code> | Native Flutter Android companion |
+| <code>vita_client/</code> | Native C++17 PS Vita application and VitaSDK build |
 | <code>docs/branding/</code> | Project branding assets |
 | <code>.github/release-notes/</code> | Per-release notes |
 
@@ -414,8 +501,8 @@ Please avoid attaching pairing codes, session tokens, private TLS keys, or other
 
 ## Release notes
 
-- [Latest release — VPadConnect 0.2.1 Beta 4](https://github.com/ArvinNotDev/VPadConnect/releases/latest)
-- [Beta 4 release notes](.github/release-notes/0.2.1-beta.4.md)
+- [Latest release — VPadConnect Beta 6](https://github.com/ArvinNotDev/VPadConnect/releases/latest)
+- [Previous release — VPadConnect 0.2.1 Beta 5](https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.5)
 - [Full changelog](CHANGELOG.md)
 
 ## License
