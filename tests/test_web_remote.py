@@ -224,7 +224,7 @@ def test_desktop_shutdown_notifies_active_browser_streams():
     assert stream.messages == [{"type": "error", "error": "server_shutdown"}]
     assert stream.closed == [{
         "reason": 1001,
-        "message": b"Desktop application stopped",
+        "message": "Desktop application stopped",
     }]
 
 
