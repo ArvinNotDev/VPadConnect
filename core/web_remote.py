@@ -736,7 +736,7 @@ class WebRemoteServer:
                     error_type = "server_shutdown" if self._stop_event.is_set() else "session_expired"
                     ws.send(json.dumps({"type": "error", "error": error_type}))
                     ws.close(reason=1001 if error_type == "server_shutdown" else 1008,
-                             message="Desktop application stopped" if error_type == "server_shutdown" else b"Session expired")
+                             message="Desktop application stopped" if error_type == "server_shutdown" else "Session expired")
                     return ""
 
                 ws.send(json.dumps({"type": "ready"}))
