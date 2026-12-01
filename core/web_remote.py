@@ -419,7 +419,7 @@ class WebRemoteServer:
             except Exception:
                 pass
             try:
-                stream.close(reason=1001, message=b"Desktop application stopped")
+                stream.close(reason=1001, message="Desktop application stopped")
             except Exception:
                 pass
 
@@ -466,7 +466,7 @@ class WebRemoteServer:
             for stream in (session.get("stream_ws"),):
                 if stream is not None:
                     try:
-                        stream.close(reason=1001, message=b"Session disconnected")
+                        stream.close(reason=1001, message="Session disconnected")
                     except Exception:
                         pass
             try:
@@ -699,18 +699,18 @@ class WebRemoteServer:
             try:
                 first = ws.receive(timeout=5)
                 if not isinstance(first, str):
-                    ws.close(reason=1008, message=b"Authentication required")
+                    ws.close(reason=1008, message="Authentication required")
                     return ""
                 try:
                     hello = json.loads(first)
                 except (TypeError, ValueError):
                     hello = None
                 if not isinstance(hello, dict) or hello.get("type") != "auth":
-                    ws.close(reason=1008, message=b"Authentication required")
+                    ws.close(reason=1008, message="Authentication required")
                     return ""
                 token_value = hello.get("token")
                 if not isinstance(token_value, str) or not token_value:
-                    ws.close(reason=1008, message=b"Authentication required")
+                    ws.close(reason=1008, message="Authentication required")
                     return ""
                 token = token_value
                 with self._lock:
@@ -736,7 +736,7 @@ class WebRemoteServer:
                     error_type = "server_shutdown" if self._stop_event.is_set() else "session_expired"
                     ws.send(json.dumps({"type": "error", "error": error_type}))
                     ws.close(reason=1001 if error_type == "server_shutdown" else 1008,
-                             message=b"Desktop application stopped" if error_type == "server_shutdown" else b"Session expired")
+                             message="Desktop application stopped" if error_type == "server_shutdown" else b"Session expired")
                     return ""
 
                 ws.send(json.dumps({"type": "ready"}))
