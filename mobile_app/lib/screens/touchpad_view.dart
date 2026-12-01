@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -21,6 +22,11 @@ class TouchpadView extends StatefulWidget {
 
 class _TouchpadViewState extends State<TouchpadView>
     with WidgetsBindingObserver {
+  static const FlutterSecureStorage _settingsStorage =
+      FlutterSecureStorage();
+  static const String _tapRecognitionDelayStorageKey =
+      'touchpad.tapRecognitionDelayMs';
+
   final Map<int, _TouchPoint> _active = {};
   final List<_TouchPoint> _gesturePoints = [];
   final AirMouseMotionProcessor _airMouseProcessor = AirMouseMotionProcessor(
@@ -61,6 +67,36 @@ class _TouchpadViewState extends State<TouchpadView>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshDisplayRotation();
+    _loadTapRecognitionDelay();
+  }
+
+  Future<void> _loadTapRecognitionDelay() async {
+    try {
+      final stored = await _settingsStorage.read(
+        key: _tapRecognitionDelayStorageKey,
+      );
+      final parsed = int.tryParse(stored ?? '');
+      if (parsed == null || !mounted) return;
+      final normalized = parsed.clamp(100, 500).toInt();
+      if (normalized == _tapRecognitionDelayMs) return;
+      setState(() => _tapRecognitionDelayMs = normalized);
+      if (_pendingTapTimer?.isActive ?? false) {
+        _schedulePendingSingleTap();
+      }
+    } catch (_) {
+      // Keep the backward-compatible default if secure storage is unavailable.
+    }
+  }
+
+  Future<void> _persistTapRecognitionDelay(int milliseconds) async {
+    try {
+      await _settingsStorage.write(
+        key: _tapRecognitionDelayStorageKey,
+        value: milliseconds.clamp(100, 500).toString(),
+      );
+    } catch (_) {
+      // The in-memory setting remains usable when storage is unavailable.
+    }
   }
 
   @override
@@ -804,6 +840,8 @@ class _TouchpadViewState extends State<TouchpadView>
                       _schedulePendingSingleTap();
                     }
                   },
+                  onChangeEnd: (value) =>
+                      unawaited(_persistTapRecognitionDelay(value.round())),
                 ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -856,6 +894,7 @@ class _ValueSlider extends StatelessWidget {
     required this.max,
     required this.onChanged,
     this.divisions,
+    this.onChangeEnd,
     this.valueSuffix = '×',
     this.decimalPlaces = 1,
   });
@@ -866,6 +905,7 @@ class _ValueSlider extends StatelessWidget {
   final double max;
   final ValueChanged<double> onChanged;
   final int? divisions;
+  final ValueChanged<double>? onChangeEnd;
   final String valueSuffix;
   final int decimalPlaces;
 
@@ -897,6 +937,7 @@ class _ValueSlider extends StatelessWidget {
         value: value,
         divisions: divisions,
         onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
       ),
     ],
   );
