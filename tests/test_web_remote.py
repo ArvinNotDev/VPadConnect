@@ -228,6 +228,38 @@ def test_desktop_shutdown_notifies_active_browser_streams():
     }]
 
 
+def test_websocket_rejects_expired_auth_with_text_close_reason():
+    import json
+    import threading
+
+    from simple_websocket import Client, ConnectionClosed
+    from werkzeug.serving import make_server as make_test_server
+    from core.web_remote import WebRemoteServer
+
+    app_server = WebRemoteServer(object(), object(), object())
+    http_server = make_test_server("127.0.0.1", 0, app_server.app, threaded=True)
+    thread = threading.Thread(target=http_server.serve_forever, daemon=True)
+    thread.start()
+    client = None
+    try:
+        client = Client.connect(f"ws://127.0.0.1:{http_server.server_port}/api/stream")
+        client.send(json.dumps({"type": "auth", "token": "not-a-live-session"}))
+        response = json.loads(client.receive(timeout=2))
+        assert response == {"type": "error", "error": "session_expired"}
+        try:
+            client.receive(timeout=2)
+        except ConnectionClosed:
+            pass
+        else:
+            raise AssertionError("The server did not close the expired WebSocket session")
+    finally:
+        if client is not None:
+            client.close()
+        http_server.shutdown()
+        http_server.server_close()
+        thread.join(timeout=2)
+
+
 def test_persistent_controller_stream_route_is_registered():
     from core.web_remote import WebRemoteServer
 
