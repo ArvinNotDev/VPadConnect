@@ -681,6 +681,20 @@ def test_abnormal_stream_drop_gets_reconnect_grace_then_expires(monkeypatch):
     assert server.client_count == 0
 
 
+def test_normal_websocket_close_uses_shorter_desktop_cleanup_grace():
+    from core.web_remote import (
+        STREAM_NORMAL_CLOSE_GRACE_SECONDS,
+        STREAM_RECONNECT_GRACE_SECONDS,
+        _stream_reconnect_grace,
+    )
+
+    assert _stream_reconnect_grace({"stream_close_reason": 1000}) == STREAM_NORMAL_CLOSE_GRACE_SECONDS
+    assert _stream_reconnect_grace({"stream_close_reason": 1001}) == STREAM_NORMAL_CLOSE_GRACE_SECONDS
+    assert STREAM_NORMAL_CLOSE_GRACE_SECONDS < STREAM_RECONNECT_GRACE_SECONDS
+    assert _stream_reconnect_grace({"stream_close_reason": 1006}) == STREAM_RECONNECT_GRACE_SECONDS
+    assert _stream_reconnect_grace({}) == STREAM_RECONNECT_GRACE_SECONDS
+
+
 def test_disconnect_releases_the_browser_controller_session():
     import time
     from core.web_remote import WebRemoteServer

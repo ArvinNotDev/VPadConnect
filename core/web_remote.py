@@ -35,8 +35,20 @@ JOYSTICK_KEYS = {"left_x", "left_y", "right_x", "right_y"}
 MOUSE_BUTTON_KEYS = {"left", "right", "middle"}
 SESSION_IDLE_SECONDS = 300.0
 STREAM_RECONNECT_GRACE_SECONDS = 90.0
+STREAM_NORMAL_CLOSE_GRACE_SECONDS = 20.0
 PAIRING_LIFETIME_SECONDS = 300.0
 MAX_WEB_SESSIONS = 8
+
+
+def _stream_reconnect_grace(session: dict[str, Any]) -> float:
+    """Short cleanup window for a deliberate close; longer for transport loss."""
+    try:
+        close_reason = int(session.get("stream_close_reason"))
+    except (TypeError, ValueError):
+        close_reason = None
+    if close_reason in (1000, 1001):
+        return STREAM_NORMAL_CLOSE_GRACE_SECONDS
+    return STREAM_RECONNECT_GRACE_SECONDS
 
 
 def _bounded_map(value: Any, allowed: set[str], low: int, high: int, *, booleans: bool = False) -> dict[str, int] | None:
@@ -422,7 +434,7 @@ class WebRemoteServer:
                         or (
                             item.get("stream_ws") is None
                             and item.get("stream_disconnected_at") is not None
-                            and now - item["stream_disconnected_at"] > STREAM_RECONNECT_GRACE_SECONDS
+                            and now - item["stream_disconnected_at"] > _stream_reconnect_grace(item)
                         )
                     )
                 ]
@@ -475,7 +487,7 @@ class WebRemoteServer:
             reconnect_grace_expired = (
                 session.get("stream_ws") is None
                 and disconnected_at is not None
-                and now - disconnected_at > STREAM_RECONNECT_GRACE_SECONDS
+                and now - disconnected_at > _stream_reconnect_grace(session)
             )
             expired = now - session["last_seen"] > SESSION_IDLE_SECONDS or reconnect_grace_expired
             if expired:
@@ -525,6 +537,7 @@ class WebRemoteServer:
                 return False
             session["last_seen"] = time.monotonic()
             session["stream_disconnected_at"] = None
+            session["stream_close_reason"] = None
             return True
 
     @staticmethod
@@ -646,7 +659,7 @@ class WebRemoteServer:
                        "last_seen": time.monotonic(), "mode": "gamepad",
                        "gamepad_available": gamepad_available,
                        "lock": threading.RLock(), "closed": False, "stream_ws": None,
-                       "stream_disconnected_at": None}
+                       "stream_disconnected_at": None, "stream_close_reason": None}
             with self._lock:
                 self._pending_pairs = max(0, self._pending_pairs - 1)
                 if self._stop_event.is_set() or len(self._sessions) >= MAX_WEB_SESSIONS:
@@ -711,13 +724,14 @@ class WebRemoteServer:
                         disconnected_at = candidate.get("stream_disconnected_at")
                         reconnect_expired = (
                             disconnected_at is not None
-                            and time.monotonic() - disconnected_at > STREAM_RECONNECT_GRACE_SECONDS
+                            and time.monotonic() - disconnected_at > _stream_reconnect_grace(candidate)
                         )
                         if not reconnect_expired:
                             session = candidate
                             session["last_seen"] = time.monotonic()
                             session["stream_ws"] = ws
                             session["stream_disconnected_at"] = None
+                            session["stream_close_reason"] = None
                 if session is None:
                     error_type = "server_shutdown" if self._stop_event.is_set() else "session_expired"
                     ws.send(json.dumps({"type": "error", "error": error_type}))
