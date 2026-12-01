@@ -266,8 +266,8 @@ void adjust_setting(uint32_t pad) {
  else if(setting_index==7&&dir){settings.rear_left_action=static_cast<uint8_t>((settings.rear_left_action+6+dir)%6);changed=true;}
  else if(setting_index==8&&dir){settings.rear_right_action=static_cast<uint8_t>((settings.rear_right_action+6+dir)%6);changed=true;}
  else if(setting_index==9&&dir){settings.rear_split=static_cast<uint8_t>(std::clamp<int>(settings.rear_split+dir*2,30,70));changed=true;}
- else if(setting_index==10&&dir){settings.l2_mode=static_cast<uint8_t>((settings.l2_mode+1+dir)%2);changed=true;}
- else if(setting_index==11&&dir){settings.r2_mode=static_cast<uint8_t>((settings.r2_mode+1+dir)%2);changed=true;}
+ else if(setting_index==10&&dir){settings.l2_mode=static_cast<uint8_t>(1-settings.l2_mode);changed=true;}
+ else if(setting_index==11&&dir){settings.r2_mode=static_cast<uint8_t>(1-settings.r2_mode);changed=true;}
  else if(setting_index>=12&&setting_index<24&&dir){int i=setting_index-12;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
  else if(setting_index==24&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
  else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
