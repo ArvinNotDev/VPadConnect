@@ -105,16 +105,18 @@ void draw_home(const LinkStatus& ls) {
  text(52,233,WHITE,0.74f,"%.38s",profile.host.empty()?"No PC paired":profile.host.c_str());
  text(52,258,MUTED,0.64f,"Web Companion port %d",profile.port);
  text(470,244,MUTED,0.68f,"%.54s",ls.message.c_str());
- const char* items[]={"Pair with a PC","Controller diagnostics","Immersive touchpad","Settings and mappings"};
- const char* details[]={"Securely pair with your Windows PC","Inspect buttons, sticks and rear triggers","Use the front panel as a precision mouse","Customize controls and connection behavior"};
- for(int i=0;i<4;i++){
-  const int y=286+i*50;const bool selected=menu_index==i;
-  box(30,y,900,44,selected?PANEL2:PANEL);
-  if(selected)box(30,y,5,42,BLUE);
-  text(54,y+20,selected?BLUE:MUTED,0.60f,"0%d",i+1);
-  text(92,y+21,WHITE,0.78f,"%s",items[i]);
-  text(92,y+38,MUTED,0.56f,"%s",details[i]);
-  if(selected)text(886,y+29,GOLD,0.64f,"X");
+ const char* items[]={"Pair with a PC","Controller diagnostics","Immersive touchpad","Settings and mappings",
+                      profile.token.empty()?"Play Mode (pair first)":"Resume Play Mode"};
+ const char* details[]={"Securely pair with your Windows PC","Inspect buttons, sticks and rear triggers","Use the front panel as a precision mouse","Customize controls and connection behavior",
+                        "Return to gameplay after changing settings"};
+ for(int i=0;i<5;i++){
+  const int y=282+i*43;const bool selected=menu_index==i;
+  box(30,y,900,39,selected?PANEL2:PANEL);
+  if(selected)box(30,y,5,39,BLUE);
+  text(54,y+18,selected?BLUE:MUTED,0.58f,"0%d",i+1);
+  text(92,y+18,WHITE,0.75f,"%s",items[i]);
+  text(92,y+34,MUTED,0.53f,"%s",details[i]);
+  if(selected)text(886,y+26,GOLD,0.62f,"X");
  }
  footer("D-pad: navigate     X: open     Start: exit");
 }
@@ -170,7 +172,7 @@ void draw_controller(const State& s,const LinkStatus& ls) {
  header("CONTROLLER DIAGNOSTICS");
  box(28,78,430,344,PANEL);text(50,108,WHITE,0.82f,"Xbox 360 output");
  for(int i=0;i<15;i++){int col=i/8,row=i%8;int x=50+col*196,y=144+row*31;box(x,y-18,12,12,s.buttons[i]?GREEN:PANEL2);text(x+24,y,WHITE,0.65f,"%s",xbox_names[i]);}
- text(50,392,s.l2?GREEN:MUTED,0.68f,"L2 %s",s.l2?"ON":"off");text(170,392,s.r2?GREEN:MUTED,0.68f,"R2 %s",s.r2?"ON":"off");
+ text(50,392,s.l2?GREEN:MUTED,0.68f,"L2 %03u",s.l2);text(170,392,s.r2?GREEN:MUTED,0.68f,"R2 %03u",s.r2);
  box(478,78,454,344,PANEL);
  const int sx[]={590,790},sy[]={210,355};const uint8_t axes[][2]={{s.lx,s.ly},{s.rx,s.ry}};
  for(int k=0;k<2;k++){box(sx[k]-75,sy[k]-75,150,150,PANEL2);box(sx[k]-1,sy[k]-75,2,150,C(70,83,103));box(sx[k]-75,sy[k]-1,150,2,C(70,83,103));int px=sx[k]-60+axes[k][0]*120/255,py=sy[k]-60+axes[k][1]*120/255;box(px-6,py-6,12,12,BLUE);text(sx[k]-28,sy[k]+100,WHITE,0.66f,"%s stick",k?"Right":"Left");}
@@ -277,6 +279,21 @@ void adjust_setting(uint32_t pad) {
  if(pressed(pad,SCE_CTRL_SQUARE)&&setting_index>=12&&setting_index<24){int i=setting_index-12;const uint8_t defaults[]={0,1,2,3,4,5,6,7,11,12,13,14};settings.button_map[i]=defaults[i];changed=true;}
  if(changed){profile.settings=settings;save_profile(profile);}
 }
+void open_home_item() {
+ if(menu_index==4&&net&&net->status().state==LinkState::Connected) {
+  screen=Screen::Play;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+  return;
+ }
+ if(menu_index==1)screen=Screen::Controller;
+ else if(menu_index==2)screen=Screen::Touchpad;
+ else if(menu_index==3)screen=Screen::Settings;
+ else screen=Screen::Pair;
+ if(screen==Screen::Pair) {
+  edit_host=profile.host;edit_port=std::to_string(profile.port);
+  edit_code=profile.code;edit_name=profile.device_name;
+  pair_editing=false;char_pos=0;
+ }
+}
 void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
  if(screen==Screen::Play) {
   const int touch_id=front.reportNum?front.report[0].id:-1;
@@ -286,14 +303,14 @@ void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
    const int touch_x=front.report[0].x*960/1920;
    const int touch_y=front.report[0].y*544/1088;
    if(touch_x>=860&&touch_y>=68&&touch_y<=128) {
-    screen=Screen::Home;
+    screen=Screen::Home;menu_index=4;
     raw=RawInput{};
     ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
    }
   }
   const uint32_t exit_buttons=SCE_CTRL_SELECT|SCE_CTRL_RTRIGGER;
   if((pad&exit_buttons)==exit_buttons&&raw.rear_right) {
-   screen=Screen::Home;
+   screen=Screen::Home;menu_index=4;
    raw=RawInput{};
    ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
   }
@@ -305,10 +322,9 @@ void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
   else if(touch_id!=ui_touch_id) {
    ui_touch_id=touch_id;
    int y=front.report[0].y*544/1088;
-   if(screen==Screen::Home&&y>=285&&y<489){
-    menu_index=std::clamp((y-285)/51,0,3);
-    screen=menu_index==0?Screen::Pair:menu_index==1?Screen::Controller:menu_index==2?Screen::Touchpad:Screen::Settings;
-    if(screen==Screen::Pair){edit_host=profile.host;edit_port=std::to_string(profile.port);edit_code=profile.code;edit_name=profile.device_name;pair_editing=false;char_pos=0;}
+   if(screen==Screen::Home&&y>=282&&y<496){
+    menu_index=std::clamp((y-282)/43,0,4);
+    open_home_item();
    }
    else if(screen==Screen::Pair&&y>=132&&y<344){
     pair_field=std::clamp((y-132)/53,0,3);
@@ -331,12 +347,9 @@ void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
   return;
  }
  if(screen==Screen::Home) {
-  if(pressed(pad,SCE_CTRL_DOWN))menu_index=(menu_index+1)%4;
-  if(pressed(pad,SCE_CTRL_UP))menu_index=(menu_index+3)%4;
-  if(pressed(pad,SCE_CTRL_CROSS)){
-   screen=menu_index==0?Screen::Pair:menu_index==1?Screen::Controller:menu_index==2?Screen::Touchpad:Screen::Settings;
-   if(screen==Screen::Pair){edit_host=profile.host;edit_port=std::to_string(profile.port);edit_code=profile.code;edit_name=profile.device_name;pair_editing=false;char_pos=0;}
-  }
+  if(pressed(pad,SCE_CTRL_DOWN))menu_index=(menu_index+1)%5;
+  if(pressed(pad,SCE_CTRL_UP))menu_index=(menu_index+4)%5;
+  if(pressed(pad,SCE_CTRL_CROSS))open_home_item();
  } else if(screen==Screen::Pair) {
   if(pair_editing){
    const char* chars=pair_characters(pair_field);
@@ -488,7 +501,7 @@ int main() {
     profile.token=live.token;profile.fingerprint=live.fingerprint;save_profile(profile);
    }
    if(enter_play_when_connected&&net->status().state==LinkState::Connected) {
-    screen=Screen::Play;
+    screen=Screen::Play;menu_index=4;
     enter_play_when_connected=false;
     pair_editing=false;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
    }
