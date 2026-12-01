@@ -37,7 +37,12 @@ Network* net=nullptr;
 vita2d_pgf* font=nullptr;
 SceUID net_mem=-1;
 bool net_initialized=false, running=true;
-bool ime_module_loaded=false, ime_active=false, ime_just_closed=false;
+bool app_util_initialized=false, ime_module_loaded=false;
+bool ime_active=false, ime_just_closed=false;
+int app_util_init_result=-1;
+int common_dialog_config_result=-1;
+int ime_module_load_result=-1;
+int last_ime_init_result=0;
 int ime_field=-1;
 std::array<SceWChar16,SCE_IME_DIALOG_MAX_TEXT_LENGTH+1> ime_input{};
 std::array<SceWChar16,SCE_IME_DIALOG_MAX_TEXT_LENGTH+1> ime_initial{};
@@ -119,32 +124,53 @@ std::string utf16_to_utf8(const SceWChar16* source) {
  return out;
 }
 void open_pair_keyboard() {
- if(!ime_module_loaded||ime_active){pairing_hint="The Vita system keyboard is unavailable.";return;}
+ if(ime_active)return;
+ if(!app_util_initialized||common_dialog_config_result<0||!ime_module_loaded) {
+  char message[112];
+  if(!app_util_initialized)
+   std::snprintf(message,sizeof(message),"AppUtil init failed: 0x%08X",static_cast<unsigned>(app_util_init_result));
+  else if(common_dialog_config_result<0)
+   std::snprintf(message,sizeof(message),"Common Dialog config failed: 0x%08X",static_cast<unsigned>(common_dialog_config_result));
+  else
+   std::snprintf(message,sizeof(message),"IME module load failed: 0x%08X",static_cast<unsigned>(ime_module_load_result));
+  pairing_hint=message;
+  return;
+ }
+
  static const SceWChar16 titles[4][24]={
   {'P','C',' ','a','d','d','r','e','s','s',0},{'P','o','r','t',0},
   {'P','a','i','r','i','n','g',' ','c','o','d','e',0},
   {'D','e','v','i','c','e',' ','n','a','m','e',0}
  };
- ime_input.fill(0);ime_initial.fill(0);
+ ime_input.fill(0);
+ ime_initial.fill(0);
  utf8_to_utf16(*pair_value(pair_field),ime_initial.data(),ime_initial.size());
+
  SceImeDialogParam param{};
  sceImeDialogParamInit(&param);
  param.supportedLanguages=SCE_IME_LANGUAGE_ENGLISH;
  param.languagesForced=SCE_TRUE;
- param.type=pair_field==0?SCE_IME_TYPE_URL:
-            ((pair_field==1||pair_field==2)?SCE_IME_TYPE_NUMBER:SCE_IME_TYPE_DEFAULT);
- param.option=SCE_IME_OPTION_NO_AUTO_CAPITALIZATION;
- param.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+ // The official VitaSDK sample uses the default IME type, options and dialog
+ // mode. Keep the same path for best compatibility with retail firmware.
+ param.type=SCE_IME_TYPE_DEFAULT;
+ param.option=0;
+ param.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_DEFAULT;
  param.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
  param.title=titles[pair_field];
  param.maxTextLength=static_cast<SceUInt32>(pair_limit(pair_field));
  param.initialText=ime_initial.data();
  param.inputTextBuffer=ime_input.data();
- const int result=sceImeDialogInit(&param);
- if(result>0){
-  ime_active=true;ime_field=pair_field;
+
+ last_ime_init_result=sceImeDialogInit(&param);
+ if(last_ime_init_result>0) {
+  ime_active=true;
+  ime_field=pair_field;
   pairing_hint="Use the system keyboard and press Enter to save this field.";
- }else pairing_hint="Could not open the PS Vita keyboard. Check IME initialization.";
+ } else {
+  char message[80];
+  std::snprintf(message,sizeof(message),"IME init failed: 0x%08X",static_cast<unsigned>(last_ime_init_result));
+  pairing_hint=message;
+ }
 }
 void update_pair_keyboard() {
  if(!ime_active||sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED)return;
@@ -200,7 +226,7 @@ void draw_pair() {
  }
  box(34,356,892,62,PANEL);
  text(54,380,BLUE,0.66f,"X  Open system keyboard");
- label(pairing_hint.c_str(),54,403,MUTED,0.57f);
+ label(pairing_hint.c_str(),54,403,MUTED,0.55f);
  LinkStatus ls=net?net->status():LinkStatus{};
  box(34,429,892,54,PANEL2);
  text(54,452,link_color(ls),0.61f,"%s",link_label(ls).c_str());
@@ -393,20 +419,40 @@ int main() {
   sceKernelExitProcess(-1);
   return -1;
  }
+
+ // VitaSDK's AppUtil header requires initialization before AppUtil/Common
+ // Dialog operations. Follow the official IME sample's initialization order.
+ SceAppUtilInitParam app_util_param{};
+ SceAppUtilBootParam app_boot_param{};
+ app_util_init_result=sceAppUtilInit(&app_util_param,&app_boot_param);
+ app_util_initialized=(app_util_init_result>=0);
+
+ SceCommonDialogConfigParam dialog_config{};
+ common_dialog_config_result=sceCommonDialogSetConfigParam(&dialog_config);
+
+ ime_module_load_result=sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
+ ime_module_loaded=(ime_module_load_result>=0);
+
+ if(!app_util_initialized) {
+  char message[80];
+  std::snprintf(message,sizeof(message),"AppUtil init failed: 0x%08X",static_cast<unsigned>(app_util_init_result));
+  pairing_hint=message;
+ } else if(common_dialog_config_result<0) {
+  char message[80];
+  std::snprintf(message,sizeof(message),"Dialog config failed: 0x%08X",static_cast<unsigned>(common_dialog_config_result));
+  pairing_hint=message;
+ } else if(!ime_module_loaded) {
+  char message[80];
+  std::snprintf(message,sizeof(message),"IME module failed: 0x%08X",static_cast<unsigned>(ime_module_load_result));
+  pairing_hint=message;
+ }
+
  sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
  sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
  sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK,SCE_TOUCH_SAMPLING_STATE_START);
  sceTouchEnableTouchForce(SCE_TOUCH_PORT_FRONT);sceTouchEnableTouchForce(SCE_TOUCH_PORT_BACK);
  sceTouchGetPanelInfo(SCE_TOUCH_PORT_BACK,&back_info);
  init_network();
- SceAppUtilInitParam app_util_param{};
- SceAppUtilBootParam app_boot_param{};
- const int app_util_result=sceAppUtilInit(&app_util_param,&app_boot_param);
- SceCommonDialogConfigParam dialog_config{};
- sceCommonDialogConfigParamInit(&dialog_config);
- sceCommonDialogSetConfigParam(&dialog_config);
- ime_module_loaded=sceSysmoduleLoadModule(SCE_SYSMODULE_IME)>=0;
- if(app_util_result<0||!ime_module_loaded)pairing_hint="System keyboard initialization failed; check Vita firmware and IME module.";
  OPENSSL_init_ssl(0,nullptr);
  profile=load_profile();settings=profile.settings;save_profile(profile);
  vita2d_init();font=vita2d_load_default_pgf();
@@ -434,5 +480,6 @@ int main() {
  if(ime_module_loaded)sceSysmoduleUnloadModule(SCE_SYSMODULE_IME);
  if(font) vita2d_free_pgf(font);
  vita2d_fini();
+ if(app_util_initialized)sceAppUtilShutdown();
  return 0;
 }
