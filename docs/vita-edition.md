@@ -22,7 +22,7 @@ python3 -m pytest -q tests/test_web_remote.py tests/test_remote_protocol.py test
 ## Pair and connect
 
 1. Start VPadConnect on Windows and open Web Companion. Keep the PC and Vita on the same trusted Wi-Fi network.
-2. In the Vita app, choose **Pair with a PC**. Select each field and press **X** to open the native PS Vita system keyboard. Enter the PC LAN address, Web Companion port (8765 by default), and the six-digit pairing code shown by the desktop app.
+2. In the Vita app, choose **Pair with a PC**. Use D-pad Up/Down to select a field and press **X** to enter its character wheel. Use D-pad Up/Down to choose a character and press **X** to add it; **Square** deletes the last character, **Triangle** clears the field, and **Circle** finishes editing. Use the numeric wheel for the port and six-digit pairing code. Enter the PC LAN address, Web Companion port (8765 by default), and pairing code shown by the desktop app.
 3. Select **Start**. The Vita reads `/api/info`, compares the presented certificate SHA-256 with the server's advertised fingerprint, pins that fingerprint, and only then submits the pairing code and device ID to `/api/pair`.
 4. The paired session and fingerprint are stored under `ux0:data/VPadConnect/profile.ini`. The app authenticates to `/api/stream`, sends the same three-second JSON ping/pong heartbeat used by the existing Flutter and browser clients, validates PC responses, and reconnects with bounded exponential backoff. The stream reader handles OpenSSL-buffered data, native WebSocket Ping/Pong/Close frames, and temporary read timeouts separately. An expired session asks for pairing again.
 
