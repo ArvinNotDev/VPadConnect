@@ -34,6 +34,7 @@ ANALOG_KEYS = {"L2", "R2"}
 JOYSTICK_KEYS = {"left_x", "left_y", "right_x", "right_y"}
 MOUSE_BUTTON_KEYS = {"left", "right", "middle"}
 SESSION_IDLE_SECONDS = 300.0
+STREAM_RECONNECT_GRACE_SECONDS = 90.0
 PAIRING_LIFETIME_SECONDS = 300.0
 MAX_WEB_SESSIONS = 8
 
@@ -414,7 +415,17 @@ class WebRemoteServer:
         while not self._stop_event.wait(1):
             now = time.monotonic()
             with self._lock:
-                expired = [key for key, item in self._sessions.items() if now - item["last_seen"] > SESSION_IDLE_SECONDS]
+                expired = [
+                    key for key, item in self._sessions.items()
+                    if (
+                        now - item["last_seen"] > SESSION_IDLE_SECONDS
+                        or (
+                            item.get("stream_ws") is None
+                            and item.get("stream_disconnected_at") is not None
+                            and now - item["stream_disconnected_at"] > STREAM_RECONNECT_GRACE_SECONDS
+                        )
+                    )
+                ]
                 sessions = [self._sessions.pop(key) for key in expired]
             for session in sessions:
                 self._close_session(session)
@@ -460,11 +471,18 @@ class WebRemoteServer:
             session = self._sessions.get(token)
             if session is None:
                 return None, None
-            expired = now - session["last_seen"] > SESSION_IDLE_SECONDS
+            disconnected_at = session.get("stream_disconnected_at")
+            reconnect_grace_expired = (
+                session.get("stream_ws") is None
+                and disconnected_at is not None
+                and now - disconnected_at > STREAM_RECONNECT_GRACE_SECONDS
+            )
+            expired = now - session["last_seen"] > SESSION_IDLE_SECONDS or reconnect_grace_expired
             if expired:
                 session = self._sessions.pop(token, None)
             else:
                 session["last_seen"] = now
+                session["stream_disconnected_at"] = None
         if expired:
             if session:
                 self._close_session(session)
@@ -506,6 +524,7 @@ class WebRemoteServer:
             if self._sessions.get(token) is not session or session.get("closed", False):
                 return False
             session["last_seen"] = time.monotonic()
+            session["stream_disconnected_at"] = None
             return True
 
     @staticmethod
@@ -626,7 +645,8 @@ class WebRemoteServer:
                        "permissions": load_device_remote_permissions(device_id),
                        "last_seen": time.monotonic(), "mode": "gamepad",
                        "gamepad_available": gamepad_available,
-                       "lock": threading.RLock(), "closed": False, "stream_ws": None}
+                       "lock": threading.RLock(), "closed": False, "stream_ws": None,
+                       "stream_disconnected_at": None}
             with self._lock:
                 self._pending_pairs = max(0, self._pending_pairs - 1)
                 if self._stop_event.is_set() or len(self._sessions) >= MAX_WEB_SESSIONS:
@@ -655,13 +675,14 @@ class WebRemoteServer:
             # avoids a TLS/HTTP request-response round trip for every touch move.
             try:
                 ws = WebSocketServer.accept(
-                    request.environ, ping_interval=15, max_message_size=8192
+                    request.environ, ping_interval=25, max_message_size=8192
                 )
             except Exception:
                 return jsonify({"ok": False, "error": "WebSocket upgrade required."}), 426
 
             token = None
             session = None
+            close_reason = None
             try:
                 first = ws.receive(timeout=5)
                 if not isinstance(first, str):
@@ -687,9 +708,16 @@ class WebRemoteServer:
                         and not self._stop_event.is_set()
                         and time.monotonic() - candidate["last_seen"] <= SESSION_IDLE_SECONDS
                     ):
-                        session = candidate
-                        session["last_seen"] = time.monotonic()
-                        session["stream_ws"] = ws
+                        disconnected_at = candidate.get("stream_disconnected_at")
+                        reconnect_expired = (
+                            disconnected_at is not None
+                            and time.monotonic() - disconnected_at > STREAM_RECONNECT_GRACE_SECONDS
+                        )
+                        if not reconnect_expired:
+                            session = candidate
+                            session["last_seen"] = time.monotonic()
+                            session["stream_ws"] = ws
+                            session["stream_disconnected_at"] = None
                 if session is None:
                     error_type = "server_shutdown" if self._stop_event.is_set() else "session_expired"
                     ws.send(json.dumps({"type": "error", "error": error_type}))
@@ -701,7 +729,8 @@ class WebRemoteServer:
                 while not self._stop_event.is_set():
                     try:
                         raw = ws.receive(timeout=1)
-                    except ConnectionClosed:
+                    except ConnectionClosed as exc:
+                        close_reason = getattr(exc, "reason", None)
                         break
                     if raw is None:
                         # The socket itself is the liveness signal. No browser
@@ -734,14 +763,25 @@ class WebRemoteServer:
                         break
                     if not self._touch_stream_session(token, session):
                         break
-            except (ConnectionClosed, OSError, RuntimeError, ValueError):
+            except ConnectionClosed as exc:
+                close_reason = getattr(exc, "reason", close_reason)
+            except (OSError, RuntimeError, ValueError):
                 pass
             finally:
                 if session is not None:
+                    detached = False
                     with self._lock:
                         if session.get("stream_ws") is ws:
                             session["stream_ws"] = None
-                    self._release_stream_inputs(session)
+                            session["stream_disconnected_at"] = time.monotonic()
+                            session["stream_close_reason"] = close_reason
+                            detached = True
+                    if detached:
+                        # Keep the pairing token during transient Wi-Fi loss,
+                        # including normal WebSocket closes initiated by older
+                        # clients during heartbeat recovery. Re-authentication
+                        # clears this marker; the watchdog removes abandoned sessions.
+                        self._release_stream_inputs(session)
                 try:
                     ws.close()
                 except Exception:

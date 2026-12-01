@@ -4,6 +4,8 @@
 #include "pthread_runtime.hpp"
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
+#include <psp2/ime_dialog.h>
+#include <psp2/apputil.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/net/net.h>
@@ -19,6 +21,7 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -34,6 +37,11 @@ Network* net=nullptr;
 vita2d_pgf* font=nullptr;
 SceUID net_mem=-1;
 bool net_initialized=false, running=true;
+bool ime_module_loaded=false, ime_active=false, ime_just_closed=false;
+int ime_field=-1;
+std::array<SceWChar16,SCE_IME_DIALOG_MAX_TEXT_LENGTH+1> ime_input{};
+std::array<SceWChar16,SCE_IME_DIALOG_MAX_TEXT_LENGTH+1> ime_initial{};
+std::string pairing_hint="Select a field and press X to open the Vita system keyboard.";
 std::array<std::chrono::steady_clock::time_point,3> click_until{};
 int ui_touch_id=-1;
 SceTouchPanelInfo back_info{};
@@ -62,32 +70,143 @@ std::string link_label(const LinkStatus& s){
 unsigned link_color(const LinkStatus& s){return s.state==LinkState::Connected?GREEN:(s.state==LinkState::Error||s.state==LinkState::NeedsPair?RED:GOLD);}
 bool pressed(uint32_t now,uint32_t bit){return (now&bit)&&!(previous_buttons&bit);}
 void begin_frame(){vita2d_start_drawing();vita2d_clear_screen();}
-void end_frame(){vita2d_end_drawing();vita2d_swap_buffers();}
+void end_frame(){
+ vita2d_end_drawing();
+ if(ime_active)vita2d_common_dialog_update();
+ vita2d_swap_buffers();
+}
 void header(const char* page) {
  box(0,0,960,58,C(18,25,38)); text(32,38,WHITE,1.05f,"VPadConnect"); label(page,250,37,BLUE,0.86f);
  box(0,57,960,2,BLUE);
 }
 void footer(const char* s){box(0,512,960,32,C(18,25,38));label(s,28,534,MUTED,0.62f);}
+
+std::string* pair_value(int field) {
+ static std::string* fields[] = {&edit_host, &edit_port, &edit_code, &edit_name};
+ return fields[std::clamp(field,0,3)];
+}
+size_t pair_limit(int field) {
+ static const size_t limits[] = {63,5,6,64};
+ return limits[std::clamp(field,0,3)];
+}
+void utf8_to_utf16(const std::string& source,SceWChar16* target,size_t capacity) {
+ size_t out=0;
+ for(size_t i=0;i<source.size() && out+1<capacity;) {
+  const unsigned char c=static_cast<unsigned char>(source[i]);
+  uint32_t cp=0;size_t width=1;
+  if(c<0x80)cp=c;
+  else if((c&0xE0)==0xC0&&i+1<source.size()){cp=((c&0x1F)<<6)|(static_cast<unsigned char>(source[i+1])&0x3F);width=2;}
+  else if((c&0xF0)==0xE0&&i+2<source.size()){cp=((c&0x0F)<<12)|((static_cast<unsigned char>(source[i+1])&0x3F)<<6)|(static_cast<unsigned char>(source[i+2])&0x3F);width=3;}
+  else if((c&0xF8)==0xF0&&i+3<source.size()){cp=((c&7)<<18)|((static_cast<unsigned char>(source[i+1])&0x3F)<<12)|((static_cast<unsigned char>(source[i+2])&0x3F)<<6)|(static_cast<unsigned char>(source[i+3])&0x3F);width=4;}
+  else cp='?';
+  i+=width;
+  if(cp<=0xFFFF)target[out++]=static_cast<SceWChar16>(cp);
+  else if(out+2<capacity){cp-=0x10000;target[out++]=static_cast<SceWChar16>(0xD800+(cp>>10));target[out++]=static_cast<SceWChar16>(0xDC00+(cp&0x3FF));}
+ }
+ target[out]=0;
+}
+std::string utf16_to_utf8(const SceWChar16* source) {
+ std::string out;
+ for(size_t i=0;source[i]&&i<SCE_IME_DIALOG_MAX_TEXT_LENGTH;++i) {
+  uint32_t cp=source[i];
+  if(cp>=0xD800&&cp<=0xDBFF&&source[i+1]>=0xDC00&&source[i+1]<=0xDFFF)
+   cp=0x10000+((cp-0xD800)<<10)+(source[++i]-0xDC00);
+  if(cp<0x80)out.push_back(static_cast<char>(cp));
+  else if(cp<0x800){out.push_back(static_cast<char>(0xC0|(cp>>6)));out.push_back(static_cast<char>(0x80|(cp&0x3F)));}
+  else if(cp<0x10000){out.push_back(static_cast<char>(0xE0|(cp>>12)));out.push_back(static_cast<char>(0x80|((cp>>6)&0x3F)));out.push_back(static_cast<char>(0x80|(cp&0x3F)));}
+  else{out.push_back(static_cast<char>(0xF0|(cp>>18)));out.push_back(static_cast<char>(0x80|((cp>>12)&0x3F)));out.push_back(static_cast<char>(0x80|((cp>>6)&0x3F)));out.push_back(static_cast<char>(0x80|(cp&0x3F)));}
+ }
+ return out;
+}
+void open_pair_keyboard() {
+ if(!ime_module_loaded||ime_active){pairing_hint="The Vita system keyboard is unavailable.";return;}
+ static const SceWChar16 titles[4][24]={
+  {'P','C',' ','a','d','d','r','e','s','s',0},{'P','o','r','t',0},
+  {'P','a','i','r','i','n','g',' ','c','o','d','e',0},
+  {'D','e','v','i','c','e',' ','n','a','m','e',0}
+ };
+ ime_input.fill(0);ime_initial.fill(0);
+ utf8_to_utf16(*pair_value(pair_field),ime_initial.data(),ime_initial.size());
+ SceImeDialogParam param{};
+ sceImeDialogParamInit(&param);
+ param.supportedLanguages=SCE_IME_LANGUAGE_ENGLISH;
+ param.languagesForced=SCE_TRUE;
+ param.type=pair_field==0?SCE_IME_TYPE_URL:
+            ((pair_field==1||pair_field==2)?SCE_IME_TYPE_NUMBER:SCE_IME_TYPE_DEFAULT);
+ param.option=SCE_IME_OPTION_NO_AUTO_CAPITALIZATION;
+ param.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+ param.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
+ param.title=titles[pair_field];
+ param.maxTextLength=static_cast<SceUInt32>(pair_limit(pair_field));
+ param.initialText=ime_initial.data();
+ param.inputTextBuffer=ime_input.data();
+ const int result=sceImeDialogInit(&param);
+ if(result>0){
+  ime_active=true;ime_field=pair_field;
+  pairing_hint="Use the system keyboard and press Enter to save this field.";
+ }else pairing_hint="Could not open the PS Vita keyboard. Check IME initialization.";
+}
+void update_pair_keyboard() {
+ if(!ime_active||sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED)return;
+ SceImeDialogResult result{};
+ if(sceImeDialogGetResult(&result)>=0&&result.button==SCE_IME_DIALOG_BUTTON_ENTER){
+  std::string value=utf16_to_utf8(ime_input.data());
+  if(ime_field==1||ime_field==2)
+   value.erase(std::remove_if(value.begin(),value.end(),[](unsigned char c){return !std::isdigit(c);}),value.end());
+  *pair_value(ime_field)=value;
+  pairing_hint="Field updated. Press X on another field or Start to pair.";
+ }else pairing_hint="Input cancelled. Existing field value was kept.";
+ sceImeDialogTerm();ime_active=false;ime_just_closed=true;ime_field=-1;
+}
 void draw_home(const LinkStatus& ls) {
  header("VITA EDITION");
- box(34,82,892,90,PANEL); text(58,119,WHITE,1.15f,"VPadConnect Vita"); label("Native Vita controls for your Windows VPadConnect PC.",58,148,MUTED);
- box(34,188,892,72,PANEL); text(58,218,link_color(ls),0.75f,"%s",link_label(ls).c_str()); label(ls.message.c_str(),220,218,MUTED,0.7f);
- text(58,243,MUTED,0.65f,"%s  :  %d",profile.host.empty()?"No PC saved":profile.host.c_str(),profile.port);
+ box(30,78,900,104,PANEL);
+ text(56,116,WHITE,1.18f,"VPadConnect Vita");
+ label("A native controller and touch companion for your Windows PC.",56,145,MUTED,0.66f);
+ box(700,96,206,48,PANEL2);
+ box(718,114,10,10,link_color(ls));
+ text(740,123,link_color(ls),0.68f,"%s",link_label(ls).c_str());
+ box(30,194,900,66,PANEL2);
+ text(52,220,WHITE,0.68f,"%.38s",profile.host.empty()?"No PC paired":profile.host.c_str());
+ text(52,244,MUTED,0.58f,"Web Companion port %d",profile.port);
+ text(470,232,MUTED,0.62f,"%.54s",ls.message.c_str());
  const char* items[]={"Pair with a PC","Controller diagnostics","Immersive touchpad","Settings and mappings"};
- for(int i=0;i<4;i++){int y=285+i*51;box(34,y,892,42,menu_index==i?PANEL2:PANEL);if(menu_index==i)box(34,y,5,42,BLUE);text(58,y+28,menu_index==i?WHITE:MUTED,0.78f,"%s",items[i]);}
- footer("D-pad: select     X: open     Start: exit");
+ const char* details[]={"Securely pair with your Windows PC","Inspect buttons, sticks and rear triggers","Use the front panel as a precision mouse","Customize controls and connection behavior"};
+ for(int i=0;i<4;i++){
+  const int y=276+i*49;const bool selected=menu_index==i;
+  box(30,y,900,42,selected?PANEL2:PANEL);
+  if(selected)box(30,y,5,42,BLUE);
+  text(54,y+19,selected?BLUE:MUTED,0.55f,"0%d",i+1);
+  text(92,y+19,WHITE,0.72f,"%s",items[i]);
+  text(92,y+35,MUTED,0.52f,"%s",details[i]);
+  if(selected)text(886,y+27,GOLD,0.60f,"X");
+ }
+ footer("D-pad: navigate     X: open     Start: exit");
 }
-const char* chars="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-";
 void draw_pair() {
- header("SECURE PAIRING"); label("Enter the PC address, six-digit code, and device name.",34,91,WHITE,0.78f);
+ header("SECURE PAIRING");
+ text(34,88,WHITE,0.80f,"Connect this Vita to your Windows VPadConnect PC.");
+ label("Select a field and press X to open the built-in PS Vita keyboard.",34,111,MUTED,0.66f);
  const std::string values[]={edit_host,edit_port,edit_code,edit_name};
- const char* names[]={"PC address","Port","Pairing code","Device name"};
- for(int i=0;i<4;i++){int y=108+i*58;box(34,y,892,49,pair_field==i?PANEL2:PANEL);text(54,y+20,MUTED,0.62f,"%s",names[i]);text(54,y+41,WHITE,0.72f,"%s",values[i].empty()?"(empty)":values[i].c_str());}
- box(34,350,892,77,PANEL);text(54,378,BLUE,0.68f,"Character wheel: %c     selected field: %s",chars[char_pos],names[pair_field]);
- label("Up/Down choose  |  X insert  |  Square erase  |  Triangle clear  |  L/R field",54,404,MUTED,0.59f);
- LinkStatus ls=net?net->status():LinkStatus{}; box(34,441,892,50,PANEL);text(54,471,link_color(ls),0.62f,"%s : %s",link_label(ls).c_str(),ls.message.c_str());
- if(!profile.fingerprint.empty())text(38,507,MUTED,0.45f,"Pinned certificate SHA-256: %s",profile.fingerprint.c_str());
- footer("Start: pair     Circle: back");
+ const char* names[]={"PC address / LAN IP","Port","Six-digit pairing code","Device name"};
+ const char* hints[]={"Example: 192.168.1.20","Default: 8765","Shown in PC Web Companion","Optional; shown in PC client list"};
+ for(int i=0;i<4;i++){
+  const int y=132+i*53;const bool selected=pair_field==i;
+  box(34,y,892,45,selected?PANEL2:PANEL);
+  if(selected)box(34,y,5,45,BLUE);
+  text(54,y+17,selected?BLUE:MUTED,0.58f,"%s",names[i]);
+  text(54,y+37,WHITE,0.72f,"%s",values[i].empty()?hints[i]:values[i].c_str());
+  if(selected)text(884,y+29,GOLD,0.58f,"X");
+ }
+ box(34,356,892,62,PANEL);
+ text(54,380,BLUE,0.66f,"X  Open system keyboard");
+ label(pairing_hint.c_str(),54,403,MUTED,0.57f);
+ LinkStatus ls=net?net->status():LinkStatus{};
+ box(34,429,892,54,PANEL2);
+ text(54,452,link_color(ls),0.61f,"%s",link_label(ls).c_str());
+ text(210,452,WHITE,0.58f,"%s",ls.message.c_str());
+ if(!profile.fingerprint.empty())text(38,505,MUTED,0.45f,"Pinned PC identity: %.32s...",profile.fingerprint.c_str());
+ footer("D-pad / L-R: select field     X: keyboard     Start: pair");
 }
 const char* xbox_names[]={"A","B","X","Y","LB","RB","BACK","START","GUIDE","L3","R3","DPAD UP","DPAD DOWN","DPAD LEFT","DPAD RIGHT"};
 void draw_controller(const State& s,const LinkStatus& ls) {
@@ -145,10 +264,17 @@ void draw(const State& state) {
  end_frame();
 }
 void update_pairing() {
- if(edit_host.empty()||edit_code.size()!=6)return;
- int port=std::atoi(edit_port.c_str());if(port<1||port>65535)return;
- profile.host=edit_host;profile.port=port;profile.code=edit_code;if(!edit_name.empty())profile.device_name=edit_name;profile.token.clear();profile.fingerprint.clear();
- save_profile(profile);net->pair(profile);
+ if(edit_host.empty()||edit_code.size()!=6||
+    !std::all_of(edit_code.begin(),edit_code.end(),[](unsigned char c){return std::isdigit(c);})) {
+  pairing_hint="Enter a PC address and exactly six numeric pairing-code digits.";
+  return;
+ }
+ int port=std::atoi(edit_port.c_str());
+ if(port<1||port>65535){pairing_hint="Port must be between 1 and 65535.";return;}
+ profile.host=edit_host;profile.port=port;profile.code=edit_code;
+ if(!edit_name.empty())profile.device_name=edit_name;
+ profile.token.clear();profile.fingerprint.clear();save_profile(profile);net->pair(profile);
+ pairing_hint="Checking the PC certificate and pairing code...";
 }
 void adjust_setting(uint32_t pad) {
  bool changed=false;
@@ -170,6 +296,8 @@ void adjust_setting(uint32_t pad) {
  if(changed){profile.settings=settings;save_profile(profile);}
 }
 void process_ui(uint32_t pad,const SceTouchData& front) {
+ if(ime_active)return;
+ if(ime_just_closed){ime_just_closed=false;return;}
  if(screen!=Screen::Touchpad) {
   int touch_id=front.reportNum?front.report[0].id:-1;
   if(touch_id<0)ui_touch_id=-1;
@@ -177,7 +305,7 @@ void process_ui(uint32_t pad,const SceTouchData& front) {
    ui_touch_id=touch_id;
    int y=front.report[0].y*544/1088;
    if(screen==Screen::Home&&y>=285&&y<489){menu_index=std::clamp((y-285)/51,0,3);screen=menu_index==0?Screen::Pair:menu_index==1?Screen::Controller:menu_index==2?Screen::Touchpad:Screen::Settings;if(screen==Screen::Pair){edit_host=profile.host;edit_port=std::to_string(profile.port);edit_code=profile.code;edit_name=profile.device_name;}}
-   else if(screen==Screen::Pair&&y>=108&&y<340)pair_field=std::clamp((y-108)/58,0,3);
+   else if(screen==Screen::Pair&&y>=132&&y<344)pair_field=std::clamp((y-132)/53,0,3);
    else if(screen==Screen::Pair&&y>=448)update_pairing();
    else if(screen==Screen::Settings&&y>=86&&y<486)setting_index=std::clamp(visible_top()+(y-86)/40,0,26);
   }
@@ -189,14 +317,10 @@ void process_ui(uint32_t pad,const SceTouchData& front) {
   if(pressed(pad,SCE_CTRL_UP))menu_index=(menu_index+3)%4;
   if(pressed(pad,SCE_CTRL_CROSS)){screen=menu_index==0?Screen::Pair:menu_index==1?Screen::Controller:menu_index==2?Screen::Touchpad:Screen::Settings;if(screen==Screen::Pair){edit_host=profile.host;edit_port=std::to_string(profile.port);edit_code=profile.code;edit_name=profile.device_name;}}
  } else if(screen==Screen::Pair) {
-  if(pressed(pad,SCE_CTRL_LTRIGGER))pair_field=(pair_field+3)%4;
-  if(pressed(pad,SCE_CTRL_RTRIGGER))pair_field=(pair_field+1)%4;
-  if(pressed(pad,SCE_CTRL_UP))char_pos=(char_pos+static_cast<int>(std::strlen(chars))-1)%static_cast<int>(std::strlen(chars));
-  if(pressed(pad,SCE_CTRL_DOWN))char_pos=(char_pos+1)%static_cast<int>(std::strlen(chars));
-  std::string* fields[]={&edit_host,&edit_port,&edit_code,&edit_name};size_t limits[]={48,5,6,32};
-  if(pressed(pad,SCE_CTRL_CROSS)&&fields[pair_field]->size()<limits[pair_field])fields[pair_field]->push_back(chars[char_pos]);
-  if(pressed(pad,SCE_CTRL_SQUARE)&&!fields[pair_field]->empty())fields[pair_field]->pop_back();
-  if(pressed(pad,SCE_CTRL_TRIANGLE))fields[pair_field]->clear();
+  if(pressed(pad,SCE_CTRL_LTRIGGER)||pressed(pad,SCE_CTRL_UP))pair_field=(pair_field+3)%4;
+  if(pressed(pad,SCE_CTRL_RTRIGGER)||pressed(pad,SCE_CTRL_DOWN))pair_field=(pair_field+1)%4;
+  if(pressed(pad,SCE_CTRL_CROSS))open_pair_keyboard();
+  if(pressed(pad,SCE_CTRL_SQUARE))pair_value(pair_field)->clear();
   if(pressed(pad,SCE_CTRL_START))update_pairing();
  } else if(screen==Screen::Settings) {
   if(pressed(pad,SCE_CTRL_DOWN))setting_index=(setting_index+1)%27;
@@ -274,7 +398,16 @@ int main() {
  sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK,SCE_TOUCH_SAMPLING_STATE_START);
  sceTouchEnableTouchForce(SCE_TOUCH_PORT_FRONT);sceTouchEnableTouchForce(SCE_TOUCH_PORT_BACK);
  sceTouchGetPanelInfo(SCE_TOUCH_PORT_BACK,&back_info);
- init_network();OPENSSL_init_ssl(0,nullptr);
+ init_network();
+ SceAppUtilInitParam app_util_param{};
+ SceAppUtilBootParam app_boot_param{};
+ const int app_util_result=sceAppUtilInit(&app_util_param,&app_boot_param);
+ SceCommonDialogConfigParam dialog_config{};
+ sceCommonDialogConfigParamInit(&dialog_config);
+ sceCommonDialogSetConfigParam(&dialog_config);
+ ime_module_loaded=sceSysmoduleLoadModule(SCE_SYSMODULE_IME)>=0;
+ if(app_util_result<0||!ime_module_loaded)pairing_hint="System keyboard initialization failed; check Vita firmware and IME module.";
+ OPENSSL_init_ssl(0,nullptr);
  profile=load_profile();settings=profile.settings;save_profile(profile);
  vita2d_init();font=vita2d_load_default_pgf();
  net=new Network(profile);net->start();
@@ -291,11 +424,14 @@ int main() {
   }
   uint32_t buttons=pad.buttons;
   if((buttons&(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))running=false;
+  update_pair_keyboard();
   process_ui(buttons,front);draw(state);
   previous_buttons=buttons;
   sceKernelDelayThread(16667);
  }
+ if(ime_active){sceImeDialogAbort();sceImeDialogTerm();ime_active=false;}
  save_profile(profile);shutdown_network();
+ if(ime_module_loaded)sceSysmoduleUnloadModule(SCE_SYSMODULE_IME);
  if(font) vita2d_free_pgf(font);
  vita2d_fini();
  return 0;

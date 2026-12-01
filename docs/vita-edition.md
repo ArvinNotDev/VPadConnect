@@ -22,9 +22,9 @@ python3 -m pytest -q tests/test_web_remote.py tests/test_remote_protocol.py test
 ## Pair and connect
 
 1. Start VPadConnect on Windows and open Web Companion. Keep the PC and Vita on the same trusted Wi-Fi network.
-2. In the Vita app, choose **Pair with a PC**. Enter the PC LAN address, Web Companion port (8765 by default), and the six-digit pairing code shown by the desktop app.
+2. In the Vita app, choose **Pair with a PC**. Select each field and press **X** to open the native PS Vita system keyboard. Enter the PC LAN address, Web Companion port (8765 by default), and the six-digit pairing code shown by the desktop app.
 3. Select **Start**. The Vita reads `/api/info`, compares the presented certificate SHA-256 with the server's advertised fingerprint, pins that fingerprint, and only then submits the pairing code and device ID to `/api/pair`.
-4. The paired session and fingerprint are stored under `ux0:data/VPadConnect/profile.ini`. The app authenticates to `/api/stream`, sends a heartbeat every 15 seconds, and reconnects with bounded exponential backoff. An expired session asks for pairing again.
+4. The paired session and fingerprint are stored under `ux0:data/VPadConnect/profile.ini`. The app authenticates to `/api/stream`, sends the same three-second JSON ping/pong heartbeat used by the existing Flutter and browser clients, validates PC responses, and reconnects with bounded exponential backoff. The stream reader handles OpenSSL-buffered data, native WebSocket Ping/Pong/Close frames, and temporary read timeouts separately. An expired session asks for pairing again.
 
 Use VitaShell to copy `VPadConnect-Vita.vpk` to the Vita, select the VPK in VitaShell, and confirm installation. Launch the VPadConnect Vita bubble from LiveArea.
 
@@ -49,7 +49,7 @@ The Vita sends `mode: "combined"` with the existing `buttons`, `analog`, `joysti
 - Session expired: return to Pairing and pair again.
 - No Xbox controller: confirm ViGEmBus is installed and available in the desktop app. Mouse streaming remains part of the same authenticated session.
 - Rear triggers are binary touch zones because Vita rear force reports are not relied on for calibrated analog pressure.
-- Physical device behavior, Wi-Fi reliability, and game compatibility require testing on a real Vita; they are not validated by cross-compilation.
+- An unexpected stream loss keeps the session resumable for 90 seconds, then the desktop removes an inactive client automatically. The existing explicit disconnect endpoint still removes a client immediately; Vita app shutdown calls it as well. Physical device behavior, Wi-Fi reliability, and game compatibility require testing on a real Vita; they are not validated by cross-compilation.
 
 ## Manual acceptance checklist
 

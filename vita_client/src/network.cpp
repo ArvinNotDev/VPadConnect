@@ -14,12 +14,24 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <cerrno>
 #include <vector>
 
 namespace vpad {
 namespace {
 struct Tls { int fd=-1; SSL_CTX* ctx=nullptr; SSL* ssl=nullptr; };
-void close_tls(Tls& t) { if(t.ssl) { SSL_shutdown(t.ssl); SSL_free(t.ssl); } if(t.ctx) SSL_CTX_free(t.ctx); if(t.fd>=0) close(t.fd); t={}; }
+void close_tls(Tls& t) {
+    if (t.ssl) {
+        SSL_set_quiet_shutdown(t.ssl, 1);
+        SSL_free(t.ssl);
+    }
+    if (t.ctx) SSL_CTX_free(t.ctx);
+    if (t.fd >= 0) {
+        ::shutdown(t.fd, SHUT_RDWR);
+        close(t.fd);
+    }
+    t = {};
+}
 bool send_all(SSL* ssl,const void* bytes,size_t len) {
     const char* p=static_cast<const char*>(bytes);
     while(len) { int n=SSL_write(ssl,p,static_cast<int>(std::min<size_t>(len,16384))); if(n<=0) return false; p+=n; len-=static_cast<size_t>(n); }
@@ -105,29 +117,95 @@ std::string quote(const std::string& s) {
 }
 std::string b64(const unsigned char* p,size_t n) { std::string out(4*((n+2)/3),'\0'); EVP_EncodeBlock(reinterpret_cast<unsigned char*>(&out[0]),p,static_cast<int>(n)); return out; }
 
-bool recv_exact(SSL* ssl,std::vector<unsigned char>& buf,size_t count,int timeout_ms) {
-    auto end=std::chrono::steady_clock::now()+std::chrono::milliseconds(timeout_ms);
-    while(buf.size()<count) {
-        if(std::chrono::steady_clock::now()>=end) return false;
-        int fd=SSL_get_fd(ssl); fd_set r; FD_ZERO(&r); FD_SET(fd,&r);
-        auto left=std::chrono::duration_cast<std::chrono::microseconds>(end-std::chrono::steady_clock::now());
-        timeval tv{static_cast<long>(left.count()/1000000),static_cast<long>(left.count()%1000000)};
-        int ready=select(fd+1,&r,nullptr,nullptr,&tv); if(ready<=0) return false;
-        unsigned char chunk[2048]; int n=SSL_read(ssl,chunk,sizeof(chunk)); if(n<=0) return false;
-        buf.insert(buf.end(),chunk,chunk+n);
-    } return true;
+enum class FrameReadResult { Frame, Timeout, Closed, Error };
+
+FrameReadResult recv_exact(SSL* ssl, std::vector<unsigned char>& buf,
+                           size_t count, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    bool wait_for_write = false;
+    while (buf.size() < count) {
+        if (SSL_pending(ssl) <= 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) return FrameReadResult::Timeout;
+            const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now);
+            timeval tv{static_cast<long>(left.count() / 1000000),
+                       static_cast<long>(left.count() % 1000000)};
+            const int fd = SSL_get_fd(ssl);
+            fd_set read_set, write_set;
+            FD_ZERO(&read_set); FD_ZERO(&write_set);
+            if (wait_for_write) FD_SET(fd, &write_set); else FD_SET(fd, &read_set);
+            const int ready = select(fd + 1,
+                wait_for_write ? nullptr : &read_set,
+                wait_for_write ? &write_set : nullptr, nullptr, &tv);
+            if (ready == 0) return FrameReadResult::Timeout;
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                return FrameReadResult::Error;
+            }
+        }
+
+        unsigned char chunk[2048];
+        const int n = SSL_read(ssl, chunk, sizeof(chunk));
+        if (n <= 0) {
+            const int ssl_error = SSL_get_error(ssl, n);
+            if (ssl_error == SSL_ERROR_ZERO_RETURN ||
+                (ssl_error == SSL_ERROR_SYSCALL && n == 0))
+                return FrameReadResult::Closed;
+            if (ssl_error == SSL_ERROR_WANT_READ) wait_for_write = false;
+            else if (ssl_error == SSL_ERROR_WANT_WRITE) wait_for_write = true;
+            else if (ssl_error == SSL_ERROR_SYSCALL &&
+                     (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+                wait_for_write = false;
+            else
+                return FrameReadResult::Error;
+            if (std::chrono::steady_clock::now() >= deadline)
+                return FrameReadResult::Timeout;
+            continue;
+        }
+        buf.insert(buf.end(), chunk, chunk + n);
+        wait_for_write = false;
+    }
+    return FrameReadResult::Frame;
 }
-bool read_frame(SSL* ssl,std::vector<unsigned char>& buf,int& opcode,std::string& payload,int timeout_ms) {
-    if(!recv_exact(ssl,buf,2,timeout_ms)) return false;
-    uint64_t n=buf[1]&0x7f; size_t head=2;
-    if(n==126) { if(!recv_exact(ssl,buf,4,timeout_ms)) return false; n=(buf[2]<<8)|buf[3]; head=4; }
-    else if(n==127) { if(!recv_exact(ssl,buf,10,timeout_ms)) return false; n=0; for(int i=2;i<10;++i) n=(n<<8)|buf[i]; head=10; }
-    bool masked=(buf[1]&0x80)!=0; if(n>8192) return false;
-    size_t mask_len=masked?4:0, total=head+mask_len+static_cast<size_t>(n);
-    if(!recv_exact(ssl,buf,total,timeout_ms)) return false;
-    opcode=buf[0]&0x0f; size_t offset=head+mask_len; payload.assign(reinterpret_cast<char*>(buf.data()+offset),static_cast<size_t>(n));
-    if(masked) for(size_t i=0;i<n;++i) payload[i]^=buf[head+(i%4)];
-    buf.erase(buf.begin(),buf.begin()+total); return true;
+
+FrameReadResult read_frame(SSL* ssl, std::vector<unsigned char>& buf,
+                           int& opcode, std::string& payload, int timeout_ms) {
+    FrameReadResult result = recv_exact(ssl, buf, 2, timeout_ms);
+    if (result != FrameReadResult::Frame) return result;
+    const bool final_frame = (buf[0] & 0x80) != 0;
+    opcode = buf[0] & 0x0f;
+    uint64_t length = buf[1] & 0x7f;
+    size_t header_size = 2;
+    if (length == 126) {
+        result = recv_exact(ssl, buf, 4, timeout_ms);
+        if (result != FrameReadResult::Frame) return result;
+        length = (static_cast<uint64_t>(buf[2]) << 8) | buf[3];
+        header_size = 4;
+    } else if (length == 127) {
+        result = recv_exact(ssl, buf, 10, timeout_ms);
+        if (result != FrameReadResult::Frame) return result;
+        if ((buf[2] & 0x80) != 0) return FrameReadResult::Error;
+        length = 0;
+        for (int k = 2; k < 10; ++k) length = (length << 8) | buf[k];
+        header_size = 10;
+    }
+    if (length > 8192) return FrameReadResult::Error;
+    if (opcode >= 8 && (!final_frame || length > 125)) return FrameReadResult::Error;
+    const bool masked = (buf[1] & 0x80) != 0;
+    const size_t mask_size = masked ? 4 : 0;
+    const size_t frame_size = header_size + mask_size + static_cast<size_t>(length);
+    result = recv_exact(ssl, buf, frame_size, timeout_ms);
+    if (result != FrameReadResult::Frame) return result;
+    const size_t payload_offset = header_size + mask_size;
+    payload.assign(reinterpret_cast<const char*>(buf.data() + payload_offset),
+                   static_cast<size_t>(length));
+    if (masked) {
+        for (size_t k = 0; k < length; ++k)
+            payload[k] ^= static_cast<char>(buf[header_size + (k % 4)]);
+    }
+    buf.erase(buf.begin(), buf.begin() + frame_size);
+    return FrameReadResult::Frame;
 }
 bool send_frame(SSL* ssl,uint8_t opcode,const std::string& payload) {
     if(payload.size()>8192) return false;
@@ -163,11 +241,20 @@ bool ws_handshake(const Profile& p,Tls& t,std::vector<unsigned char>& buf,bool& 
     auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     while(std::chrono::steady_clock::now()<until) {
         int op; std::string msg; int remain=static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(until-std::chrono::steady_clock::now()).count());
-        if(!read_frame(t.ssl,buf,op,msg,std::max(1,remain))) continue;
-        if(op==8) return false;
-        if(op==1 && msg.find("\"type\":\"ready\"")!=std::string::npos) return true;
-        if(op==1 && msg.find("session_expired")!=std::string::npos) { expired=true; return false; }
-        if(op==1 && msg.find("server_shutdown")!=std::string::npos) return false;
+        const FrameReadResult result = read_frame(t.ssl,buf,op,msg,std::max(1,remain));
+        if (result == FrameReadResult::Timeout) continue;
+        if (result != FrameReadResult::Frame) return false;
+        if (op == 8) return false;
+        if (op == 9) { if(!send_frame(t.ssl,10,msg)) return false; continue; }
+        if (op == 1) {
+            const std::string type = json_string(msg,"type");
+            const std::string reason = json_string(msg,"error");
+            if (type == "ready") return true;
+            if (type == "error" && (reason == "session_expired" || reason == "server_shutdown")) {
+                expired = true;
+                return false;
+            }
+        }
     } return false;
 }
 std::string state_json(const State& s) {
@@ -183,7 +270,22 @@ std::string state_json(const State& s) {
 Network::Network(Profile p):profile_(std::move(p)) {}
 Network::~Network(){ stop(); }
 void Network::start() { if(thread_.joinable()) return; stopping_=false; thread_=std::thread(&Network::run,this); }
-void Network::stop() { stopping_=true; if(thread_.joinable()) thread_.join(); }
+void Network::stop() {
+    stopping_ = true;
+    if (thread_.joinable()) thread_.join();
+    const Profile p = profile();
+    if (!p.host.empty() && !p.token.empty() && !p.fingerprint.empty()) {
+        std::string fp, body, error;
+        int code = 0;
+        http_request(p, "POST", "/api/disconnect", "{}", p.fingerprint,
+                     fp, code, body, error, p.token);
+        std::lock_guard<std::mutex> g(mutex_);
+        if (profile_.token == p.token) {
+            profile_.token.clear();
+            profile_.fingerprint.clear();
+        }
+    }
+}
 void Network::pair(const Profile& target) {
     std::lock_guard<std::mutex> g(mutex_); profile_.host=target.host; profile_.port=target.port; profile_.code=target.code;
     profile_.device_name=target.device_name; profile_.token.clear(); profile_.fingerprint.clear(); disconnect_requested_=true; pair_requested_=true; status_={LinkState::Pairing,"Checking PC identity"};
@@ -261,26 +363,80 @@ void Network::run() {
         }
         backoff=1;
         { std::lock_guard<std::mutex> g(mutex_); status_={LinkState::Connected,"Secure controller and mouse stream connected"}; input_.mouse_dx=input_.mouse_dy=input_.scroll=0; }
-        auto last_state=std::chrono::steady_clock::now(), last_ping=last_state;
-        while(!stopping_) {
-            { std::lock_guard<std::mutex> g(mutex_); if(disconnect_requested_) break; }
-            auto now=std::chrono::steady_clock::now();
-            if(now-last_ping>=std::chrono::seconds(15)) {
-                if(!send_frame(t.ssl,1,"{\"type\":\"ping\"}")) break;
-                last_ping=now;
+        timeval stream_timeout{0, 100000};
+        setsockopt(SSL_get_fd(t.ssl), SOL_SOCKET, SO_RCVTIMEO, &stream_timeout, sizeof(stream_timeout));
+        auto last_state = std::chrono::steady_clock::now();
+        auto last_ping = last_state;
+        auto last_pong = last_state;
+        std::string stream_failure;
+        while (!stopping_) {
+            {
+                std::lock_guard<std::mutex> g(mutex_);
+                if (disconnect_requested_) break;
             }
-            if(now-last_state>=std::chrono::milliseconds(33)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_ping >= std::chrono::seconds(3)) {
+                if (!send_frame(t.ssl, 1, "{\"type\":\"ping\"}")) {
+                    stream_failure = "Could not send the heartbeat";
+                    break;
+                }
+                last_ping = now;
+            }
+            if (now - last_pong > std::chrono::seconds(12)) {
+                stream_failure = "The PC heartbeat timed out";
+                break;
+            }
+            if (now - last_state >= std::chrono::milliseconds(33)) {
                 State snap;
-                { std::lock_guard<std::mutex> g(mutex_); snap=input_; input_.mouse_dx=input_.mouse_dy=input_.scroll=0; }
-                std::string msg="{\"type\":\"state\",\"state\":"+state_json(snap)+"}";
-                if(!send_frame(t.ssl,1,msg)) break;
-                last_state=now;
+                {
+                    std::lock_guard<std::mutex> g(mutex_);
+                    snap = input_;
+                    input_.mouse_dx = input_.mouse_dy = input_.scroll = 0;
+                }
+                const std::string message = "{\"type\":\"state\",\"state\":" + state_json(snap) + "}";
+                if (!send_frame(t.ssl, 1, message)) {
+                    stream_failure = "The secure input stream stopped accepting data";
+                    break;
+                }
+                last_state = now;
             }
-            int op; std::string payload;
-            if(read_frame(t.ssl,rx,op,payload,5)) {
-                if(op==8) break;
-                if(op==9) send_frame(t.ssl,10,payload);
-                if(op==1 && payload.find("session_expired")!=std::string::npos) { expired=true; break; }
+            int op = 0;
+            std::string payload;
+            const FrameReadResult result = read_frame(t.ssl, rx, op, payload, 8);
+            if (result == FrameReadResult::Timeout) continue;
+            if (result == FrameReadResult::Closed) {
+                stream_failure = "The PC closed the WebSocket stream";
+                break;
+            }
+            if (result == FrameReadResult::Error) {
+                stream_failure = "The WebSocket frame could not be decoded";
+                break;
+            }
+            if (op == 8) {
+                send_frame(t.ssl, 8, payload);
+                stream_failure = "The PC sent a WebSocket close frame";
+                break;
+            }
+            if (op == 9) {
+                if (!send_frame(t.ssl, 10, payload)) {
+                    stream_failure = "Could not answer the PC WebSocket ping";
+                    break;
+                }
+                continue;
+            }
+            if (op != 1) continue;
+            const std::string type = json_string(payload, "type");
+            if (type == "pong") {
+                last_pong = std::chrono::steady_clock::now();
+            } else if (type == "error") {
+                const std::string reason = json_string(payload, "error");
+                if (reason == "session_expired" || reason == "server_shutdown") {
+                    expired = true;
+                    stream_failure = reason == "session_expired"
+                        ? "The paired PC session expired"
+                        : "VPadConnect on the PC was stopped";
+                    break;
+                }
             }
         }
         close_tls(t);
@@ -300,7 +456,9 @@ void Network::run() {
         }
         { std::lock_guard<std::mutex> g(mutex_);
           if(!p.auto_reconnect) { profile_.token.clear(); status_={LinkState::Error,"Connection lost. Pair again to reconnect."}; }
-          else status_={LinkState::Reconnecting,"Connection lost; retrying"};
+          else status_={LinkState::Reconnecting,
+                          stream_failure.empty() ? "Connection lost; retrying"
+                                                  : stream_failure + "; retrying"};
         }
         if(!p.auto_reconnect) continue;
         for(int i=0;i<backoff*10 && !stopping_;++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));

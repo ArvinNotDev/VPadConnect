@@ -190,6 +190,8 @@ def test_persistent_websocket_stream_applies_states_and_releases_inputs(monkeypa
             time.sleep(0.01)
         assert "reset_gamepad" in mappers[0].calls
         assert "release_mouse_buttons" in mappers[0].calls
+        assert token in app_server._sessions
+        assert app_server._sessions[token]["stream_disconnected_at"] is not None
     finally:
         if client is not None:
             client.close()
@@ -655,6 +657,28 @@ def test_concurrent_mode_changes_on_one_browser_are_serialized(monkeypatch):
     assert mapper.calls == ["reset_gamepad", "mouse", "release_mouse_buttons", "hid"]
     assert mapper.mouse_state == {"left": 0, "right": 0, "middle": 0}
     assert server._sessions[token]["mode"] == "gamepad"
+
+
+def test_abnormal_stream_drop_gets_reconnect_grace_then_expires(monkeypatch):
+    import time
+    from core.web_remote import STREAM_RECONNECT_GRACE_SECONDS, WebRemoteServer
+
+    _install_mock_mappers(monkeypatch)
+    server = WebRemoteServer(object(), object(), object())
+    token = _pair_browser(server, "Reconnectable client")
+    session = server._sessions[token]
+
+    session["stream_ws"] = None
+    session["stream_disconnected_at"] = time.monotonic()
+    assert server._touch_stream_session(token, session) is True
+    assert session["stream_disconnected_at"] is None
+
+    session["stream_disconnected_at"] = time.monotonic() - STREAM_RECONNECT_GRACE_SECONDS - 1
+    authorized_token, authorized_session = server._authorize(f"Bearer {token}")
+    assert authorized_token is None
+    assert authorized_session is None
+    assert token not in server._sessions
+    assert server.client_count == 0
 
 
 def test_disconnect_releases_the_browser_controller_session():

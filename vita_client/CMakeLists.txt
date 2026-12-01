@@ -40,6 +40,7 @@ target_link_libraries(VPadConnect PRIVATE
   -Wl,--whole-archive pthread -Wl,--no-whole-archive
   z
   SceGxm_stub SceDisplay_stub ScePgf_stub ScePvf_stub SceAppMgr_stub SceCommonDialog_stub
+  SceAppUtil_stub SceIme_stub
   SceNet_stub SceNetCtl_stub SceCtrl_stub SceTouch_stub
   SceSysmodule_stub SceKernelThreadMgr_stub SceLibKernel_stub
   SceSysmem_stub SceIofilemgr_stub
