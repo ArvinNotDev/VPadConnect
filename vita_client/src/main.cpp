@@ -36,6 +36,7 @@ vita2d_pgf* font=nullptr;
 SceUID net_mem=-1;
 bool net_initialized=false, running=true;
 bool enter_play_when_connected=false;
+bool play_exit_touch_active=false;
 constexpr int SETTINGS_COUNT=29;
 bool pair_editing=false;
 int char_pos=0;
@@ -281,7 +282,7 @@ void adjust_setting(uint32_t pad) {
 }
 void open_home_item() {
  if(menu_index==4&&net&&net->status().state==LinkState::Connected) {
-  screen=Screen::Play;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+  screen=Screen::Play;play_exit_touch_active=false;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
   return;
  }
  if(menu_index==1)screen=Screen::Controller;
@@ -296,23 +297,24 @@ void open_home_item() {
 }
 void process_ui(uint32_t pad,const SceTouchData& front,RawInput& raw) {
  if(screen==Screen::Play) {
-  const int touch_id=front.reportNum?front.report[0].id:-1;
-  if(touch_id<0)ui_touch_id=-1;
-  else if(touch_id!=ui_touch_id) {
-   ui_touch_id=touch_id;
-   const int touch_x=front.report[0].x*960/1920;
-   const int touch_y=front.report[0].y*544/1088;
-   if(touch_x>=860&&touch_y>=68&&touch_y<=128) {
-    screen=Screen::Home;menu_index=4;
-    raw=RawInput{};
-    ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
-   }
+  bool exit_touch=false;
+  for(unsigned i=0;i<std::min<unsigned>(front.reportNum,SCE_TOUCH_MAX_REPORT);i++) {
+   const int touch_x=front.report[i].x*960/1920;
+   const int touch_y=front.report[i].y*544/1088;
+   if(touch_x>=860&&touch_y>=68&&touch_y<=128)exit_touch=true;
   }
+  if(exit_touch&&!play_exit_touch_active) {
+   screen=Screen::Home;menu_index=4;
+   raw=RawInput{};
+   ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+  }
+  play_exit_touch_active=exit_touch;
   const uint32_t exit_buttons=SCE_CTRL_SELECT|SCE_CTRL_RTRIGGER;
   if((pad&exit_buttons)==exit_buttons&&raw.rear_right) {
    screen=Screen::Home;menu_index=4;
    raw=RawInput{};
    ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
+   play_exit_touch_active=false;
   }
   return;
  }
@@ -501,7 +503,7 @@ int main() {
     profile.token=live.token;profile.fingerprint=live.fingerprint;save_profile(profile);
    }
    if(enter_play_when_connected&&net->status().state==LinkState::Connected) {
-    screen=Screen::Play;menu_index=4;
+    screen=Screen::Play;menu_index=4;play_exit_touch_active=false;
     enter_play_when_connected=false;
     pair_editing=false;ui_touch_id=-1;front_tracker.reset();back_tracker.reset();
    }
