@@ -1,14 +1,38 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../services/remote_input_service.dart';
-import '../core/motion_axis_mapper.dart';
 import '../core/display_motion_service.dart';
-import '../core/trigger_value.dart';
+import '../core/motion_axis_mapper.dart';
 import '../core/pointer_capture_gesture_recognizer.dart';
+import '../core/trigger_value.dart';
+import '../services/remote_input_service.dart';
+
+const _background = Color(0xFF090E17);
+const _panel = Color(0xFF131D2B);
+const _edge = Color(0xFF34465E);
+const _ink = Color(0xFFEAF2FF);
+const _muted = Color(0xFF9BAFC9);
+const _blue = Color(0xFF94B9FF);
+const _green = Color(0xFF63E5A3);
+const _caption = TextStyle(
+  color: _muted,
+  fontSize: 11,
+  fontWeight: FontWeight.w800,
+  letterSpacing: .65,
+);
+
+// The enum is local to the UI; the desktop still receives the existing values.
+enum _Preset {
+  standard('Standard'),
+  driving('Driving'),
+  shooter('Shooter');
+
+  const _Preset(this.label);
+  final String label;
+}
 
 class GamepadView extends StatefulWidget {
   const GamepadView({
@@ -27,1277 +51,1504 @@ class GamepadView extends StatefulWidget {
 }
 
 class _GamepadViewState extends State<GamepadView> with WidgetsBindingObserver {
+  _Preset _preset = _Preset.standard;
   bool _playStationLayout = false;
-  String _preset = 'Standard';
-  double _leftTrigger = 0;
-  double _rightTrigger = 0;
+  bool _foreground = true;
+  int _controlEpoch = 0;
+  bool _manualLeft = false;
+
   StreamSubscription<GravitySample>? _tiltSubscription;
+  int _tiltEpoch = 0;
+  int _motionTick = 0;
+  int _rotationRequest = 0;
   bool _tiltEnabled = false;
+  bool _needsTiltCenter = true;
   double _tiltCenter = 0;
   double _tiltAngle = 0;
   double _filteredTiltAngle = 0;
-  double _tiltSensitivity = 1.0;
+  double _tiltSensitivity = 1;
   int _screenRotationDegrees = 0;
-  bool _needsTiltCenter = true;
-  String _tiltStatus = 'Enable tilt steering while using Driving mode.';
+  String _tiltStatus = 'Enable tilt to steer with your phone.';
+
+  bool get _live => widget.active && _foreground;
+  bool get _driving => _preset == _Preset.driving;
+  bool get _shooter => _preset == _Preset.shooter;
+
+  bool _accepts(int epoch) => mounted && _live && epoch == _controlEpoch;
 
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    _refreshDisplayRotation();
+    unawaited(_refreshDisplayRotation());
   }
 
   @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _tiltSubscription?.cancel();
-    widget.input.releaseAll();
-    super.dispose();
-  }
+  void didChangeMetrics() => unawaited(_refreshDisplayRotation());
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _refreshDisplayRotation();
-  }
-
-  @override
-  void didChangeMetrics() => _refreshDisplayRotation();
-
-  Future<void> _refreshDisplayRotation() async {
-    try {
-      final rotation = await DisplayMotionService.displayRotationDegrees();
-      if (!mounted || rotation == _screenRotationDegrees) return;
-      _screenRotationDegrees = rotation;
-      if (_tiltEnabled) {
-        _needsTiltCenter = true;
-        _tiltStatus =
-            'Display rotated. Hold neutral and let steering recenter.';
-      }
-    } on MissingPluginException {
-      // Non-Android widget tests and previews have no native motion bridge.
-    } on PlatformException {
-      // Retain the last known rotation on platform errors.
-    }
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground) return;
+    setState(() {
+      _foreground = foreground;
+      if (!foreground && widget.active) _clearControls(widget.input);
+    });
+    if (foreground) unawaited(_refreshDisplayRotation());
   }
 
   @override
   void didUpdateWidget(covariant GamepadView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.active && !widget.active && _tiltEnabled) {
-      _setTiltEnabled(false);
+    if (!identical(oldWidget.input, widget.input) ||
+        (oldWidget.active && !widget.active)) {
+      _clearControls(oldWidget.input);
+    }
+    if (!oldWidget.active && widget.active) {
+      unawaited(_refreshDisplayRotation());
     }
   }
 
-  void _setTrigger(String key, double value) {
-    final wireValue = TriggerValue.toWire(value, digital: _preset == 'Shooter');
-    setState(() {
-      if (key == 'L2') {
-        _leftTrigger = wireValue.toDouble();
-      } else {
-        _rightTrigger = wireValue.toDouble();
-      }
-    });
-    widget.input.setAnalog(
-      key,
-      wireValue.toDouble(),
-      immediate: _preset == 'Shooter',
-    );
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controlEpoch++;
+    _cancelTilt();
+    widget.input.releaseAll();
+    super.dispose();
   }
 
-  void _resetTriggersForPreset() {
+  void _clearControls(RemoteInputService input) {
+    // Ignore cleanup callbacks from the retiring subtree. Release everything
+    // once on its original service, not on a newly attached service.
+    _controlEpoch++;
+    _manualLeft = false;
+    if (_tiltEnabled) _stopTilt('Tilt steering is off.');
+    input.releaseAll();
+  }
+
+  void _selectPreset(_Preset preset) {
+    if (!_live || preset == _preset) return;
+    setState(() {
+      _clearControls(widget.input);
+      _preset = preset;
+    });
+    widget.input.setMode('gamepad');
     _setTrigger('L2', 0);
     _setTrigger('R2', 0);
   }
 
+  double _setTrigger(String key, double value) {
+    final wireValue = TriggerValue.toWire(value, digital: _shooter).toDouble();
+    widget.input.setAnalog(key, wireValue, immediate: _shooter);
+    return wireValue;
+  }
+
+  Future<void> _refreshDisplayRotation() async {
+    final request = ++_rotationRequest;
+    final tick = _motionTick;
+    try {
+      final degrees = await DisplayMotionService.displayRotationDegrees();
+      // Do not let a delayed method-channel reply override a newer sample.
+      if (!mounted || request != _rotationRequest || tick != _motionTick) {
+        return;
+      }
+      final rotation = DisplayQuarterTurn.fromDegrees(degrees).degrees;
+      if (rotation == _screenRotationDegrees) return;
+      _screenRotationDegrees = rotation;
+      if (_tiltEnabled) {
+        setState(() {
+          _needsTiltCenter = true;
+          _tiltStatus = 'Display rotated. Hold the phone neutral.';
+        });
+        if (!_manualLeft) widget.input.setStick('left', 0, 0);
+      }
+    } on MissingPluginException {
+      // Previews and platforms without the native motion bridge.
+    } on PlatformException {
+      // Keep the most recent valid rotation.
+    }
+  }
+
+  void _cancelTilt() {
+    _tiltEpoch++;
+    final subscription = _tiltSubscription;
+    _tiltSubscription = null;
+    unawaited(subscription?.cancel());
+  }
+
+  void _stopTilt(String status) {
+    _cancelTilt();
+    _tiltEnabled = false;
+    _needsTiltCenter = true;
+    _tiltStatus = status;
+  }
+
   void _setTiltEnabled(bool enabled) {
-    if (enabled == _tiltEnabled) return;
+    if (!_live || !_driving || enabled == _tiltEnabled) return;
     if (!enabled) {
-      _tiltSubscription?.cancel();
-      _tiltSubscription = null;
-      _needsTiltCenter = true;
-      setState(() {
-        _tiltEnabled = false;
-        _tiltStatus = 'Tilt steering is off.';
-      });
-      widget.input.setStick('left', 0, 0);
+      setState(() => _stopTilt('Tilt steering is off.'));
+      if (!_manualLeft) widget.input.setStick('left', 0, 0);
       return;
     }
 
-    _needsTiltCenter = true;
     setState(() {
       _tiltEnabled = true;
-      _tiltStatus = 'Hold the phone neutral while the sensor initializes.';
+      _needsTiltCenter = true;
+      _tiltStatus = 'Hold the phone neutral while tilt initializes.';
     });
-    _tiltSubscription = DisplayMotionService.gravityEvents().listen(
-      (event) {
-        if (!mounted || !_tiltEnabled || !widget.active) return;
-        final eventRotation = DisplayQuarterTurn.fromDegrees(
-          event.rotationDegrees,
-        );
-        final rotated = eventRotation.degrees != _screenRotationDegrees;
-        _screenRotationDegrees = eventRotation.degrees;
-        final angle = MotionAxisMapper.drivingTiltAngleFromGravity(
-          x: event.x,
-          y: event.y,
-          z: event.z,
-          rotation: eventRotation,
-        );
-        _tiltAngle = angle;
+    final epoch = ++_tiltEpoch;
+    void unavailable() {
+      if (!mounted || epoch != _tiltEpoch) return;
+      setState(() => _stopTilt('Motion sensor is unavailable on this device.'));
+      if (!_manualLeft) widget.input.setStick('left', 0, 0);
+    }
 
-        // The first sample after enabling or rotating establishes a fresh
-        // neutral reference. This prevents a large steering jump when the
-        // device changes between portrait and landscape.
-        if (_needsTiltCenter || rotated) {
-          _tiltCenter = angle;
-          _filteredTiltAngle = angle;
-          _needsTiltCenter = false;
-          widget.input.setStick('left', 0, 0);
-          return;
-        }
-
-        _filteredTiltAngle = (_filteredTiltAngle * .78) + (angle * .22);
-        final steering = MotionAxisMapper.steeringValue(
-          angle: _filteredTiltAngle,
-          neutralAngle: _tiltCenter,
-          sensitivity: _tiltSensitivity,
-        );
-        widget.input.setStick('left', steering, 0);
-      },
-      onError: (Object error) {
-        if (!mounted) return;
-        _tiltSubscription?.cancel();
-        _tiltSubscription = null;
-        setState(() {
-          _tiltEnabled = false;
-          _needsTiltCenter = true;
-          _tiltStatus = 'Motion sensor is unavailable on this device.';
-        });
-        widget.input.setStick('left', 0, 0);
-      },
-      cancelOnError: true,
-    );
+    try {
+      _tiltSubscription = DisplayMotionService.gravityEvents().listen(
+        (event) {
+          if (!mounted || !_live || epoch != _tiltEpoch) return;
+          _motionTick++;
+          final rotation = DisplayQuarterTurn.fromDegrees(
+            event.rotationDegrees,
+          );
+          final rotated = rotation.degrees != _screenRotationDegrees;
+          final angle = MotionAxisMapper.drivingTiltAngleFromGravity(
+            x: event.x,
+            y: event.y,
+            z: event.z,
+            rotation: rotation,
+          );
+          if (!angle.isFinite) return;
+          _screenRotationDegrees = rotation.degrees;
+          _tiltAngle = angle;
+          if (_needsTiltCenter || rotated) {
+            _centerTilt(
+              rotated
+                  ? 'Steering recentered after rotation.'
+                  : 'Tilt steering ready.',
+            );
+            return;
+          }
+          _filteredTiltAngle = _filteredTiltAngle * .78 + angle * .22;
+          if (_manualLeft) return;
+          final steering = MotionAxisMapper.steeringValue(
+            angle: _filteredTiltAngle,
+            neutralAngle: _tiltCenter,
+            sensitivity: _tiltSensitivity,
+          );
+          widget.input.setStick('left', steering, 0);
+        },
+        onError: (Object error, StackTrace stackTrace) => unavailable(),
+        onDone: unavailable,
+        cancelOnError: true,
+      );
+    } on MissingPluginException {
+      unavailable();
+    } on PlatformException {
+      unavailable();
+    }
   }
 
-  void _calibrateTilt() {
-    if (!_tiltEnabled) return;
+  void _centerTilt(String status) {
     _tiltCenter = _tiltAngle;
     _filteredTiltAngle = _tiltAngle;
-    _needsTiltCenter = false;
-    setState(() => _tiltStatus = 'Steering center calibrated.');
-    widget.input.setStick('left', 0, 0);
+    setState(() {
+      _needsTiltCenter = false;
+      _tiltStatus = status;
+    });
+    if (!_manualLeft) widget.input.setStick('left', 0, 0);
   }
 
-  Widget _buildLandscape(double stickSize, {required bool compact}) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: _PresetSelector(
-                  selected: _preset,
-                  onChanged: (value) {
-                    setState(() => _preset = value);
-                    widget.input.setMode('gamepad');
-                    if (value != 'Driving' && _tiltEnabled) {
-                      _setTiltEnabled(false);
-                    }
-                    _resetTriggersForPreset();
-                  },
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Switch Xbox / PlayStation layout',
-                onPressed: () =>
-                    setState(() => _playStationLayout = !_playStationLayout),
-                icon: const Icon(Icons.sports_esports_rounded),
-              ),
-            ],
-          ),
-          if (_preset == 'Driving')
-            SizedBox(
-              height: 34,
-              child: Row(
-                children: [
-                  Switch.adaptive(
-                    value: _tiltEnabled,
-                    onChanged: widget.active ? _setTiltEnabled : null,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  const Text('Tilt', style: TextStyle(fontSize: 10)),
-                  TextButton(
-                    onPressed: _tiltEnabled ? _calibrateTilt : null,
-                    child: const Text(
-                      'Calibrate',
-                      style: TextStyle(fontSize: 10),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      _tiltStatus,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF94A5BE),
-                        fontSize: 9,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF101A2A),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFF2B405D)),
-              ),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: 48,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _HoldButton(
-                            label: 'LB',
-                            onChanged: (value) =>
-                                widget.input.setButton('LB', value),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        SizedBox(
-                          width: 116,
-                          child: _TriggerControl(
-                            label: _preset == 'Driving'
-                                ? 'BRAKE'
-                                : 'LEFT TRIGGER',
-                            leftTrigger: true,
-                            driving: _preset == 'Driving',
-                            value: _leftTrigger,
-                            digital: _preset == 'Shooter',
-                            onChanged: (value) => _setTrigger('L2', value),
-                            compact: true,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 116,
-                          child: _TriggerControl(
-                            label: _preset == 'Driving'
-                                ? 'THROTTLE'
-                                : 'RIGHT TRIGGER',
-                            leftTrigger: false,
-                            driving: _preset == 'Driving',
-                            value: _rightTrigger,
-                            digital: _preset == 'Shooter',
-                            onChanged: (value) => _setTrigger('R2', value),
-                            compact: true,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: _HoldButton(
-                            label: 'RB',
-                            onChanged: (value) =>
-                                widget.input.setButton('RB', value),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              _AnalogStick(
-                                label: 'LEFT STICK',
-                                size: stickSize,
-                                onChanged: (x, y) =>
-                                    widget.input.setStick('left', x, y),
-                              ),
-                              _Dpad(
-                                compact: compact,
-                                onChanged: (key, pressed) =>
-                                    widget.input.setButton(key, pressed),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              _FacePad(
-                                compact: compact,
-                                playStation: _playStationLayout,
-                                onChanged: (key, pressed) =>
-                                    widget.input.setButton(key, pressed),
-                              ),
-                              _AnalogStick(
-                                label: 'RIGHT STICK',
-                                size: stickSize,
-                                onChanged: (x, y) =>
-                                    widget.input.setStick('right', x, y),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(
-                    height: 38,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _HoldButton(
-                          label: 'VIEW',
-                          compact: true,
-                          onChanged: (value) =>
-                              widget.input.setButton('BACK', value),
-                        ),
-                        const SizedBox(width: 7),
-                        _HoldButton(
-                          label: _playStationLayout ? 'PS' : 'GUIDE',
-                          compact: true,
-                          onChanged: (value) =>
-                              widget.input.setButton('GUIDE', value),
-                        ),
-                        const SizedBox(width: 7),
-                        _HoldButton(
-                          label: 'MENU',
-                          compact: true,
-                          onChanged: (value) =>
-                              widget.input.setButton('START', value),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+  VoidCallback? get _calibrate => _live && _tiltEnabled && !_needsTiltCenter
+      ? () => _centerTilt('Steering center calibrated.')
+      : null;
+
+  void _toggleLayout() {
+    setState(() => _playStationLayout = !_playStationLayout);
+  }
+
+  Widget _stick(bool left, double size, {required bool showLabel}) {
+    final epoch = _controlEpoch;
+    return _AnalogStick(
+      label: left ? 'LEFT STICK' : 'RIGHT STICK',
+      size: size,
+      showLabel: showLabel,
+      onChanged: (position, held) {
+        if (!_accepts(epoch)) return;
+        if (left) _manualLeft = held;
+        widget.input.setStick(
+          left ? 'left' : 'right',
+          position.dx,
+          position.dy,
+        );
+      },
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final landscape = constraints.maxWidth > constraints.maxHeight;
-        final compactLandscape = landscape && constraints.maxHeight < 340;
-        final stickSize = landscape
-            ? (constraints.maxHeight * .26).clamp(46.0, 88.0).toDouble()
-            : 116.0;
-        if (landscape) {
-          return _buildLandscape(stickSize, compact: compactLandscape);
-        }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+  ValueChanged<bool> _buttonOutput(String key) {
+    final epoch = _controlEpoch;
+    return (pressed) {
+      if (_accepts(epoch)) widget.input.setButton(key, pressed);
+    };
+  }
+
+  Widget _trigger(bool left, {required bool vertical}) {
+    final epoch = _controlEpoch;
+    final key = left ? 'L2' : 'R2';
+    final action = _shooter
+        ? (left ? 'AIM' : 'FIRE')
+        : (left ? 'BRAKE' : 'THROTTLE');
+    return _shooter
+        ? _HoldControl(
+            label: '$key  $action',
+            accent: _green,
+            onChanged: (pressed) {
+              if (_accepts(epoch)) _setTrigger(key, pressed ? 255 : 0);
+            },
+          )
+        : _PressureTrigger(
+            key: ValueKey(key),
+            label: vertical ? action : key,
+            semanticLabel: vertical ? '$key $action' : key,
+            vertical: vertical,
+            onChanged: (value) =>
+                _accepts(epoch) ? _setTrigger(key, value) : 0.0,
+          );
+  }
+
+  Widget _shoulder(bool left) {
+    final key = left ? 'LB' : 'RB';
+    return _HoldControl(label: key, onChanged: _buttonOutput(key));
+  }
+
+  Widget _pad(bool left, double size, {required bool showLabel}) => _ButtonPad(
+    directional: left,
+    playStation: _playStationLayout,
+    size: size,
+    showLabel: showLabel,
+    output: _buttonOutput,
+  );
+
+  Widget _utility({required double height}) => SizedBox(
+    height: height,
+    child: Row(
+      children: [
+        Expanded(
+          child: _HoldControl(label: 'VIEW', onChanged: _buttonOutput('BACK')),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _HoldControl(
+            label: _playStationLayout ? 'PS' : 'GUIDE',
+            onChanged: _buttonOutput('GUIDE'),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _HoldControl(label: 'MENU', onChanged: _buttonOutput('START')),
+        ),
+      ],
+    ),
+  );
+
+  Widget _layoutToggle() {
+    final name = _playStationLayout ? 'PlayStation' : 'Xbox';
+    return _ToolbarIcon(
+      icon: Icons.sports_esports_rounded,
+      tooltip:
+          '$name button layout. Switch to ${_playStationLayout ? 'Xbox' : 'PlayStation'}.',
+      selected: _playStationLayout,
+      onPressed: _live ? _toggleLayout : null,
+    );
+  }
+
+  Widget _tiltToggle() => _ToolbarIcon(
+    icon: Icons.screen_rotation,
+    tooltip:
+        '${_tiltEnabled ? 'Turn off' : 'Turn on'} tilt steering. $_tiltStatus',
+    selected: _tiltEnabled,
+    onPressed: _live ? () => _setTiltEnabled(!_tiltEnabled) : null,
+  );
+
+  Widget _calibrateButton() => _ToolbarIcon(
+    icon: Icons.center_focus_strong,
+    tooltip: 'Calibrate steering. $_tiltStatus',
+    onPressed: _calibrate,
+  );
+
+  Widget _presetSelector() => _PresetSelector(
+    selected: _preset,
+    onChanged: _live ? _selectPreset : null,
+  );
+
+  Widget _landscapeWing(bool left, {required bool short}) => _Deck(
+    padding: EdgeInsets.all(short ? 4 : 8),
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final gap = short ? 4.0 : 8.0;
+        final shoulderHeight = math.min(
+          short ? 36.0 : 46.0,
+          bounds.maxHeight * .31,
+        );
+        return Column(
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _Eyebrow('GAMING'),
-                      SizedBox(height: 4),
-                      Text(
-                        'Virtual controller',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
+            SizedBox(
+              height: shoulderHeight,
+              child: _driving
+                  ? SizedBox.expand(child: _shoulder(left))
+                  : Row(
+                      children: [
+                        if (left) ...[
+                          Expanded(child: _shoulder(true)),
+                          SizedBox(width: gap),
+                        ],
+                        Expanded(
+                          flex: 2,
+                          child: _trigger(left, vertical: false),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Switch controller style',
-                  onPressed: () =>
-                      setState(() => _playStationLayout = !_playStationLayout),
-                  icon: Icon(
-                    _playStationLayout
-                        ? Icons.sports_esports_rounded
-                        : Icons.sports_esports_rounded,
-                    color: const Color(0xFF9AB7FF),
-                  ),
-                ),
-              ],
+                        if (!left) ...[
+                          SizedBox(width: gap),
+                          Expanded(child: _shoulder(false)),
+                        ],
+                      ],
+                    ),
             ),
-            const SizedBox(height: 5),
-            Text(
-              widget.gamepadAvailable
-                  ? 'Multi-touch input · low-latency desktop connection'
-                  : 'Install ViGEmBus on the PC to enable virtual XInput output.',
-              style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 11),
-            ),
-            if (!widget.gamepadAvailable) ...[
-              const SizedBox(height: 12),
-              const _Notice(
-                'Virtual gamepad is unavailable. The other companion tools can still work.',
-                warning: true,
+            SizedBox(height: math.min(gap, bounds.maxHeight * .05)),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, play) {
+                  final width = play.maxWidth;
+                  final height = play.maxHeight;
+                  final stack = width < 194 && height > 218;
+                  // Stagger the groups on narrow decks. Only the empty corner
+                  // of the pad overlaps the stick, never a live button.
+                  if (!stack && width < 190 && height >= 120) {
+                    final pad = math.min(
+                      106.0,
+                      math.min(width * .65, height * .68),
+                    );
+                    final clearance = pad * 2 / 3 + 2;
+                    final stick = math.min(
+                      124.0,
+                      math.min(width, height) - clearance,
+                    );
+                    final sideBySide = (width - gap) * .54;
+                    if (stick >= sideBySide) {
+                      return Stack(
+                        children: [
+                          Positioned(
+                            bottom: 0,
+                            left: left ? 0 : null,
+                            right: left ? null : 0,
+                            child: _stick(left, stick, showLabel: false),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: left ? 0 : null,
+                            left: left ? null : 0,
+                            child: _pad(left, pad, showLabel: false),
+                          ),
+                        ],
+                      );
+                    }
+                  }
+                  final showLabels = stack || (height > 116 && width > 215);
+                  final labelSpace = showLabels ? 19.0 : 0.0;
+                  final cross = math.max(0.0, width - gap);
+                  final pad = stack
+                      ? math.min(
+                          116.0,
+                          math.min(width, height * .43 - labelSpace),
+                        )
+                      : math.min(
+                          128.0,
+                          math.min(cross * .46, height - labelSpace),
+                        );
+                  final remaining = stack ? width : cross - pad;
+                  final stick = math.min(
+                    178.0,
+                    math.min(
+                      remaining,
+                      stack
+                          ? height - pad - gap - labelSpace * 2
+                          : height - labelSpace,
+                    ),
+                  );
+                  if (pad <= 0 || stick <= 0) return const SizedBox.shrink();
+                  final primary = _stick(left, stick, showLabel: showLabels);
+                  final secondary = _pad(left, pad, showLabel: showLabels);
+                  if (stack) {
+                    return Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        primary,
+                        SizedBox(height: gap),
+                        secondary,
+                      ],
+                    );
+                  }
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: left
+                        ? [primary, SizedBox(width: gap), secondary]
+                        : [secondary, SizedBox(width: gap), primary],
+                  );
+                },
               ),
-            ],
-            const SizedBox(height: 16),
-            _PresetSelector(
-              selected: _preset,
-              onChanged: (value) {
-                setState(() => _preset = value);
-                widget.input.setMode('gamepad');
-                if (value != 'Driving' && _tiltEnabled) _setTiltEnabled(false);
-                _resetTriggersForPreset();
-              },
-            ),
-            if (_preset == 'Driving') ...[
-              const SizedBox(height: 12),
-              _TiltSteeringCard(
-                enabled: _tiltEnabled,
-                status: _tiltStatus,
-                sensitivity: _tiltSensitivity,
-                onToggle: _setTiltEnabled,
-                onCalibrate: _calibrateTilt,
-                onSensitivityChanged: (value) =>
-                    setState(() => _tiltSensitivity = value),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.fromLTRB(13, 14, 13, 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF101A2A),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: const Color(0xFF2B405D)),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _HoldButton(
-                          label: 'LB',
-                          onChanged: (value) =>
-                              widget.input.setButton('LB', value),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _HoldButton(
-                          label: 'RB',
-                          onChanged: (value) =>
-                              widget.input.setButton('RB', value),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _TriggerControl(
-                          label: _preset == 'Driving'
-                              ? 'BRAKE'
-                              : 'LEFT TRIGGER',
-                          leftTrigger: true,
-                          driving: _preset == 'Driving',
-                          value: _leftTrigger,
-                          digital: _preset == 'Shooter',
-                          onChanged: (value) => _setTrigger('L2', value),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _TriggerControl(
-                          label: _preset == 'Driving'
-                              ? 'THROTTLE'
-                              : 'RIGHT TRIGGER',
-                          leftTrigger: false,
-                          driving: _preset == 'Driving',
-                          value: _rightTrigger,
-                          digital: _preset == 'Shooter',
-                          onChanged: (value) => _setTrigger('R2', value),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          children: [
-                            _AnalogStick(
-                              label: 'LEFT STICK',
-                              size: stickSize,
-                              onChanged: (x, y) =>
-                                  widget.input.setStick('left', x, y),
-                            ),
-                            const SizedBox(height: 18),
-                            _Dpad(
-                              onChanged: (key, pressed) =>
-                                  widget.input.setButton(key, pressed),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          children: [
-                            _FacePad(
-                              playStation: _playStationLayout,
-                              onChanged: (key, pressed) =>
-                                  widget.input.setButton(key, pressed),
-                            ),
-                            const SizedBox(height: 18),
-                            _AnalogStick(
-                              label: 'RIGHT STICK',
-                              size: stickSize,
-                              onChanged: (x, y) =>
-                                  widget.input.setStick('right', x, y),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _HoldButton(
-                        label: 'VIEW',
-                        compact: true,
-                        onChanged: (value) =>
-                            widget.input.setButton('BACK', value),
-                      ),
-                      const SizedBox(width: 8),
-                      _HoldButton(
-                        label: _playStationLayout ? 'PS' : 'GUIDE',
-                        compact: true,
-                        onChanged: (value) =>
-                            widget.input.setButton('GUIDE', value),
-                      ),
-                      const SizedBox(width: 8),
-                      _HoldButton(
-                        label: 'MENU',
-                        compact: true,
-                        onChanged: (value) =>
-                            widget.input.setButton('START', value),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            const _Notice(
-              'Release a control at any time to return it to neutral. Switching tabs also clears held inputs.',
             ),
           ],
         );
       },
-    );
-  }
+    ),
+  );
+
+  Widget _landscape() => LayoutBuilder(
+    builder: (context, bounds) {
+      final width = bounds.maxWidth;
+      final height = bounds.maxHeight;
+      final short = height < 270;
+      final gap = math.min(short ? 5.0 : 8.0, height * .035);
+      final wide = width >= (_driving ? 700 : 610);
+      final header = math.min(short ? 36.0 : 44.0, height * .24);
+      final footer = math.min(short ? 34.0 : 40.0, height * .20);
+      final iconWidth = math.min(header, width * .1);
+      final pedal = math.min(108.0, width * (width < 560 ? .136 : .15));
+      final toolbar = <Widget>[
+        SizedBox(width: iconWidth, child: _layoutToggle()),
+        if (_driving) ...[
+          SizedBox(width: iconWidth, child: _tiltToggle()),
+          SizedBox(width: iconWidth, child: _calibrateButton()),
+        ],
+      ];
+      final utility = SizedBox(
+        width: math.min(260.0, width),
+        child: _utility(height: wide ? header : footer),
+      );
+      return Column(
+        children: [
+          SizedBox(
+            height: header,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _presetSelector()),
+                SizedBox(width: gap),
+                ...toolbar,
+                if (wide) ...[SizedBox(width: gap * 2), utility],
+              ],
+            ),
+          ),
+          SizedBox(height: gap),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_driving) ...[
+                  SizedBox(width: pedal, child: _trigger(true, vertical: true)),
+                  SizedBox(width: gap),
+                ],
+                Expanded(child: _landscapeWing(true, short: short)),
+                SizedBox(width: gap),
+                Expanded(child: _landscapeWing(false, short: short)),
+                if (_driving) ...[
+                  SizedBox(width: gap),
+                  SizedBox(
+                    width: pedal,
+                    child: _trigger(false, vertical: true),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!wide) ...[SizedBox(height: gap), utility],
+        ],
+      );
+    },
+  );
+
+  Widget _portrait() => ListView(
+    padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('VPADCONNECT', style: _caption),
+                SizedBox(height: 3),
+                Text(
+                  'Virtual controller',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 25,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: 48, height: 48, child: _layoutToggle()),
+        ],
+      ),
+      if (!widget.gamepadAvailable) ...[
+        const SizedBox(height: 10),
+        const Text(
+          'Virtual gamepad unavailable. Install ViGEmBus on the PC to enable XInput.',
+          style: TextStyle(color: Color(0xFFFFCE87), fontSize: 13),
+        ),
+      ],
+      const SizedBox(height: 14),
+      SizedBox(height: 48, child: _presetSelector()),
+      const SizedBox(height: 12),
+      _Deck(
+        padding: const EdgeInsets.all(12),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final size = math.min(
+              152.0,
+              math.max(0.0, (bounds.maxWidth - 12) / 2),
+            );
+            return Column(
+              children: [
+                SizedBox(
+                  height: 46,
+                  child: Row(
+                    children: [
+                      Expanded(child: _shoulder(true)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _shoulder(false)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: _driving ? 146 : 48,
+                  child: Row(
+                    children: [
+                      for (final left in [true, false]) ...[
+                        if (!left) const SizedBox(width: 12),
+                        Expanded(
+                          child: Center(
+                            child: SizedBox(
+                              width: _driving ? 110 : double.infinity,
+                              height: double.infinity,
+                              child: _trigger(left, vertical: _driving),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _stick(true, size, showLabel: true),
+                    _stick(false, size, showLabel: true),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _pad(true, math.min(132.0, size), showLabel: true),
+                    _pad(false, math.min(132.0, size), showLabel: true),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _utility(height: 42),
+              ],
+            );
+          },
+        ),
+      ),
+      if (_driving) ...[
+        const SizedBox(height: 12),
+        _Deck(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Tilt steering',
+                  style: TextStyle(color: _ink),
+                ),
+                value: _tiltEnabled,
+                onChanged: _live ? _setTiltEnabled : null,
+                activeThumbColor: _blue,
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _tiltStatus,
+                      style: const TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _calibrate,
+                    child: const Text('Calibrate'),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const Text('Sensitivity', style: _caption),
+                  Expanded(
+                    child: Slider(
+                      min: .5,
+                      max: 2.5,
+                      value: _tiltSensitivity,
+                      onChanged: _tiltEnabled
+                          ? (value) => setState(() => _tiltSensitivity = value)
+                          : null,
+                    ),
+                  ),
+                  Text(
+                    '${_tiltSensitivity.toStringAsFixed(1)}×',
+                    style: _caption,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: _background,
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final landscape = bounds.maxWidth > bounds.maxHeight;
+        return SafeArea(
+          child: IgnorePointer(
+            ignoring: !_live,
+            child: KeyedSubtree(
+              key: ValueKey(_controlEpoch),
+              child: landscape
+                  ? Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: 1180,
+                          maxHeight: 480,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                          child: _landscape(),
+                        ),
+                      ),
+                    )
+                  : Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 560),
+                        child: _portrait(),
+                      ),
+                    ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _Deck extends StatelessWidget {
+  const _Deck({required this.child, required this.padding});
+
+  final Widget child;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: _panel,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: const Color(0xFF29394E)),
+    ),
+    child: Padding(padding: padding, child: child),
+  );
 }
 
 class _PresetSelector extends StatelessWidget {
   const _PresetSelector({required this.selected, required this.onChanged});
 
-  final String selected;
-  final ValueChanged<String> onChanged;
+  final _Preset selected;
+  final ValueChanged<_Preset>? onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111D2E),
-        borderRadius: BorderRadius.circular(15),
-      ),
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: _panel,
+      border: Border.all(color: _edge),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(3),
       child: Row(
-        children: ['Standard', 'Driving', 'Shooter'].map((preset) {
-          final active = selected == preset;
-          return Expanded(
-            child: Material(
-              color: active ? const Color(0xFF304B79) : Colors.transparent,
-              borderRadius: BorderRadius.circular(11),
-              child: InkWell(
-                onTap: () => onChanged(preset),
-                borderRadius: BorderRadius.circular(11),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                  child: Text(
-                    preset,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: active ? Colors.white : const Color(0xFF879AB5),
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final preset in _Preset.values)
+            Expanded(
+              child: Semantics(
+                selected: preset == selected,
+                button: true,
+                child: Material(
+                  color: preset == selected
+                      ? const Color(0xFF304D77)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onChanged == null ? null : () => onChanged!(preset),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            preset.label,
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: preset == selected ? _ink : _muted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          );
-        }).toList(),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
-class _HoldButton extends StatefulWidget {
-  const _HoldButton({
+class _ToolbarIcon extends StatelessWidget {
+  const _ToolbarIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(2),
+    child: Material(
+      color: selected ? const Color(0xFF273E60) : _panel,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        isSelected: selected,
+        padding: const EdgeInsets.all(5),
+        constraints: const BoxConstraints(),
+        iconSize: 21,
+        tooltip: tooltip,
+        color: selected ? _blue : _ink,
+        onPressed: onPressed,
+        icon: FittedBox(fit: BoxFit.scaleDown, child: Icon(icon)),
+      ),
+    ),
+  );
+}
+
+// A touch surface stays in the pointer's hit-test path after it leaves the
+// bounds. The capture recognizer also keeps portrait scrolling from claiming
+// a drag that started on a live controller. Blank space remains scrollable.
+class _CapturedSurface extends StatelessWidget {
+  const _CapturedSurface({
+    required this.child,
+    required this.onDown,
+    required this.onEnd,
+    this.onMove,
+    this.captureKey,
+  });
+
+  final Widget child;
+  final void Function(PointerEvent) onDown;
+  final void Function(PointerEvent)? onMove;
+  final void Function(PointerEvent) onEnd;
+  final Key? captureKey;
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+    key: captureKey,
+    gestures: {
+      PointerCaptureGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<PointerCaptureGestureRecognizer>(
+            PointerCaptureGestureRecognizer.new,
+            (recognizer) {},
+          ),
+    },
+    child: Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: onDown,
+      onPointerMove: onMove,
+      onPointerUp: onEnd,
+      onPointerCancel: onEnd,
+      child: child,
+    ),
+  );
+}
+
+class _HoldControl extends StatefulWidget {
+  const _HoldControl({
     required this.label,
     required this.onChanged,
-    this.compact = false,
+    this.semanticLabel,
+    this.accent = _blue,
+    this.round = false,
+    this.padButton = false,
     this.icon,
-    this.activeColor = const Color(0xFF365987),
   });
 
   final String label;
+  final String? semanticLabel;
   final ValueChanged<bool> onChanged;
-  final bool compact;
+  final Color accent;
+  final bool round;
+  final bool padButton;
   final IconData? icon;
-  final Color activeColor;
 
   @override
-  State<_HoldButton> createState() => _HoldButtonState();
+  State<_HoldControl> createState() => _HoldControlState();
 }
 
-class _HoldButtonState extends State<_HoldButton> {
+class _HoldControlState extends State<_HoldControl> {
   final Set<int> _pointers = {};
-  bool _pressed = false;
 
-  void _press(PointerEvent event) {
-    if (!_pointers.add(event.pointer)) return;
-    if (!_pressed) {
-      setState(() => _pressed = true);
-      widget.onChanged(true);
-    }
+  void _down(PointerEvent event) {
+    if (!_pointers.add(event.pointer) || _pointers.length != 1) return;
+    widget.onChanged(true);
+    setState(() {});
   }
 
-  void _release(PointerEvent event) {
+  void _end(PointerEvent event) {
     if (!_pointers.remove(event.pointer) || _pointers.isNotEmpty) return;
-    setState(() => _pressed = false);
     widget.onChanged(false);
+    setState(() {});
   }
 
   @override
   void dispose() {
-    if (_pressed) widget.onChanged(false);
+    if (_pointers.isNotEmpty) widget.onChanged(false);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: _press,
-      onPointerUp: _release,
-      onPointerCancel: _release,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 90),
-        constraints: BoxConstraints(minHeight: widget.compact ? 38 : 44),
-        padding: EdgeInsets.symmetric(
-          horizontal: widget.compact ? 14 : 10,
-          vertical: 9,
-        ),
-        decoration: BoxDecoration(
-          color: _pressed ? widget.activeColor : const Color(0xFF1B2D46),
-          borderRadius: BorderRadius.circular(widget.compact ? 10 : 13),
-          border: Border.all(
-            color: _pressed ? widget.activeColor : const Color(0xFF3B5475),
+    final pressed = _pointers.isNotEmpty;
+    final accent = widget.accent;
+    return Semantics(
+      label: widget.semanticLabel ?? widget.label,
+      button: true,
+      excludeSemantics: true,
+      child: _CapturedSurface(
+        onDown: _down,
+        onEnd: _end,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 75),
+          padding: EdgeInsets.all(widget.padButton ? 3 : 5),
+          decoration: BoxDecoration(
+            shape: widget.round ? BoxShape.circle : BoxShape.rectangle,
+            borderRadius: widget.round
+                ? null
+                : BorderRadius.circular(widget.padButton ? 8 : 11),
+            color: pressed
+                ? Color.alphaBlend(accent.withValues(alpha: .31), _panel)
+                : Color.alphaBlend(accent.withValues(alpha: .07), _panel),
+            border: Border.all(color: pressed ? accent : _edge),
+            boxShadow: pressed
+                ? const []
+                : const [
+                    BoxShadow(
+                      color: Color(0x45000000),
+                      offset: Offset(0, 2),
+                      blurRadius: 3,
+                    ),
+                  ],
           ),
-          boxShadow: _pressed
-              ? const [BoxShadow(color: Color(0x335D91FF), blurRadius: 12)]
-              : const [],
-        ),
-        child: Center(
-          child: widget.icon == null
-              ? Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: _pressed ? Colors.white : const Color(0xFFD7E3F4),
-                    fontSize: widget.compact ? 9 : 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: .5,
-                  ),
-                )
-              : Icon(
-                  widget.icon,
-                  color: _pressed ? Colors.white : const Color(0xFFD7E3F4),
-                  size: widget.compact ? 24 : 28,
-                ),
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: widget.icon != null
+                  ? Icon(widget.icon, size: 23, color: pressed ? _ink : accent)
+                  : Text(
+                      widget.label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: pressed ? _ink : accent,
+                        fontSize: widget.padButton ? 17 : 12,
+                        fontWeight: FontWeight.w800,                        letterSpacing: .3,
+                      ),
+                    ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _TiltSteeringCard extends StatelessWidget {
-  const _TiltSteeringCard({
-    required this.enabled,
-    required this.status,
-    required this.sensitivity,
-    required this.onToggle,
-    required this.onCalibrate,
-    required this.onSensitivityChanged,
-  });
-
-  final bool enabled;
-  final String status;
-  final double sensitivity;
-  final ValueChanged<bool> onToggle;
-  final VoidCallback onCalibrate;
-  final ValueChanged<double> onSensitivityChanged;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: const Color(0xFF101A2A),
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: const Color(0xFF293B56)),
-    ),
-    child: Column(
-      children: [
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          value: enabled,
-          onChanged: onToggle,
-          title: const Text(
-            'Tilt steering',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-          ),
-          activeThumbColor: const Color(0xFF6B96FF),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                status,
-                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 10),
-              ),
-            ),
-            TextButton(
-              onPressed: enabled ? onCalibrate : null,
-              child: const Text('Calibrate'),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Sensitivity',
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
-              ),
-            ),
-            Text(
-              '${sensitivity.toStringAsFixed(1)}×',
-              style: const TextStyle(color: Color(0xFF8AB0FF), fontSize: 10),
-            ),
-          ],
-        ),
-        Slider(
-          min: .5,
-          max: 2.5,
-          value: sensitivity,
-          onChanged: enabled ? onSensitivityChanged : null,
-        ),
-      ],
-    ),
-  );
-}
-
-class _TriggerControl extends StatelessWidget {
-  const _TriggerControl({
+class _PressureTrigger extends StatefulWidget {
+  const _PressureTrigger({
+    super.key,
     required this.label,
-    required this.value,
+    required this.semanticLabel,
+    required this.vertical,
     required this.onChanged,
-    required this.leftTrigger,
-    this.digital = false,
-    this.compact = false,
-    this.driving = false,
   });
 
   final String label;
-  final double value;
-  final ValueChanged<double> onChanged;
-  final bool leftTrigger;
-  final bool digital;
-  final bool compact;
-  final bool driving;
+  final String semanticLabel;
+  final bool vertical;
+  final double Function(double) onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    const activeGreen = Color(0xFF35D07F);
-    final triggerName = leftTrigger ? 'L2' : 'R2';
-    final purpose = digital
-        ? (leftTrigger ? 'AIM' : 'FIRE')
-        : (leftTrigger ? 'BRAKE' : 'THROTTLE');
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                compact ? (driving ? purpose : triggerName) : label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF8196B5),
-                  fontSize: 8,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .5,
-                ),
-              ),
-            ),
-            if (!compact && !digital)
-              Text(
-                '${(value / 255 * 100).round()}%',
-                style: const TextStyle(
-                  color: activeGreen,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-          ],
+  State<_PressureTrigger> createState() => _PressureTriggerState();
+}
+
+class _PressureTriggerState extends State<_PressureTrigger> {
+  int? _pointer;
+  double _wire = 0;
+
+  void _update(PointerEvent event, Size size) {
+    final vertical = widget.vertical;
+    // Use the same inset as the painted chamber so both endpoints are easy
+    // to reach. A drag outside the chamber remains clamped and captured.
+    final extent = vertical ? size.height : size.width;
+    if (extent <= 0) return;
+    final inset = _pressureInset(size);
+    final distance = vertical
+        ? size.height - event.localPosition.dy
+        : event.localPosition.dx;
+    final raw = ((distance - inset) / (extent - inset * 2))
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final wire = widget.onChanged(raw * 255);
+    if (_wire != wire) setState(() => _wire = wire);
+  }
+
+  void _end(PointerEvent event) {
+    if (_pointer != event.pointer) return;
+    _pointer = null;
+    widget.onChanged(0);
+    setState(() => _wire = 0);
+  }
+
+  @override
+  void dispose() {
+    if (_pointer != null) widget.onChanged(0);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final size = bounds.biggest;
+      final fill = (_wire / 255).clamp(0.0, 1.0).toDouble();
+      final percent = '${(fill * 100).round()}%';
+      final label = Text(
+        widget.label,
+        maxLines: 1,
+        style: const TextStyle(
+          color: _ink,
+          fontSize: 12,
+          fontWeight: FontWeight.w900,
+          letterSpacing: .45,
         ),
-        if (digital)
-          _HoldButton(
-            label: compact ? 'HOLD $triggerName' : 'HOLD $purpose',
-            activeColor: activeGreen,
-            compact: compact,
-            onChanged: (pressed) => onChanged(pressed ? 255 : 0),
-          )
-        else
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              activeTrackColor: activeGreen,
-              thumbColor: activeGreen,
-              overlayColor: activeGreen.withValues(alpha: .16),
-              inactiveTrackColor: const Color(0xFF324258),
-              trackHeight: 5,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
-            ),
-            child: Slider(
-              min: 0,
-              max: 255,
-              divisions: 255,
-              value: value.clamp(0, 255).toDouble(),
-              onChanged: onChanged,
+      );
+      final readout = Text(
+        percent,
+        maxLines: 1,
+        style: TextStyle(
+          color: fill > 0 ? _green : _ink,
+          fontSize: widget.vertical ? 19 : 12,
+          fontWeight: FontWeight.w900,
+        ),
+      );
+      return Semantics(
+        label: widget.semanticLabel,
+        value: percent,
+        excludeSemantics: true,
+        child: _CapturedSurface(
+          onDown: (event) {
+            if (_pointer != null) return;
+            _pointer = event.pointer;
+            _update(event, size);
+          },
+          onMove: (event) {
+            if (_pointer == event.pointer) _update(event, size);
+          },
+          onEnd: _end,
+          child: CustomPaint(
+            painter: _PressurePainter(fill, vertical: widget.vertical),
+            child: SizedBox.expand(
+              child: Padding(
+                padding: EdgeInsets.all(math.min(8.0, size.shortestSide * .12)),
+                child: widget.vertical
+                    ? Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xED0A1420),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: _edge),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 5,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  label,
+                                  const SizedBox(height: 2),
+                                  readout,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: label,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: readout,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
             ),
           ),
-      ],
+        ),
+      );
+    },
+  );
+}
+
+double _pressureInset(Size size) => math.min(4.0, size.shortestSide * .12);
+
+class _PressurePainter extends CustomPainter {
+  const _PressurePainter(this.fill, {required this.vertical});
+
+  final double fill;
+  final bool vertical;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = (Offset.zero & size).deflate(_pressureInset(size));
+    final radius = vertical
+        ? math.min(rect.width * .42, rect.height * .24)
+        : 9.0;
+    final chamber = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final shell = Path()..addRRect(chamber);
+    canvas.drawShadow(shell, const Color(0xB8000000), 4, false);
+    canvas.save();
+    canvas.clipRRect(chamber);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: vertical ? Alignment.centerLeft : Alignment.topCenter,
+          end: vertical ? Alignment.centerRight : Alignment.bottomCenter,
+          colors: const [
+            Color(0xFF0B1320),
+            Color(0xFF263B53),
+            Color(0xFF172538),
+            Color(0xFF0D1521),
+          ],
+          stops: const [0, .31, .68, 1],
+        ).createShader(rect),
+    );
+    if (fill > 0) {
+      final liquid = vertical
+          ? Rect.fromLTRB(
+              rect.left,
+              rect.bottom - rect.height * fill,
+              rect.right,
+              rect.bottom,
+            )
+          : Rect.fromLTRB(
+              rect.left,
+              rect.top,
+              rect.left + rect.width * fill,
+              rect.bottom,
+            );
+      canvas.drawRect(
+        liquid,
+        Paint()
+          ..shader = LinearGradient(
+            begin: vertical ? Alignment.centerLeft : Alignment.topCenter,
+            end: vertical ? Alignment.centerRight : Alignment.bottomCenter,
+            colors: const [
+              Color(0xFF106149),
+              _green,
+              Color(0xFF299C72),
+              Color(0xFF104F3F),
+            ],
+            stops: const [0, .31, .7, 1],
+          ).createShader(rect),
+      );
+      if (vertical) {
+        final cap = Rect.fromCenter(
+          center: Offset(rect.center.dx, liquid.top),
+          width: rect.width,
+          height: math.min(rect.width * .21, liquid.height * .6),
+        );
+        canvas.drawOval(cap, Paint()..color = const Color(0xC99AFFD1));
+      }
+    }
+    if (vertical) {
+      final highlight = Rect.fromLTWH(
+        rect.left + rect.width * .13,
+        rect.top,
+        rect.width * .075,
+        rect.height,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(highlight, const Radius.circular(6)),
+        Paint()..color = const Color(0x27E7F5FF),
+      );
+      final tick = Paint()
+        ..color = const Color(0x83CAEAFF)
+        ..strokeWidth = 1;
+      for (final fraction in const [.15, .30, .70, .85]) {
+        final y = rect.top + fraction * rect.height;
+        canvas.drawLine(
+          Offset(rect.right - rect.width * .20, y),
+          Offset(rect.right - rect.width * .09, y),
+          tick,
+        );
+      }
+    } else {
+      // A dark readout strip keeps the text legible over a full green fill.
+      canvas.drawRect(rect, Paint()..color = const Color(0xB3091420));
+      final track = Rect.fromLTWH(rect.left, rect.bottom - 4, rect.width, 4);
+      canvas.drawRect(track, Paint()..color = const Color(0xFF3B506A));
+      canvas.drawRect(
+        Rect.fromLTWH(track.left, track.top, track.width * fill, track.height),
+        Paint()..color = _green,
+      );
+    }
+    canvas.restore();
+    canvas.drawRRect(
+      chamber,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = _edge,
     );
   }
+
+  @override
+  bool shouldRepaint(covariant _PressurePainter oldDelegate) =>
+      fill != oldDelegate.fill || vertical != oldDelegate.vertical;
 }
 
 class _AnalogStick extends StatefulWidget {
   const _AnalogStick({
     required this.label,
     required this.size,
+    required this.showLabel,
     required this.onChanged,
   });
 
   final String label;
   final double size;
-  final void Function(double x, double y) onChanged;
+  final bool showLabel;
+  final void Function(Offset position, bool held) onChanged;
 
   @override
   State<_AnalogStick> createState() => _AnalogStickState();
 }
 
 class _AnalogStickState extends State<_AnalogStick> {
-  final GlobalKey _stickSurfaceKey = GlobalKey();
   int? _pointer;
-  double _x = 0;
-  double _y = 0;
+  Offset _position = Offset.zero;
 
   void _update(PointerEvent event) {
-    final box =
-        _stickSurfaceKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final local = box.globalToLocal(event.position);
-    final center = Offset(box.size.width / 2, box.size.height / 2);
-    final radius = math.min(box.size.width, box.size.height) * .37;
-    var x = (local.dx - center.dx) / radius;
-    var y = (local.dy - center.dy) / radius;
-    final length = math.sqrt(x * x + y * y);
-    if (length > 1) {
-      x /= length;
-      y /= length;
-    }
-    setState(() {
-      _x = x;
-      _y = y;
-    });
-    widget.onChanged(x, y);
+    final center = Offset(widget.size / 2, widget.size / 2);
+    var next = (event.localPosition - center) / (widget.size * .37);
+    final magnitude = next.distance;
+    if (magnitude > 1) next /= magnitude;
+    widget.onChanged(next, true);
+    setState(() => _position = next);
   }
 
-  void _release(PointerEvent event) {
+  void _end(PointerEvent event) {
     if (_pointer != event.pointer) return;
     _pointer = null;
-    setState(() {
-      _x = 0;
-      _y = 0;
-    });
-    widget.onChanged(0, 0);
+    widget.onChanged(Offset.zero, false);
+    setState(() => _position = Offset.zero);
   }
 
   @override
   void dispose() {
-    widget.onChanged(0, 0);
+    if (_pointer != null) widget.onChanged(Offset.zero, false);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(
-          widget.label,
-          style: const TextStyle(
-            color: Color(0xFF8196B5),
-            fontSize: 8,
-            fontWeight: FontWeight.w900,
-            letterSpacing: .7,
+  Widget build(BuildContext context) => _LabeledControl(
+    label: widget.label,
+    size: widget.size,
+    showLabel: widget.showLabel,
+    child: Semantics(
+      label: widget.label,
+      child: _CapturedSurface(
+        captureKey: ValueKey(
+          '${widget.label.toLowerCase().replaceAll(' ', '-')}-stick-capture',
+        ),
+        onDown: (event) {
+          if (_pointer != null || widget.size <= 0) return;
+          _pointer = event.pointer;
+          _update(event);
+        },
+        onMove: (event) {
+          if (_pointer == event.pointer && widget.size > 0) _update(event);
+        },
+        onEnd: _end,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _StickPainter(_position, held: _pointer != null),
+            child: const SizedBox.expand(),
           ),
         ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: RawGestureDetector(
-            key: ValueKey(
-              '${widget.label.toLowerCase().replaceAll(' ', '-')}-stick-capture',
-            ),
-            gestures: {
-              PointerCaptureGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<
-                    PointerCaptureGestureRecognizer
-                  >(PointerCaptureGestureRecognizer.new, (recognizer) {}),
-            },
-            child: Listener(
-              key: _stickSurfaceKey,
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (event) {
-                if (_pointer != null) return;
-                _pointer = event.pointer;
-                _update(event);
-              },
-              onPointerMove: (event) {
-                if (_pointer == event.pointer) _update(event);
-              },
-              onPointerUp: _release,
-              onPointerCancel: _release,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF0A1320),
-                  border: Border.all(color: const Color(0xFF3C567A), width: 2),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x55000000),
-                      blurRadius: 14,
-                      offset: Offset(0, 5),
-                    ),
-                  ],
-                ),
-                child: Align(
-                  alignment: Alignment(_x * .68, _y * .68),
-                  child: Container(
-                    width: widget.size * .34,
-                    height: widget.size * .34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF789BC9), Color(0xFF293E5F)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      border: Border.all(
-                        color: const Color(0xFF9DB9E4),
-                        width: 1.2,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x88000000),
-                          blurRadius: 10,
-                          offset: Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+      ),
+    ),
+  );
 }
 
-class _Dpad extends StatelessWidget {
-  const _Dpad({required this.onChanged, this.compact = false});
-  final void Function(String key, bool pressed) onChanged;
-  final bool compact;
+class _StickPainter extends CustomPainter {
+  const _StickPainter(this.position, {required this.held});
+
+  final Offset position;
+  final bool held;
 
   @override
-  Widget build(BuildContext context) {
-    Widget button(IconData icon, String key) => SizedBox(
-      width: compact ? 42 : 40,
-      height: compact ? 38 : 39,
-      child: _HoldButton(
-        label: key,
-        icon: icon,
-        compact: true,
-        onChanged: (pressed) => onChanged(key, pressed),
-      ),
+  void paint(Canvas canvas, Size size) {
+    final radius = size.shortestSide / 2;
+    if (radius <= 0) return;
+    final center = size.center(Offset.zero);
+    final base = Rect.fromCircle(center: center, radius: radius);
+    final outline = Paint()..style = PaintingStyle.stroke;
+    canvas.drawCircle(
+      center,
+      radius * .97,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF4C6380), Color(0xFF151E2E), Color(0xFF33465E)],
+        ).createShader(base),
     );
+    canvas.drawCircle(
+      center,
+      radius * .88,
+      Paint()..color = const Color(0xFF0C1420),
+    );
+    outline
+      ..color = held ? const Color(0xFF608AC3) : const Color(0xFF2B4058)
+      ..strokeWidth = 1.2;
+    canvas.drawCircle(center, radius * .74, outline);
+    final guide = Paint()
+      ..color = const Color(0xFF3A4D68)
+      ..strokeWidth = 1.3;
+    for (final axis in const [
+      Offset(1, 0),
+      Offset(-1, 0),
+      Offset(0, 1),
+      Offset(0, -1),
+    ]) {
+      canvas.drawLine(
+        center + axis * (radius * .65),
+        center + axis * (radius * .83),
+        guide,
+      );
+    }
+    final thumb = center + position * (radius * .59);
+    final cap = Rect.fromCircle(center: thumb, radius: radius * .31);
+    final path = Path()..addOval(cap);
+    canvas.drawShadow(path, const Color(0xE0000000), 5, false);
+    canvas.drawOval(
+      cap,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: held
+              ? const [Color(0xFF8CACD6), Color(0xFF2E4A6A)]
+              : const [Color(0xFF647F9E), Color(0xFF26384F)],
+        ).createShader(cap),
+    );
+    canvas.drawOval(
+      cap,
+      outline..color = held ? _blue : const Color(0xFF819BB9),
+    );
+    canvas.drawCircle(
+      thumb,
+      radius * .22,
+      outline..color = const Color(0x63303F52),
+    );
+  }
 
-    return Column(
+  @override
+  bool shouldRepaint(covariant _StickPainter oldDelegate) =>
+      position != oldDelegate.position || held != oldDelegate.held;
+}
+
+class _LabeledControl extends StatelessWidget {
+  const _LabeledControl({
+    required this.label,
+    required this.size,
+    required this.showLabel,
+    required this.child,
+  });
+
+  final String label;
+  final double size;
+  final bool showLabel;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
-          'D-PAD',
-          style: TextStyle(
-            color: Color(0xFF8196B5),
-            fontSize: 8,
-            fontWeight: FontWeight.w900,
-            letterSpacing: .7,
-          ),
-        ),
-        SizedBox(height: compact ? 3 : 5),
-        button(Icons.keyboard_arrow_up_rounded, 'DPAD_UP'),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            button(Icons.keyboard_arrow_left_rounded, 'DPAD_LEFT'),
-            const SizedBox(width: 4),
-            Container(
-              width: compact ? 24 : 30,
-              height: compact ? 24 : 30,
-              decoration: const BoxDecoration(
-                color: Color(0xFF1C2B41),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.circle,
-                color: Color(0xFF6D84A5),
-                size: 8,
+        if (showLabel)
+          SizedBox(
+            height: 19,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: ExcludeSemantics(child: Text(label, style: _caption)),
               ),
             ),
-            const SizedBox(width: 4),
-            button(Icons.keyboard_arrow_right_rounded, 'DPAD_RIGHT'),
-          ],
-        ),
-        button(Icons.keyboard_arrow_down_rounded, 'DPAD_DOWN'),
+          ),
+        SizedBox.square(dimension: size, child: child),
       ],
-    );
-  }
+    ),
+  );
 }
 
-class _FacePad extends StatelessWidget {
-  const _FacePad({
+class _ButtonPad extends StatelessWidget {
+  const _ButtonPad({
+    required this.directional,
     required this.playStation,
-    required this.onChanged,
-    this.compact = false,
+    required this.size,
+    required this.showLabel,
+    required this.output,
   });
 
+  final bool directional;
   final bool playStation;
-  final void Function(String key, bool pressed) onChanged;
-  final bool compact;
+  final double size;
+  final bool showLabel;
+  final ValueChanged<bool> Function(String) output;
 
   @override
   Widget build(BuildContext context) {
+    final cell = size / 3;
     final labels = playStation
-        ? const {'Y': '△', 'X': '□', 'B': '○', 'A': '×'}
-        : const {'Y': 'Y', 'X': 'X', 'B': 'B', 'A': 'A'};
-
-    Widget button(String key, Color color) => SizedBox(
-      width: compact ? 38 : 43,
-      height: compact ? 38 : 43,
-      child: _FaceButton(
-        label: labels[key]!,
-        color: color,
-        onChanged: (pressed) => onChanged(key, pressed),
-      ),
-    );
-
-    return Column(
-      children: [
-        const Text(
-          'ACTION BUTTONS',
-          style: TextStyle(
-            color: Color(0xFF8196B5),
-            fontSize: 8,
-            fontWeight: FontWeight.w900,
-            letterSpacing: .7,
-          ),
-        ),
-        SizedBox(height: compact ? 2 : 7),
-        button('Y', const Color(0xFFE6C36D)),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            button('X', const Color(0xFF9E91F0)),
-            SizedBox(width: compact ? 12 : 18),
-            button('B', const Color(0xFFEF8DA3)),
-          ],
-        ),
-        button('A', const Color(0xFF69D8B0)),
-      ],
-    );
-  }
-}
-
-class _FaceButton extends StatefulWidget {
-  const _FaceButton({
-    required this.label,
-    required this.color,
-    required this.onChanged,
-  });
-
-  final String label;
-  final Color color;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  State<_FaceButton> createState() => _FaceButtonState();
-}
-
-class _FaceButtonState extends State<_FaceButton> {
-  final Set<int> _pointers = {};
-  bool _pressed = false;
-
-  void _down(PointerEvent event) {
-    if (!_pointers.add(event.pointer) || _pressed) return;
-    setState(() => _pressed = true);
-    widget.onChanged(true);
-  }
-
-  void _up(PointerEvent event) {
-    if (!_pointers.remove(event.pointer) || _pointers.isNotEmpty) return;
-    setState(() => _pressed = false);
-    widget.onChanged(false);
-  }
-
-  @override
-  void dispose() {
-    if (_pressed) widget.onChanged(false);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    behavior: HitTestBehavior.opaque,
-    onPointerDown: _down,
-    onPointerUp: _up,
-    onPointerCancel: _up,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 80),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: _pressed
-            ? widget.color.withValues(alpha: .48)
-            : widget.color.withValues(alpha: .15),
-        border: Border.all(color: widget.color, width: _pressed ? 2.4 : 1.3),
-        boxShadow: _pressed
-            ? [
-                BoxShadow(
-                  color: widget.color.withValues(alpha: .3),
-                  blurRadius: 12,
-                ),
-              ]
-            : const [],
-      ),
-      child: Center(
-        child: Text(
-          widget.label,
-          style: TextStyle(
-            color: widget.color,
-            fontWeight: FontWeight.w900,
-            fontSize: 14,
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _Eyebrow extends StatelessWidget {
-  const _Eyebrow(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Text(
-    label,
-    style: const TextStyle(
-      color: Color(0xFF66BFC5),
-      fontSize: 9,
-      fontWeight: FontWeight.w900,
-      letterSpacing: 1.8,
-    ),
-  );
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice(this.message, {this.warning = false});
-  final String message;
-  final bool warning;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = warning ? const Color(0xFFE8B46C) : const Color(0xFF8AB0FF);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .09),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: .25)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        ? const ['△', '□', '○', '×']
+        : const ['Y', 'X', 'B', 'A'];
+    const directions = ['Up', 'Left', 'Right', 'Down'];
+    const directionKeys = ['DPAD_UP', 'DPAD_LEFT', 'DPAD_RIGHT', 'DPAD_DOWN'];
+    const icons = [
+      Icons.keyboard_arrow_up_rounded,
+      Icons.keyboard_arrow_left_rounded,
+      Icons.keyboard_arrow_right_rounded,
+      Icons.keyboard_arrow_down_rounded,
+    ];
+    const faceKeys = ['Y', 'X', 'B', 'A'];
+    const faceColors = [
+      Color(0xFFF2CD7F),
+      Color(0xFFB5A7FF),
+      Color(0xFFFFA4BA),
+      Color(0xFF82E8BA),
+    ];
+    const coordinates = [
+      Offset(1, 0),
+      Offset(0, 1),
+      Offset(2, 1),
+      Offset(1, 2),
+    ];
+    return _LabeledControl(
+      label: directional ? 'D-PAD' : 'ACTION',
+      size: size,
+      showLabel: showLabel,
+      child: Stack(
         children: [
-          Icon(
-            warning ? Icons.info_outline_rounded : Icons.touch_app_rounded,
-            color: color,
-            size: 17,
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(
-                color: Color(0xFFB5C4D9),
-                fontSize: 10,
-                height: 1.45,
+          IgnorePointer(
+            child: Align(
+              alignment: Alignment.center,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D1623),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFF27394D)),
+                ),
+                child: SizedBox.square(dimension: size * .79),
               ),
             ),
           ),
+          for (var i = 0; i < coordinates.length; i++)
+            Positioned(
+              left: coordinates[i].dx * cell,
+              top: coordinates[i].dy * cell,
+              width: cell,
+              height: cell,
+              child: _HoldControl(
+                label: directional ? directions[i] : labels[i],
+                semanticLabel: directional
+                    ? 'D-pad ${directions[i]}'
+                    : '${labels[i]} button',
+                icon: directional ? icons[i] : null,
+                accent: directional ? _blue : faceColors[i],
+                round: !directional,
+                padButton: true,
+                onChanged: output(directional ? directionKeys[i] : faceKeys[i]),
+              ),
+            ),
         ],
       ),
     );
