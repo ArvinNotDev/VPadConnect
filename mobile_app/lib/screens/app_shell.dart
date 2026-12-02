@@ -792,7 +792,7 @@ class _ToolCard extends StatelessWidget {
                   Text(
                     subtitle,
                     style: const TextStyle(
-                      color: Color(0xFF879AB5),
+                      color: AppTheme.muted,
                       fontSize: 10,
                     ),
                   ),
@@ -801,7 +801,7 @@ class _ToolCard extends StatelessWidget {
             ),
             const Icon(
               Icons.arrow_forward_ios_rounded,
-              color: Color(0xFF7185A1),
+              color: AppTheme.subtle,
               size: 15,
             ),
           ],
@@ -833,7 +833,7 @@ class _InfoBanner extends StatelessWidget {
           child: Text(
             text,
             style: const TextStyle(
-              color: Color(0xFFB3C2D8),
+              color: AppTheme.muted,
               fontSize: 11,
               height: 1.45,
             ),
