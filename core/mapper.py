@@ -124,8 +124,8 @@ class Mapper:
                 gyro_class = DualShock4GyroSteering if controller_type == "Dualshock4" else DualSenseGyroSteering
                 self.gyro_steering = gyro_class(
                     enabled=gyro_settings.get("enabled", False),
-                    sensitivity=gyro_settings.get("sensitivity", 1.0),
-                    deadzone_degrees=gyro_settings.get("deadzone_degrees", 2.0),
+                    sensitivity=gyro_settings.get("sensitivity", 0.4),
+                    deadzone_degrees=gyro_settings.get("deadzone_degrees", 0.0),
                     center_gravity=gyro_settings.get("center_gravity"),
                     factory_calibration=getattr(controller, "sensor_calibration", None),
                 )

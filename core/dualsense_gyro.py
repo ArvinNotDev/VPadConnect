@@ -228,8 +228,8 @@ class DualSenseGyroSteering:
         self,
         *,
         enabled: bool = False,
-        sensitivity: float = 1.0,
-        deadzone_degrees: float = 2.0,
+        sensitivity: float = 0.4,
+        deadzone_degrees: float = 0.0,
         center_gravity: tuple[float, float, float] | None = None,
         factory_calibration: bytes | None = None,
         sensor_timestamp_bits: int = 32,
@@ -468,7 +468,7 @@ class DualSenseGyroSteering:
 class DualShock4GyroSteering(DualSenseGyroSteering):
     """DS4 gyro steering with its factory calibration and 16-bit device clock."""
 
-    def __init__(self, *, enabled=False, sensitivity=1.0, deadzone_degrees=2.0,
+    def __init__(self, *, enabled=False, sensitivity=0.4, deadzone_degrees=0.0,
                  center_gravity=None, factory_calibration=None):
         super().__init__(
             enabled=enabled,

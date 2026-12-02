@@ -839,15 +839,15 @@ class DualSenseTouchpadDialog(AnimatedDialog):
         self.sensitivity.setRange(0.25, 4.0)
         self.sensitivity.setSingleStep(0.10)
         self.sensitivity.setDecimals(2)
-        self.sensitivity.setValue(float(settings.get("sensitivity", 1.7)))
+        self.sensitivity.setValue(float(settings.get("sensitivity", 0.4)))
         add_spin_row("Pointer sensitivity", self.sensitivity)
 
         self.scroll_sensitivity = QDoubleSpinBox()
-        self.scroll_sensitivity.setRange(0.25, 6.0)
+        self.scroll_sensitivity.setRange(0.25, 20.0)
         self.scroll_sensitivity.setSingleStep(0.25)
         self.scroll_sensitivity.setDecimals(2)
         self.scroll_sensitivity.setValue(
-            float(settings.get("scroll_sensitivity", 2.0))
+            float(settings.get("scroll_sensitivity", 9.0))
         )
         add_spin_row("Scroll sensitivity", self.scroll_sensitivity)
 
@@ -855,7 +855,7 @@ class DualSenseTouchpadDialog(AnimatedDialog):
         self.tap_delay.setRange(100, 500)
         self.tap_delay.setSingleStep(25)
         self.tap_delay.setSuffix(" ms")
-        self.tap_delay.setValue(int(settings.get("tap_delay_ms", 450)))
+        self.tap_delay.setValue(int(settings.get("tap_delay_ms", 100)))
         add_spin_row("Tap / double-tap delay", self.tap_delay)
 
         self.enabled.toggled.connect(self._set_controls_enabled)

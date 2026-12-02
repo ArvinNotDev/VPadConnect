@@ -257,31 +257,31 @@ class SettingsManager:
         if not self.config.has_section(section):
             return {
                 "enabled": True,
-                "sensitivity": 1.7,
-                "scroll_sensitivity": 2.0,
-                "reverse_scroll": False,
+                "sensitivity": 0.4,
+                "scroll_sensitivity": 9.0,
+                "reverse_scroll": True,
                 "tap_to_click": True,
-                "tap_delay_ms": 450,
+                "tap_delay_ms": 100,
             }
         try:
-            sensitivity = self.config.getfloat(section, "sensitivity", fallback=1.7)
+            sensitivity = self.config.getfloat(section, "sensitivity", fallback=0.4)
         except (configparser.Error, ValueError):
-            sensitivity = 1.7
+            sensitivity = 0.4
         try:
             scroll_sensitivity = self.config.getfloat(
-                section, "scroll_sensitivity", fallback=2.0
+                section, "scroll_sensitivity", fallback=9.0
             )
         except (configparser.Error, ValueError):
-            scroll_sensitivity = 2.0
+            scroll_sensitivity = 9.0
         try:
-            tap_delay_ms = self.config.getint(section, "tap_delay_ms", fallback=450)
+            tap_delay_ms = self.config.getint(section, "tap_delay_ms", fallback=100)
         except (configparser.Error, ValueError):
-            tap_delay_ms = 450
+            tap_delay_ms = 100
         return {
             "enabled": self.config.getboolean(section, "enabled", fallback=True),
             "sensitivity": max(0.25, min(4.0, sensitivity)),
-            "scroll_sensitivity": max(0.25, min(6.0, scroll_sensitivity)),
-            "reverse_scroll": self.config.getboolean(section, "reverse_scroll", fallback=False),
+            "scroll_sensitivity": max(0.25, min(20.0, scroll_sensitivity)),
+            "reverse_scroll": self.config.getboolean(section, "reverse_scroll", fallback=True),
             "tap_to_click": self.config.getboolean(section, "tap_to_click", fallback=True),
             "tap_delay_ms": max(100, min(500, tap_delay_ms)),
         }
@@ -292,19 +292,19 @@ class SettingsManager:
         section = self._touchpad_section(controller_id)
         if not self.config.has_section(section):
             self.config.add_section(section)
-        sensitivity = max(0.25, min(4.0, float(settings.get("sensitivity", 1.7))))
+        sensitivity = max(0.25, min(4.0, float(settings.get("sensitivity", 0.4))))
         scroll_sensitivity = max(
-            0.25, min(6.0, float(settings.get("scroll_sensitivity", 2.0)))
+            0.25, min(20.0, float(settings.get("scroll_sensitivity", 9.0)))
         )
         try:
-            tap_delay_ms = int(settings.get("tap_delay_ms", 450))
+            tap_delay_ms = int(settings.get("tap_delay_ms", 100))
         except (TypeError, ValueError):
-            tap_delay_ms = 450
+            tap_delay_ms = 100
         values = {
             "enabled": str(bool(settings.get("enabled", True))).lower(),
             "sensitivity": f"{sensitivity:.3f}",
             "scroll_sensitivity": f"{scroll_sensitivity:.3f}",
-            "reverse_scroll": str(bool(settings.get("reverse_scroll", False))).lower(),
+            "reverse_scroll": str(bool(settings.get("reverse_scroll", True))).lower(),
             "tap_to_click": str(bool(settings.get("tap_to_click", True))).lower(),
             "tap_delay_ms": str(max(100, min(500, tap_delay_ms))),
         }
@@ -360,8 +360,8 @@ class SettingsManager:
         if not self.config.has_section(section):
             return {
                 "enabled": False,
-                "sensitivity": 1.0,
-                "deadzone_degrees": 2.0,
+                "sensitivity": 0.4,
+                "deadzone_degrees": 0.0,
                 "center_gravity": None,
             }
         try:
@@ -376,10 +376,10 @@ class SettingsManager:
         return {
             "enabled": self.config.getboolean(section, "enabled", fallback=False),
             "sensitivity": max(
-                0.25, min(4.0, self.config.getfloat(section, "sensitivity", fallback=1.0))
+                0.25, min(4.0, self.config.getfloat(section, "sensitivity", fallback=0.4))
             ),
             "deadzone_degrees": max(
-                0.0, min(15.0, self.config.getfloat(section, "deadzone_degrees", fallback=2.0))
+                0.0, min(15.0, self.config.getfloat(section, "deadzone_degrees", fallback=0.0))
             ),
             "center_gravity": center,
         }
@@ -389,8 +389,8 @@ class SettingsManager:
         if not self.config.has_section(section):
             self.config.add_section(section)
         self.config.set(section, "enabled", str(bool(settings.get("enabled", False))).lower())
-        sensitivity = max(0.25, min(4.0, float(settings.get("sensitivity", 1.0))))
-        deadzone = max(0.0, min(15.0, float(settings.get("deadzone_degrees", 2.0))))
+        sensitivity = max(0.25, min(4.0, float(settings.get("sensitivity", 0.4))))
+        deadzone = max(0.0, min(15.0, float(settings.get("deadzone_degrees", 0.0))))
         self.config.set(section, "sensitivity", f"{sensitivity:.3f}")
         self.config.set(section, "deadzone_degrees", f"{deadzone:.3f}")
         center = settings.get("center_gravity")

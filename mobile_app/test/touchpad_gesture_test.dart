@@ -100,7 +100,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     await mountSurface(tester);
     expect(find.text('Tap recognition delay'), findsOneWidget);
-    expect(find.text('450 ms'), findsOneWidget);
+    expect(find.text('100 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
@@ -153,6 +153,7 @@ void main() {
 
   testWidgets('second tap does not click until it is released', (tester) async {
     await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(450);
     const location = Offset(100, 100);
     gestureState.dispatchTestPointerDown(1, location);
     gestureState.dispatchTestPointerUp(1, location);
@@ -182,6 +183,7 @@ void main() {
     tester,
   ) async {
     await mountSurface(tester);
+    gestureState.setTapRecognitionDelayForTesting(450);
     const location = Offset(100, 100);
     gestureState.dispatchTestPointerDown(1, location);
     gestureState.dispatchTestPointerUp(1, location);

@@ -97,11 +97,11 @@ class DualSenseTouchpadMouse:
         self,
         *,
         enabled: bool = True,
-        sensitivity: float = 1.7,
-        scroll_sensitivity: float = 2.0,
-        reverse_scroll: bool = False,
+        sensitivity: float = 0.4,
+        scroll_sensitivity: float = 9.0,
+        reverse_scroll: bool = True,
         tap_to_click: bool = True,
-        tap_delay_ms: int = 450,
+        tap_delay_ms: int = 100,
         mouse=None,
     ):
         self.mouse = mouse or Mouse
@@ -117,16 +117,16 @@ class DualSenseTouchpadMouse:
 
     def configure(self, settings: dict) -> None:
         self.enabled = bool(settings.get("enabled", True))
-        self.sensitivity = self._clamp(settings.get("sensitivity", 1.7), 0.25, 4.0, 1.7)
+        self.sensitivity = self._clamp(settings.get("sensitivity", 0.4), 0.25, 4.0, 0.4)
         self.scroll_sensitivity = self._clamp(
-            settings.get("scroll_sensitivity", 2.0), 0.25, 6.0, 2.0
+            settings.get("scroll_sensitivity", 9.0), 0.25, 20.0, 9.0
         )
-        self.reverse_scroll = bool(settings.get("reverse_scroll", False))
+        self.reverse_scroll = bool(settings.get("reverse_scroll", True))
         self.tap_to_click = bool(settings.get("tap_to_click", True))
         try:
-            delay = int(settings.get("tap_delay_ms", 450))
+            delay = int(settings.get("tap_delay_ms", 100))
         except (TypeError, ValueError):
-            delay = 450
+            delay = 100
         self.tap_delay_seconds = max(100, min(500, delay)) / 1000.0
         if not self.enabled:
             self.reset()

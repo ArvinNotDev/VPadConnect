@@ -61,7 +61,7 @@ class _TouchpadViewState extends State<TouchpadView>
   bool _calibrating = false;
   bool _tapToClick = true;
   bool _reverseScroll = false;
-  int _tapRecognitionDelayMs = 450;
+  int _tapRecognitionDelayMs = 100;
   bool _focusMode = false;
 
   double _scrollAccumulator = 0;

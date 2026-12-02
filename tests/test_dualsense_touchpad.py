@@ -157,6 +157,37 @@ def test_disable_and_reset_release_a_held_drag_button():
     assert mouse.events == [("down", "left"), ("up", "left")]
 
 
+def test_touchpad_settings_use_requested_defaults():
+    settings = object.__new__(SettingsManager)
+    settings.config = configparser.ConfigParser()
+    defaults = settings.get_controller_touchpad_settings("new-controller")
+    assert defaults == {
+        "enabled": True,
+        "sensitivity": 0.4,
+        "scroll_sensitivity": 9.0,
+        "reverse_scroll": True,
+        "tap_to_click": True,
+        "tap_delay_ms": 100,
+    }
+
+    touchpad = DualSenseTouchpadMouse(mouse=FakeMouse())
+    assert touchpad.sensitivity == 0.4
+    assert touchpad.scroll_sensitivity == 9.0
+    assert touchpad.reverse_scroll is True
+    assert touchpad.tap_delay_seconds == 0.1
+
+
+def test_scroll_sensitivity_can_be_configured_above_nine():
+    settings = object.__new__(SettingsManager)
+    settings.config = configparser.ConfigParser()
+    settings.set_controller_touchpad_settings(
+        "high-scroll", {"scroll_sensitivity": 15.0}
+    )
+    assert settings.get_controller_touchpad_settings("high-scroll")[
+        "scroll_sensitivity"
+    ] == 15.0
+
+
 def test_touchpad_settings_are_per_controller_and_clamped():
     settings = object.__new__(SettingsManager)
     settings.config = configparser.ConfigParser()

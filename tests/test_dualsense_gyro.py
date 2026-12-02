@@ -13,6 +13,7 @@ from core.dualsense_gyro import (
     GYRO_COUNTS_PER_DEGREE_PER_SECOND,
     DualSenseFactoryCalibration,
     DualSenseGyroSteering,
+    DualShock4GyroSteering,
     DualSenseMotion,
     decode_dualsense_motion,
 )
@@ -232,6 +233,21 @@ class DualSenseMotionTests(unittest.TestCase):
 
 
 class PerControllerGyroSettingsTests(unittest.TestCase):
+    def test_new_controller_gyro_defaults(self):
+        settings = object.__new__(SettingsManager)
+        settings.config = configparser.ConfigParser()
+        values = settings.get_controller_gyro_settings("new-controller")
+        self.assertAlmostEqual(values["sensitivity"], 0.4)
+        self.assertAlmostEqual(values["deadzone_degrees"], 0.0)
+
+        dualsense = DualSenseGyroSteering()
+        self.assertAlmostEqual(dualsense.sensitivity, 0.4)
+        self.assertAlmostEqual(dualsense.deadzone_degrees, 0.0)
+
+        ds4 = DualShock4GyroSteering()
+        self.assertAlmostEqual(ds4.sensitivity, 0.4)
+        self.assertAlmostEqual(ds4.deadzone_degrees, 0.0)
+
     def test_settings_are_independent_by_stable_controller_id(self):
         settings = object.__new__(SettingsManager)
         settings.config = configparser.ConfigParser()

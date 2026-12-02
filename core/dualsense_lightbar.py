@@ -254,28 +254,6 @@ class DualSenseLightbar:
             device.open_path(self.device_path)
             self._device = device
             self._initialized = False
-            if self._debug:
-                info = self._device_info
-                transport = "Bluetooth" if self._bluetooth else "USB"
-                try:
-                    vendor_id = info.get("vendor_id", SONY_VENDOR_ID)
-                    product_id = info.get("product_id")
-                    if isinstance(vendor_id, str):
-                        vendor_id = int(vendor_id, 0)
-                    if isinstance(product_id, str):
-                        product_id = int(product_id, 0)
-                    vid_pid = f"{int(vendor_id):04X}:{int(product_id):04X}"
-                except (TypeError, ValueError):
-                    vid_pid = f"{info.get('vendor_id', SONY_VENDOR_ID)}:{info.get('product_id')}"
-                print(
-                    "[DualSenseLightbar] Opened output interface: "
-                    f"controller={self._controller_key!r} transport={transport} "
-                    f"path={self.device_path!r} "
-                    f"VID:PID={vid_pid} "
-                    f"usage_page={info.get('usage_page')} usage={info.get('usage')} "
-                    f"interface_number={info.get('interface_number')} "
-                    f"bus_type={info.get('bus_type', info.get('transport'))}"
-                )
             return True
         except Exception as exc:
             self._log_output_error("Failed to open device", exc)
@@ -283,31 +261,8 @@ class DualSenseLightbar:
             return False
 
     def _log_report(self, label: str, report: bytearray, written=None) -> None:
-        if not self._debug:
-            return
-
-        transport = "Bluetooth" if self._bluetooth else "USB"
-        if self._bluetooth:
-            flags = (
-                f"valid_flags={report[3]:02X}/{report[4]:02X}/{report[41]:02X} "
-                f"tag={report[2]:02X} sequence={report[1] >> 4}"
-            )
-            rgb = report[47:50]
-            crc = int.from_bytes(report[74:78], "little")
-            details = f"{flags} setup={report[44]:02X} crc={crc:08X}"
-        else:
-            flags = f"valid_flags={report[1]:02X}/{report[2]:02X}/{report[39]:02X}"
-            rgb = report[45:48]
-            details = f"{flags} setup={report[42]:02X}"
-
-        print(
-            f"[DualSenseLightbar] {label}: controller={self._controller_key!r} "
-            f"transport={transport} path={self.device_path!r} "
-            f"report_id={report[0]:02X} report_length={len(report)} "
-            f"rgb={rgb[0]:02X} {rgb[1]:02X} {rgb[2]:02X} {details} "
-            f"hid_write_return={written}"
-        )
-        print(f"[DualSenseLightbar] HEX: {bytes(report).hex(' ').upper()}")
+        """Successful Lightbar reports are intentionally silent in the console."""
+        return
 
     def _write_report(self, label: str, report: bytearray) -> None:
         written = self._device.write(bytes(report))
