@@ -30,6 +30,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _terminalStatusHandled = false;
   bool _isForeground = true;
   bool _touchpadFocusMode = false;
+  bool _gamepadImmersiveMode = false;
   late final RemoteInputService _input;
 
   @override
@@ -116,6 +117,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         input: _input,
         gamepadAvailable: widget.session.gamepadAvailable,
         active: _isForeground && _selectedIndex == 1,
+        onImmersiveModeChanged: (enabled) {
+          if (mounted && _gamepadImmersiveMode != enabled) {
+            setState(() => _gamepadImmersiveMode = enabled);
+          }
+        },
       ),
       TouchpadView(
         input: _input,
@@ -139,6 +145,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _selectedIndex == 1 &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final immersiveTouchpad = _selectedIndex == 2 && _touchpadFocusMode;
+    final immersiveGamepad =
+        _selectedIndex == 1 &&
+        _gamepadImmersiveMode &&
+        MediaQuery.orientationOf(context) == Orientation.portrait;
 
     return Scaffold(
       body: SafeArea(
@@ -186,7 +196,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ],
                 ),
               )
-            else if (!immersiveTouchpad)
+            else if (!immersiveTouchpad && !immersiveGamepad)
               _ConnectionHeader(input: _input),
             Expanded(
               child: IndexedStack(index: _selectedIndex, children: pages),
@@ -194,7 +204,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      bottomNavigationBar: compactGamepadLandscape || immersiveTouchpad
+      bottomNavigationBar:
+          compactGamepadLandscape || immersiveTouchpad || immersiveGamepad
           ? null
           : NavigationBar(
               selectedIndex: _selectedIndex,
