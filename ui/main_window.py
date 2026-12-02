@@ -767,7 +767,7 @@ class MainWindow(QMainWindow):
         self._refresh_tray_menu()
 
     def _refresh_profile_selector(self) -> None:
-        """Update the active profile chip and its available-profile menu.""
+        """Update the active profile chip and its available-profile menu."""
         name = self.profile_manager.get_active_profile_name()
         try:
             language = self.settings.get_ui_language()
