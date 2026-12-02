@@ -208,7 +208,7 @@ def _keyboard_call(method: str, value: str) -> None:
 
 def _write_keyboard_text(text: str) -> None:
     """Insert text without turning embedded newlines into standalone Enter presses."""
-    if "\\n" not in text and "\\r" not in text:
+    if "\n" not in text and "\r" not in text:
         _keyboard_call("write", text)
         return
 
