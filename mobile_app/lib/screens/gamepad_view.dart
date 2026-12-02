@@ -4,19 +4,20 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/display_motion_service.dart';
 import '../core/motion_axis_mapper.dart';
 import '../core/pointer_capture_gesture_recognizer.dart';
 import '../core/trigger_value.dart';
 import '../services/remote_input_service.dart';
 
-const _background = Color(0xFF090E17);
-const _panel = Color(0xFF131D2B);
-const _edge = Color(0xFF34465E);
-const _ink = Color(0xFFEAF2FF);
-const _muted = Color(0xFF9BAFC9);
-const _blue = Color(0xFF94B9FF);
-const _green = Color(0xFF63E5A3);
+const _background = AppTheme.background;
+const _panel = AppTheme.surface;
+const _edge = AppTheme.outline;
+const _ink = AppTheme.text;
+const _muted = AppTheme.muted;
+const _blue = AppTheme.primary;
+const _green = AppTheme.success;
 const _caption = TextStyle(
   color: _muted,
   fontSize: 11,
