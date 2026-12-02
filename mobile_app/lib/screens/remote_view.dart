@@ -154,16 +154,15 @@ class _RemoteViewState extends State<RemoteView> {
   Future<void> _setLiveTyping(bool enabled) async {
     if (enabled == _liveTyping || _sendingText) return;
 
-    // Do not silently discard a draft when switching modes. Send it first,
-    // then continue with key-by-key input from a clean live buffer.
-    if (enabled && _textController.text.isNotEmpty) {
-      await _sendBufferedText();
-      if (!mounted || _error != null) return;
-    }
-
-    if (!mounted) return;
     setState(() {
-      if (!enabled) {
+      if (enabled) {
+        // Keep any unsent draft available through Restore rather than sending
+        // it unexpectedly when the user switches input modes.
+        if (_textController.text.isNotEmpty) {
+          _lastClearedText = _textController.text;
+        }
+        _textController.clear();
+      } else {
         if (_liveMirroredText.isNotEmpty) {
           _lastClearedText = _liveMirroredText;
         }
