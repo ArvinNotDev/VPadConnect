@@ -329,7 +329,7 @@ class _RemoteViewState extends State<RemoteView> {
     }
 
     if (key == 'ENTER') {
-      _replaceLiveSelection('\\n');
+      _replaceLiveSelection('\n');
     } else if (key == 'BACKSPACE') {
       _deleteLiveText(forward: false);
     } else if (key == 'DELETE') {
