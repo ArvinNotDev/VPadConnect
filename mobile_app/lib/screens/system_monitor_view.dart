@@ -87,7 +87,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView>
     final accessibility =
         WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
     _motionAllowed =
-        TickerMode.of(context) &&
+        TickerMode.valuesOf(context).enabled &&
         !MediaQuery.disableAnimationsOf(context) &&
         !accessibility.reduceMotion;
     _syncLighting();
@@ -541,8 +541,9 @@ class _SystemMonitorViewState extends State<SystemMonitorView>
                   showCheckmark: false,
                   selected: appearance == _appearance,
                   onSelected: (selected) {
-                    if (selected)
+                    if (selected) {
                       _editPreferences(() => _appearance = appearance);
+                    }
                   },
                 ),
             ],
@@ -564,8 +565,9 @@ class _SystemMonitorViewState extends State<SystemMonitorView>
                   selected: effect == _effect,
                   onSelected: _rgb
                       ? (selected) {
-                          if (selected)
+                          if (selected) {
                             _editPreferences(() => _effect = effect);
+                          }
                         }
                       : null,
                 ),
@@ -1124,10 +1126,10 @@ class _Metric {
     final frames = _number(fps['value']);
     final charging = battery['charging'];
     return [
-      if (cpuMetric != null) cpuMetric,
-      if (gpuMetric != null) gpuMetric,
-      if (ramMetric != null) ramMetric,
-      if (vramMetric != null) vramMetric,
+      ?cpuMetric,
+      ?gpuMetric,
+      ?ramMetric,
+      ?vramMetric,
       if (down != null || up != null)
         _Metric(
           _MetricKind.network,
@@ -1226,8 +1228,9 @@ class _Metric {
   static double? _number(Object? raw, {double min = 0, double? max}) {
     if (raw is! num || !raw.isFinite) return null;
     final value = raw.toDouble();
-    if (!value.isFinite || value < min || (max != null && value > max))
+    if (!value.isFinite || value < min || (max != null && value > max)) {
       return null;
+    }
     return value == 0 ? 0.0 : value;
   }
 
