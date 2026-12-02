@@ -5,16 +5,23 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
+import '../core/theme/app_theme.dart';
 import '../services/remote_input_service.dart';
 import '../core/motion_axis_mapper.dart';
 import '../core/display_motion_service.dart';
 import '../core/pointer_capture_gesture_recognizer.dart';
 
 class TouchpadView extends StatefulWidget {
-  const TouchpadView({required this.input, this.active = true, super.key});
+  const TouchpadView({
+    required this.input,
+    this.active = true,
+    this.onFocusModeChanged,
+    super.key,
+  });
 
   final RemoteInputService input;
   final bool active;
+  final ValueChanged<bool>? onFocusModeChanged;
 
   @override
   State<TouchpadView> createState() => _TouchpadViewState();
@@ -620,11 +627,20 @@ class _TouchpadViewState extends State<TouchpadView>
     });
   }
 
+  void _setFocusMode(bool enabled) {
+    if (_focusMode == enabled) return;
+    setState(() => _focusMode = enabled);
+    widget.onFocusModeChanged?.call(enabled);
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.sizeOf(context).height;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentMaxWidth),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
       children: [
         Row(
           children: [
@@ -643,7 +659,7 @@ class _TouchpadViewState extends State<TouchpadView>
             ),
             IconButton.filledTonal(
               tooltip: _focusMode ? 'Exit touchpad focus' : 'Touchpad focus',
-              onPressed: () => setState(() => _focusMode = !_focusMode),
+              onPressed: () => _setFocusMode(!_focusMode),
               icon: Icon(
                 _focusMode
                     ? Icons.close_fullscreen_rounded
@@ -656,7 +672,7 @@ class _TouchpadViewState extends State<TouchpadView>
           const SizedBox(height: 5),
           const Text(
             'Laptop-style gestures for precise desktop control.',
-            style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+            style: TextStyle(color: AppTheme.muted, fontSize: 12),
           ),
         ],
         const SizedBox(height: 16),
@@ -664,9 +680,9 @@ class _TouchpadViewState extends State<TouchpadView>
           height: _focusMode ? (screenHeight * .58).clamp(300.0, 700.0) : 260,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: const Color(0xFF0C1625),
+            color: AppTheme.navigation,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: const Color(0xFF2B405D)),
+            border: Border.all(color: AppTheme.outline),
           ),
           child: RawGestureDetector(
             key: const ValueKey('touchpad-surface'),
@@ -697,7 +713,7 @@ class _TouchpadViewState extends State<TouchpadView>
                             _airMouseEnabled
                                 ? Icons.explore_rounded
                                 : Icons.touch_app_rounded,
-                            color: const Color(0xFF7295BD),
+                            color: AppTheme.primary,
                             size: 38,
                           ),
                           const SizedBox(height: 9),
@@ -706,7 +722,7 @@ class _TouchpadViewState extends State<TouchpadView>
                                 ? 'AIR MOUSE ACTIVE'
                                 : 'TOUCH SURFACE',
                             style: const TextStyle(
-                              color: Color(0xFF7188A7),
+                              color: AppTheme.subtle,
                               fontWeight: FontWeight.w900,
                               letterSpacing: 1.5,
                               fontSize: 10,
@@ -717,7 +733,7 @@ class _TouchpadViewState extends State<TouchpadView>
                             'One finger: move · Two fingers: scroll · Two-finger tap: right-click',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: Color(0xFF7188A7),
+                              color: AppTheme.subtle,
                               fontSize: 10,
                             ),
                           ),
@@ -725,7 +741,7 @@ class _TouchpadViewState extends State<TouchpadView>
                           const Text(
                             'Double-tap and hold to drag',
                             style: TextStyle(
-                              color: Color(0xFF7188A7),
+                              color: AppTheme.subtle,
                               fontSize: 10,
                             ),
                           ),
@@ -742,7 +758,7 @@ class _TouchpadViewState extends State<TouchpadView>
           const SizedBox(height: 10),
           Center(
             child: TextButton.icon(
-              onPressed: () => setState(() => _focusMode = false),
+              onPressed: () => _setFocusMode(false),
               icon: const Icon(Icons.close_fullscreen_rounded, size: 18),
               label: const Text('Exit focus'),
             ),
@@ -812,7 +828,7 @@ class _TouchpadViewState extends State<TouchpadView>
                 Text(
                   _airStatus,
                   style: const TextStyle(
-                    color: Color(0xFF94A5BE),
+                    color: AppTheme.muted,
                     fontSize: 11,
                   ),
                 ),
@@ -879,7 +895,7 @@ class _TouchpadViewState extends State<TouchpadView>
                     'Tap to click',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
-                  activeThumbColor: const Color(0xFF6B96FF),
+                  activeThumbColor: AppTheme.primary,
                 ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -892,13 +908,15 @@ class _TouchpadViewState extends State<TouchpadView>
                     'Reverse scrolling',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
-                  activeThumbColor: const Color(0xFF6B96FF),
+                  activeThumbColor: AppTheme.primary,
                 ),
               ],
             ),
           ),
         ],
-      ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -955,7 +973,7 @@ class _ValueSlider extends StatelessWidget {
           Text(
             '${value.toStringAsFixed(decimalPlaces)}$valueSuffix',
             style: const TextStyle(
-              color: Color(0xFF8AB0FF),
+              color: AppTheme.primary,
               fontSize: 11,
               fontWeight: FontWeight.w800,
             ),
@@ -1012,9 +1030,9 @@ class _SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(15),
     decoration: BoxDecoration(
-      color: const Color(0xFF101A2A),
+      color: AppTheme.surface,
       borderRadius: BorderRadius.circular(19),
-      border: Border.all(color: const Color(0xFF293B56)),
+      border: Border.all(color: AppTheme.outline),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1026,7 +1044,7 @@ class _SettingsCard extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           subtitle,
-          style: const TextStyle(color: Color(0xFF879AB5), fontSize: 10),
+          style: const TextStyle(color: AppTheme.muted, fontSize: 10),
         ),
         const SizedBox(height: 12),
         Material(type: MaterialType.transparency, child: child),
@@ -1043,7 +1061,7 @@ class _Eyebrow extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     label,
     style: const TextStyle(
-      color: Color(0xFF66BFC5),
+      color: AppTheme.cyan,
       fontSize: 9,
       fontWeight: FontWeight.w900,
       letterSpacing: 1.8,
@@ -1057,7 +1075,7 @@ class _TouchGridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF3D5878).withValues(alpha: .23)
+      ..color = AppTheme.outline.withValues(alpha: .23)
       ..strokeWidth = .6;
     const step = 28.0;
     for (double x = 0; x <= size.width; x += step) {
