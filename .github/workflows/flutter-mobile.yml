@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - feat/flutter-mobile-companion
       - fix/flutter-mobile-controls
       - fix/flutter-mobile-controls-mainline
