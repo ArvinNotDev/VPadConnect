@@ -95,12 +95,10 @@ void main() {
   testWidgets('tap recognition delay is adjustable in touchpad preferences', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
     await mountSurface(tester);
-    await tester.drag(
-      find.byType(ListView),
-      const Offset(0, -900),
-    );
-    await tester.pumpAndSettle();
     expect(find.text('Tap recognition delay'), findsOneWidget);
     expect(find.text('450 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
