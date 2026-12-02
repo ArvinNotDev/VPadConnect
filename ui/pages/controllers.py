@@ -1145,8 +1145,16 @@ class ControllersPage(QWidget):
             card.set_battery(None)
         self.refresh_list()
 
+    def refresh_controller_settings(self) -> None:
+        """Refresh connected controller cards after a global settings reset."""
+        self.refresh_list()
+        for path, card in self._cards.items():
+            instance = self.x360_instances.get(path)
+            if instance is not None:
+                card.set_instance(instance)
+
     def set_vibration_enabled(self, enabled: bool) -> None:
-        """Apply the Settings toggle to every active controller immediately."""
+        """Apply the Settings toggle to every active controller immediately.""
         self._vibration_enabled = bool(enabled)
         for instance in self.x360_instances.values():
             setter = getattr(instance, "set_vibration_enabled", None)

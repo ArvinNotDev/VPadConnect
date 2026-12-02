@@ -274,6 +274,16 @@ class Mapper:
         if self.touchpad_mouse is not None:
             self.touchpad_mouse.configure(settings)
 
+    def configure_gyro(self, settings: dict) -> None:
+        """Apply persisted per-controller gyro settings without restarting HID."""
+        if self.gyro_steering is not None:
+            self.gyro_steering.configure(
+                enabled=bool(settings.get("enabled", False)),
+                sensitivity=settings.get("sensitivity", 0.4),
+                deadzone_degrees=settings.get("deadzone_degrees", 0.0),
+                center_gravity=settings.get("center_gravity"),
+            )
+
     def set_gyro_factory_calibration(self, report: bytes) -> None:
         if self.gyro_steering is not None:
             self.gyro_steering.set_factory_calibration(report)

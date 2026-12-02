@@ -1818,7 +1818,7 @@ class ControllerEmulation(QWidget):
         )
 
     def reload_controller_layouts(self) -> None:
-        """Apply the newly activated profile's layout to connected controllers."""
+        """Re-apply per-controller layout and device settings to active mappers."""
         for record in list(self._mapping_records.values()):
             if record.get("waiting"):
                 continue
@@ -1839,6 +1839,21 @@ class ControllerEmulation(QWidget):
             except (AttributeError, TypeError):
                 layout = {}
             mapper.configure_layout(layout)
+
+            try:
+                mapper.configure_gyro(
+                    self.settings.get_controller_gyro_settings(stable_id)
+                )
+            except (AttributeError, TypeError):
+                logger.debug("Could not reload controller gyro settings", exc_info=True)
+
+            try:
+                mapper.configure_lightbar(
+                    self.settings.get_controller_lightbar_settings(stable_id)
+                )
+            except (AttributeError, TypeError):
+                logger.debug("Could not reload controller lightbar settings", exc_info=True)
+
             if is_dualsense_device(
                 device.get("vendor_id"), device.get("product_id")
             ):

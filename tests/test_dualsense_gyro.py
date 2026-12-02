@@ -313,5 +313,30 @@ class PerControllerGyroSettingsTests(unittest.TestCase):
         app.processEvents()
 
 
+class GyroRuntimeReconfigurationTests(unittest.TestCase):
+    def test_factory_reset_reconfiguration_clears_saved_center_and_live_state(self):
+        gyro = DualSenseGyroSteering(
+            enabled=True,
+            sensitivity=1.8,
+            deadzone_degrees=4.0,
+            center_gravity=(0.1, 0.2, 0.97),
+        )
+        self.assertIsNotNone(gyro.calibrated_center)
+
+        gyro.configure(
+            enabled=False,
+            sensitivity=0.4,
+            deadzone_degrees=0.0,
+            center_gravity=None,
+        )
+
+        self.assertFalse(gyro.enabled)
+        self.assertAlmostEqual(gyro.sensitivity, 0.4)
+        self.assertAlmostEqual(gyro.deadzone_degrees, 0.0)
+        self.assertIsNone(gyro.calibrated_center)
+        self.assertIsNone(gyro._steering_axis)
+        self.assertIsNone(gyro._angle_radians)
+
+
 if __name__ == "__main__":
     unittest.main()

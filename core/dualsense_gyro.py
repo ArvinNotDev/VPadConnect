@@ -277,6 +277,31 @@ class DualSenseGyroSteering:
             self.sensitivity = self._clamp(float(sensitivity), 0.25, 4.0)
             self.deadzone_degrees = self._clamp(float(deadzone_degrees), 0.0, 15.0)
 
+    def configure(
+        self,
+        *,
+        enabled: bool = False,
+        sensitivity: float = 0.4,
+        deadzone_degrees: float = 0.0,
+        center_gravity: tuple[float, float, float] | None = None,
+    ) -> None:
+        """Apply persisted settings and reset transient state in-place."""
+        center = _unit(tuple(center_gravity)) if center_gravity else None
+        with self._lock:
+            self.enabled = bool(enabled)
+            self.sensitivity = self._clamp(float(sensitivity), 0.25, 4.0)
+            self.deadzone_degrees = self._clamp(
+                float(deadzone_degrees), 0.0, 15.0
+            )
+            self.center_gravity = center
+            self._set_steering_axis()
+            self._angle_radians = None
+            self._last_host_time = None
+            self._last_sensor_timestamp = None
+            self._last_accel_g = None
+            self._last_accel_magnitude = 0.0
+            self._sample_rate_hz = None
+
     def set_factory_calibration(self, report: bytes) -> None:
         calibration = DualSenseFactoryCalibration.from_feature_report(report)
         if calibration is not None:

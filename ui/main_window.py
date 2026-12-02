@@ -741,6 +741,7 @@ class MainWindow(QMainWindow):
             self.controllers_page.set_vibration_enabled(
                 self.settings.get_vibration_enabled()
             )
+            self.controllers_page.refresh_controller_settings()
         except Exception:
             logger.exception(
                 "Could not fully refresh controller UI after settings reset"
