@@ -16,6 +16,10 @@ on:
       - "mobile_app/**"
       - ".github/workflows/flutter-mobile.yml"
 
+concurrency:
+  group: flutter-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
