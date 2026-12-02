@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_theme.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_action_service.dart';
 
@@ -514,16 +515,19 @@ class _RemoteViewState extends State<RemoteView> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-      children: [
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentMaxWidth),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
+          children: [
         const _Eyebrow('DESKTOP TOOLS'),
         const SizedBox(height: 5),
         const Text('PC Remote', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
         const SizedBox(height: 5),
         const Text(
           'Send commands to your connected Windows PC.',
-          style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+          style: TextStyle(color: AppTheme.muted, fontSize: 12),
         ),
         const SizedBox(height: 16),
         _RemoteCard(
@@ -531,7 +535,7 @@ class _RemoteViewState extends State<RemoteView> {
           subtitle: 'Desktop identity and permission status.',
           child: Row(
             children: [
-              const Icon(Icons.computer_rounded, color: Color(0xFF8FB1FF), size: 24),
+              const Icon(Icons.computer_rounded, color: AppTheme.primary, size: 24),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -539,7 +543,7 @@ class _RemoteViewState extends State<RemoteView> {
                   children: [
                     Text(_pcName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                     const SizedBox(height: 3),
-                    Text(_operatingSystem, style: const TextStyle(color: Color(0xFF879AB5), fontSize: 10)),
+                    Text(_operatingSystem, style: const TextStyle(color: AppTheme.muted, fontSize: 10)),
                   ],
                 ),
               ),
@@ -593,7 +597,7 @@ class _RemoteViewState extends State<RemoteView> {
                       : 'Each keystroke is sent as you type; no Send text button.',
                   style: const TextStyle(fontSize: 10),
                 ),
-                activeThumbColor: const Color(0xFF6B96FF),
+                activeThumbColor: AppTheme.primary,
               ),
               TextField(
                 controller: _textController,
@@ -620,17 +624,17 @@ class _RemoteViewState extends State<RemoteView> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF35D07F).withValues(alpha: .09),
+                    color: AppTheme.success.withValues(alpha: .09),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: const Color(0xFF35D07F).withValues(alpha: .3),
+                      color: AppTheme.success.withValues(alpha: .3),
                     ),
                   ),
                   child: const Row(
                     children: [
                       Icon(
                         Icons.bolt_rounded,
-                        color: Color(0xFF35D07F),
+                        color: AppTheme.success,
                         size: 17,
                       ),
                       SizedBox(width: 8),
@@ -638,7 +642,7 @@ class _RemoteViewState extends State<RemoteView> {
                         child: Text(
                           'LIVE · No manual send required',
                           style: TextStyle(
-                            color: Color(0xFF8FE5B5),
+                            color: AppTheme.success,
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
@@ -857,7 +861,9 @@ class _RemoteViewState extends State<RemoteView> {
         ),
         const SizedBox(height: 12),
         const _Notice('Controls are enabled only when the matching permission is granted in the VPadConnect desktop app.'),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -907,16 +913,17 @@ class _ModifierButtonState extends State<_ModifierButton> {
         onPointerCancel: _up,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
+          constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
           decoration: BoxDecoration(
-            color: _pressed ? const Color(0xFF355A86) : const Color(0xFF182840),
+            color: _pressed ? AppTheme.primary.withValues(alpha: .28) : AppTheme.elevated,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _pressed ? const Color(0xFF8FB5FF) : const Color(0xFF344B68)),
+            border: Border.all(color: _pressed ? AppTheme.primary : AppTheme.outline),
           ),
           child: Text(
             widget.label,
             style: TextStyle(
-              color: _pressed ? Colors.white : const Color(0xFFCAD8EA),
+              color: AppTheme.text,
               fontSize: 10,
               fontWeight: FontWeight.w900,
             ),
@@ -942,9 +949,9 @@ class _RemoteCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
-          color: const Color(0xFF101A2A),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0xFF293B56)),
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          border: Border.all(color: AppTheme.outline),
         ),
         child: Opacity(
           opacity: enabled ? 1 : .48,
@@ -953,7 +960,7 @@ class _RemoteCard extends StatelessWidget {
             children: [
               Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
               const SizedBox(height: 3),
-              Text(subtitle, style: const TextStyle(color: Color(0xFF879AB5), fontSize: 10)),
+              Text(subtitle, style: const TextStyle(color: AppTheme.muted, fontSize: 10)),
               const SizedBox(height: 13),
               child,
             ],
@@ -983,10 +990,10 @@ class _ActionButton extends StatelessWidget {
         icon: Icon(icon, size: 16),
         label: Text(label, style: const TextStyle(fontSize: 10)),
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 42),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          foregroundColor: danger ? const Color(0xFFFF929C) : const Color(0xFFD1DEF0),
-          side: BorderSide(color: danger ? const Color(0xFF713847) : const Color(0xFF354B69)),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          foregroundColor: danger ? AppTheme.danger : AppTheme.text,
+          side: BorderSide(color: danger ? AppTheme.danger.withValues(alpha: .45) : AppTheme.outline),
         ),
       );
 }
@@ -998,7 +1005,7 @@ class _Eyebrow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
         label,
-        style: const TextStyle(color: Color(0xFF66BFC5), fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.8),
+        style: const TextStyle(color: AppTheme.cyan, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.8),
       );
 }
 
@@ -1009,7 +1016,7 @@ class _Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = warning ? const Color(0xFFE8B46C) : const Color(0xFF8AB0FF);
+    final color = warning ? AppTheme.warning : AppTheme.primary;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1022,7 +1029,7 @@ class _Notice extends StatelessWidget {
         children: [
           Icon(warning ? Icons.info_outline_rounded : Icons.shield_outlined, color: color, size: 17),
           const SizedBox(width: 9),
-          Expanded(child: Text(text, style: const TextStyle(color: Color(0xFFB5C4D9), fontSize: 10, height: 1.45))),
+          Expanded(child: Text(text, style: const TextStyle(color: AppTheme.muted, fontSize: 11, height: 1.45))),
         ],
       ),
     );
