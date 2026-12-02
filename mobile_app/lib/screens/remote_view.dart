@@ -362,18 +362,28 @@ class _RemoteViewState extends State<RemoteView> {
         ? value.selection
         : TextSelection.collapsed(offset: text.length);
     final offset = selection.extentOffset;
-    int nextOffset;
+    if (text.isEmpty) {
+      _enqueueLiveAction('keyboard_key', {'key': key});
+      return;
+    }
 
+    int nextOffset;
     if (!selection.isCollapsed) {
       nextOffset = key == 'LEFT' || key == 'HOME'
           ? selection.start
           : selection.end;
     } else if (key == 'LEFT') {
-      if (offset <= 0) return;
+      if (offset <= 0) {
+        _enqueueLiveAction('keyboard_key', {'key': key});
+        return;
+      }
       final rune = text.substring(0, offset).runes.last;
       nextOffset = offset - (rune > 0xFFFF ? 2 : 1);
     } else if (key == 'RIGHT') {
-      if (offset >= text.length) return;
+      if (offset >= text.length) {
+        _enqueueLiveAction('keyboard_key', {'key': key});
+        return;
+      }
       final rune = text.substring(offset).runes.first;
       nextOffset = offset + (rune > 0xFFFF ? 2 : 1);
     } else if (key == 'HOME') {
@@ -383,6 +393,10 @@ class _RemoteViewState extends State<RemoteView> {
       nextOffset = lineEnd < 0 ? text.length : lineEnd;
     }
 
+    if (nextOffset == offset) {
+      _enqueueLiveAction('keyboard_key', {'key': key});
+      return;
+    }
     _textController.selection = TextSelection.collapsed(offset: nextOffset);
   }
 
