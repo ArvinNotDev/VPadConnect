@@ -20,6 +20,7 @@ class _RemoteViewState extends State<RemoteView> {
   final Set<String> _capabilities = {};
   String? _lastClearedText;
   bool _liveTyping = false;
+  bool _sendingText = false;
   String _liveMirroredText = '';
   int _liveRemoteCaretOffset = 0;
   Future<void> _liveActionQueue = Future<void>.value();
@@ -115,15 +116,25 @@ class _RemoteViewState extends State<RemoteView> {
 
   Future<void> _sendBufferedText() async {
     final text = _textController.text;
-    if (text.isEmpty || !_allowed('keyboard') || _loading) return;
+    if (text.isEmpty ||
+        !_allowed('keyboard') ||
+        _loading ||
+        _sendingText) {
+      return;
+    }
 
-    await _run('keyboard_text', {'text': text});
-    if (!mounted || _error != null) return;
+    setState(() => _sendingText = true);
+    try {
+      await _run('keyboard_text', {'text': text});
+      if (!mounted || _error != null) return;
 
-    setState(() {
-      _lastClearedText = text;
-      _textController.clear();
-    });
+      setState(() {
+        _lastClearedText = text;
+        _textController.clear();
+      });
+    } finally {
+      if (mounted) setState(() => _sendingText = false);
+    }
   }
 
   void _restoreLastText() {
@@ -141,7 +152,7 @@ class _RemoteViewState extends State<RemoteView> {
   }
 
   Future<void> _setLiveTyping(bool enabled) async {
-    if (enabled == _liveTyping) return;
+    if (enabled == _liveTyping || _sendingText) return;
 
     // Do not silently discard a draft when switching modes. Send it first,
     // then continue with key-by-key input from a clean live buffer.
@@ -334,8 +345,64 @@ class _RemoteViewState extends State<RemoteView> {
       _deleteLiveText(forward: false);
     } else if (key == 'DELETE') {
       _deleteLiveText(forward: true);
+    } else if (key == 'LEFT' ||
+        key == 'RIGHT' ||
+        key == 'HOME' ||
+        key == 'END') {
+      _moveLiveCursor(key);
     } else {
       _enqueueLiveAction('keyboard_key', {'key': key});
+    }
+  }
+
+  void _moveLiveCursor(String key) {
+    final value = _textController.value;
+    final text = value.text;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: text.length);
+    final offset = selection.extentOffset;
+    int nextOffset;
+
+    if (!selection.isCollapsed) {
+      nextOffset = key == 'LEFT' || key == 'HOME'
+          ? selection.start
+          : selection.end;
+    } else if (key == 'LEFT') {
+      if (offset <= 0) return;
+      final rune = text.substring(0, offset).runes.last;
+      nextOffset = offset - (rune > 0xFFFF ? 2 : 1);
+    } else if (key == 'RIGHT') {
+      if (offset >= text.length) return;
+      final rune = text.substring(offset).runes.first;
+      nextOffset = offset + (rune > 0xFFFF ? 2 : 1);
+    } else if (key == 'HOME') {
+      nextOffset = offset == 0 ? 0 : text.lastIndexOf('\n', offset - 1) + 1;
+    } else {
+      final lineEnd = text.indexOf('\n', offset);
+      nextOffset = lineEnd < 0 ? text.length : lineEnd;
+    }
+
+    _textController.selection = TextSelection.collapsed(offset: nextOffset);
+  }
+
+  void _sendKeyboardModifier(String key, bool pressed) {
+    final payload = {'key': key, 'pressed': pressed};
+    if (_liveTyping) {
+      _enqueueLiveAction('keyboard_modifier', payload);
+    } else {
+      _run('keyboard_modifier', payload);
+    }
+  }
+
+  void _sendKeyboardShortcut() {
+    final shortcut = _selectedShortcut;
+    if (shortcut == null) return;
+    final payload = {'shortcut': shortcut};
+    if (_liveTyping) {
+      _enqueueLiveAction('keyboard_shortcut', payload);
+    } else {
+      _run('keyboard_shortcut', payload);
     }
   }
 
@@ -500,7 +567,7 @@ class _RemoteViewState extends State<RemoteView> {
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 value: _liveTyping,
-                onChanged: _loading || !_allowed('keyboard')
+                onChanged: _loading || !_allowed('keyboard') || _sendingText
                     ? null
                     : _setLiveTyping,
                 title: const Text(
@@ -574,11 +641,18 @@ class _RemoteViewState extends State<RemoteView> {
                       child: FilledButton.icon(
                         onPressed: !_allowed('keyboard') ||
                                 _loading ||
+                                _sendingText ||
                                 _textController.text.isEmpty
                             ? null
                             : _sendBufferedText,
-                        icon: const Icon(Icons.send_rounded),
-                        label: const Text('Send text'),
+                        icon: _sendingText
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        label: Text(_sendingText ? 'Sending…' : 'Send text'),
                       ),
                     ),
                     if (_lastClearedText != null &&
@@ -617,10 +691,10 @@ class _RemoteViewState extends State<RemoteView> {
                 spacing: 7,
                 runSpacing: 7,
                 children: [
-                  _ModifierButton(label: 'CTRL', keyName: 'CTRL', onChanged: (pressed) => _run('keyboard_modifier', {'key': 'CTRL', 'pressed': pressed})),
-                  _ModifierButton(label: 'SHIFT', keyName: 'SHIFT', onChanged: (pressed) => _run('keyboard_modifier', {'key': 'SHIFT', 'pressed': pressed})),
-                  _ModifierButton(label: 'ALT', keyName: 'ALT', onChanged: (pressed) => _run('keyboard_modifier', {'key': 'ALT', 'pressed': pressed})),
-                  _ModifierButton(label: 'WIN', keyName: 'WIN', onChanged: (pressed) => _run('keyboard_modifier', {'key': 'WIN', 'pressed': pressed})),
+                  _ModifierButton(label: 'CTRL', keyName: 'CTRL', onChanged: (pressed) => _sendKeyboardModifier('CTRL', pressed)),
+                  _ModifierButton(label: 'SHIFT', keyName: 'SHIFT', onChanged: (pressed) => _sendKeyboardModifier('SHIFT', pressed)),
+                  _ModifierButton(label: 'ALT', keyName: 'ALT', onChanged: (pressed) => _sendKeyboardModifier('ALT', pressed)),
+                  _ModifierButton(label: 'WIN', keyName: 'WIN', onChanged: (pressed) => _sendKeyboardModifier('WIN', pressed)),
                 ],
               ),
               const SizedBox(height: 12),
@@ -649,7 +723,7 @@ class _RemoteViewState extends State<RemoteView> {
                   FilledButton(
                     onPressed: !_allowed('keyboard') || _loading || _selectedShortcut == null
                         ? null
-                        : () => _run('keyboard_shortcut', {'shortcut': _selectedShortcut}),
+                        : _sendKeyboardShortcut,
                     child: const Text('Run'),
                   ),
                 ],
