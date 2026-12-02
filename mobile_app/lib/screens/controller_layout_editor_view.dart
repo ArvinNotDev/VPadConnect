@@ -1410,8 +1410,9 @@ class _ControllerLayoutEditorViewState
                           excludeFromSemantics: true,
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            if (_selectedControl != null)
+                            if (_selectedControl != null) {
                               setState(() => _selectedControl = null);
+                            }
                           },
                         ),
                       if (layout.controls.isEmpty && editing)
