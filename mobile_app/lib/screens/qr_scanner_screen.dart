@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../core/theme/app_theme.dart';
+
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
 
@@ -48,9 +50,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppTheme.background,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: AppTheme.background,
         title: const Text('Scan VPadConnect QR'),
         actions: [
           IconButton(
@@ -78,7 +80,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                 width: 264,
                 height: 264,
                 decoration: BoxDecoration(
-                  border: Border.all(color: const Color(0xFF65DAD4), width: 2.5),
+                  border: Border.all(color: AppTheme.cyan, width: 2.5),
                   borderRadius: BorderRadius.circular(28),
                 ),
               ),
@@ -91,14 +93,14 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               decoration: BoxDecoration(
-                color: const Color(0xE6101A2A),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFF344B6A)),
+                color: AppTheme.surface.withValues(alpha: .92),
+                borderRadius: BorderRadius.circular(AppTheme.controlRadius),
+                border: Border.all(color: AppTheme.outline),
               ),
               child: const Text(
                 'Point your camera at the QR code shown in the desktop Web Companion page.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, height: 1.4),
+                style: TextStyle(color: AppTheme.text, height: 1.4),
               ),
             ),
           ),
