@@ -32,7 +32,6 @@ from ui.pages.settings import SettingsPage
 from ui.pages.web_remote import WebRemotePage
 from ui.pages.hotkey import HotkeyPage
 from ui.pages.profiles import ProfilesPage
-from ui.pages.controller_editor import ControllerLayoutEditorDialog
 from core.settings import SettingsManager
 from core.profile_manager import ProfileManager
 
@@ -332,9 +331,6 @@ class MainWindow(QMainWindow):
 
         self.settings_page = SettingsPage(
             self.theme_manager, self.settings, self.profile_manager
-        )
-        self.settings_page.controller_layout_editor_requested.connect(
-            self._open_controller_layout_editor
         )
         self.controller_emulation_page.raw_hid_report.connect(
             self.settings_page.append_raw_hid_report
@@ -731,13 +727,6 @@ class MainWindow(QMainWindow):
             self._apply_native_window_chrome()
         except Exception:
             pass
-
-    def _open_controller_layout_editor(self) -> None:
-        dialog = ControllerLayoutEditorDialog(
-            server=self.web_remote_page.web_server,
-            parent=self,
-        )
-        dialog.exec()
 
     def _refresh_profile_selector(self) -> None:
         """Update the active profile chip and its available-profile menu."""

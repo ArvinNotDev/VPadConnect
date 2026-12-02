@@ -89,7 +89,6 @@ def _numeric_stepper(control: QAbstractSpinBox) -> QHBoxLayout:
 class SettingsPage(QWidget):
     vibration_enabled_changed = Signal(bool)
     raw_hid_monitor_state_changed = Signal(bool)
-    controller_layout_editor_requested = Signal()
 
     def __init__(self, theme_manager, settings: object, profile_manager=None):
         super().__init__()
@@ -200,10 +199,6 @@ class SettingsPage(QWidget):
             "Start the secure Web Companion server whenever VPadConnect launches."
         )
         device_form.addRow(self.chk_auto_start_server)
-
-        self.btn_layout_editor = QPushButton("Open Visual Controller Editor")
-        self.btn_layout_editor.clicked.connect(self.controller_layout_editor_requested.emit)
-        device_form.addRow("Virtual touch controls", self.btn_layout_editor)
 
         self.chk_dpad_mouse = QCheckBox("D-Pad as mouse")
         device_form.addRow(self.chk_dpad_mouse)
