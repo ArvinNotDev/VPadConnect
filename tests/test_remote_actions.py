@@ -120,3 +120,39 @@ def test_device_permission_store_rejects_invalid_identity(tmp_path, monkeypatch)
     with pytest.raises(ValueError):
         save_device_remote_permissions("invalid", {"keyboard": False}, path)
 
+def test_multiline_keyboard_text_uses_paste_and_restores_clipboard(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import core.remote_actions as remote_actions
+
+    clipboard = {"value": "pre-existing clipboard"}
+    fake_clipboard = SimpleNamespace(
+        paste=lambda: clipboard["value"],
+        copy=lambda value: clipboard.__setitem__("value", value),
+    )
+    calls = []
+    monkeypatch.setitem(sys.modules, "pyperclip", fake_clipboard)
+    monkeypatch.setattr(
+        remote_actions, "_keyboard_call",
+        lambda method, value: calls.append((method, value)),
+    )
+    monkeypatch.setattr(remote_actions.time, "sleep", lambda _seconds: None)
+
+    remote_actions._write_keyboard_text("first line\\nsecond line")
+
+    assert calls == [("send", "ctrl+v")]
+    assert clipboard["value"] == "pre-existing clipboard"
+
+
+def test_single_line_keyboard_text_keeps_direct_typing(monkeypatch):
+    import core.remote_actions as remote_actions
+
+    calls = []
+    monkeypatch.setattr(
+        remote_actions, "_keyboard_call",
+        lambda method, value: calls.append((method, value)),
+    )
+
+    remote_actions._write_keyboard_text("hello")
+
+    assert calls == [("write", "hello")]
