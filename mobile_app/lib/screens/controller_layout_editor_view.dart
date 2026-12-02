@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_theme.dart';
 import '../models/controller_layout.dart';
 import '../services/remote_input_service.dart';
 
@@ -408,7 +409,7 @@ class _ControllerLayoutEditorViewState
     final saved = await showModalBottomSheet<ControllerControl>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF101A2A),
+      backgroundColor: AppTheme.surface,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, sheetSetState) => Padding(
           padding: EdgeInsets.fromLTRB(
@@ -723,7 +724,7 @@ class _ControllerLayoutEditorViewState
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     return Scaffold(
-      backgroundColor: const Color(0xFF080E18),
+      backgroundColor: AppTheme.background,
       appBar: AppBar(
         backgroundColor: const Color(0xFF080E18),
         leading: IconButton(
@@ -813,7 +814,7 @@ class _ControllerLayoutEditorViewState
                   vertical: 9,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF17334B),
+                  color: AppTheme.elevated,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
@@ -829,7 +830,7 @@ class _ControllerLayoutEditorViewState
                         'Live desktop preview · ${_desktopPreview!.name}',
                         style: const TextStyle(
                           fontSize: 11,
-                          color: Color(0xFFB5D8E3),
+                          color: AppTheme.muted,
                         ),
                       ),
                     ),
@@ -923,7 +924,7 @@ class _ControllerLayoutEditorViewState
                       child: Text(
                         'Selected control',
                         style: TextStyle(
-                          color: Color(0xFF91A4BD),
+                          color: AppTheme.muted,
                           fontSize: 11,
                         ),
                       ),
@@ -1016,9 +1017,9 @@ class _ControllerLayoutEditorViewState
             size: size,
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xFF0D1725),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: const Color(0xFF30435D)),
+                color: AppTheme.navigation,
+                borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                border: Border.all(color: AppTheme.outline),
               ),
               clipBehavior: Clip.hardEdge,
               child: Stack(
@@ -1083,8 +1084,8 @@ class _ControllerLayoutEditorViewState
             ),
             border: Border.all(
               color: selected
-                  ? const Color(0xFF68DBD0)
-                  : const Color(0x667D98B8),
+                  ? AppTheme.cyan
+                  : AppTheme.outline.withValues(alpha: .55),
               width: selected ? 2 : 1,
             ),
           ),
@@ -1104,7 +1105,7 @@ class _ControllerLayoutEditorViewState
                       height: 24,
                       alignment: Alignment.center,
                       decoration: const BoxDecoration(
-                        color: Color(0xFF68DBD0),
+                        color: AppTheme.cyan,
                         borderRadius: BorderRadius.only(
                           topLeft: Radius.circular(12),
                         ),
@@ -1112,7 +1113,7 @@ class _ControllerLayoutEditorViewState
                       child: const Icon(
                         Icons.open_in_full_rounded,
                         size: 12,
-                        color: Color(0xFF07121D),
+                        color: AppTheme.background,
                       ),
                     ),
                   ),
