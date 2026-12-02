@@ -26,6 +26,7 @@ class _TouchpadViewState extends State<TouchpadView>
       FlutterSecureStorage();
   static const String _tapRecognitionDelayStorageKey =
       'touchpad.tapRecognitionDelayMs';
+  static const String _reverseScrollStorageKey = 'touchpad.reverseScroll';
 
   final Map<int, _TouchPoint> _active = {};
   final List<_TouchPoint> _gesturePoints = [];
@@ -68,6 +69,33 @@ class _TouchpadViewState extends State<TouchpadView>
     WidgetsBinding.instance.addObserver(this);
     _refreshDisplayRotation();
     _loadTapRecognitionDelay();
+    _loadReverseScroll();
+  }
+
+  Future<void> _loadReverseScroll() async {
+    try {
+      final stored = await _settingsStorage.read(
+        key: _reverseScrollStorageKey,
+      );
+      if (!mounted || stored == null) return;
+      final enabled = stored == 'true';
+      if (enabled != _reverseScroll) {
+        setState(() => _reverseScroll = enabled);
+      }
+    } catch (_) {
+      // Keep the default direction if secure storage is unavailable.
+    }
+  }
+
+  Future<void> _persistReverseScroll(bool enabled) async {
+    try {
+      await _settingsStorage.write(
+        key: _reverseScrollStorageKey,
+        value: enabled.toString(),
+      );
+    } catch (_) {
+      // The in-memory setting remains usable when storage is unavailable.
+    }
   }
 
   Future<void> _loadTapRecognitionDelay() async {
@@ -856,7 +884,10 @@ class _TouchpadViewState extends State<TouchpadView>
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   value: _reverseScroll,
-                  onChanged: (value) => setState(() => _reverseScroll = value),
+                  onChanged: (value) {
+                    setState(() => _reverseScroll = value);
+                    unawaited(_persistReverseScroll(value));
+                  },
                   title: const Text(
                     'Reverse scrolling',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
