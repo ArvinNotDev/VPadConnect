@@ -99,7 +99,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Tap recognition delay'),
       280,
-      scrollable: find.byType(ListView),
+      scrollable: find.byType(Scrollable),
     );
     await tester.pumpAndSettle();
     expect(find.text('Tap recognition delay'), findsOneWidget);
