@@ -163,7 +163,7 @@ class _PairingScreenState extends State<PairingScreen> {
     final accepted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF101A2A),
+      backgroundColor: AppTheme.surface,
       builder: (sheetContext) {
         return Padding(
           padding: EdgeInsets.fromLTRB(
@@ -275,7 +275,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   formatFingerprint(fingerprint),
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    color: Color(0xFF54D6D0),
+                    color: AppTheme.cyan,
                     fontWeight: FontWeight.w700,
                     height: 1.8,
                   ),
@@ -471,7 +471,7 @@ class _PairingScreenState extends State<PairingScreen> {
                           onPressed: _busy ? null : () => _forget(device),
                           icon: const Icon(
                             Icons.delete_outline_rounded,
-                            color: Color(0xFFFF929C),
+                            color: AppTheme.danger,
                           ),
                         ),
                       ),
@@ -557,14 +557,14 @@ class _PairingScreenState extends State<PairingScreen> {
                       children: [
                         const Icon(
                           Icons.error_outline_rounded,
-                          color: Color(0xFFFF8791),
+                          color: AppTheme.danger,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             _error!,
                             style: const TextStyle(
-                              color: Color(0xFFFFC2C7),
+                              color: AppTheme.danger,
                               height: 1.4,
                             ),
                           ),
@@ -579,7 +579,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   children: [
                     Icon(
                       Icons.shield_outlined,
-                      color: Color(0xFF54D6D0),
+                      color: AppTheme.cyan,
                       size: 19,
                     ),
                     SizedBox(width: 10),
@@ -587,7 +587,7 @@ class _PairingScreenState extends State<PairingScreen> {
                       child: Text(
                         'Local connection · HTTPS certificate verification · No account required',
                         style: TextStyle(
-                          color: Color(0xFF778AA6),
+                          color: AppTheme.subtle,
                           fontSize: 11,
                           height: 1.5,
                         ),
@@ -623,9 +623,9 @@ class _ConnectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final border = primary ? const Color(0xFF557AC6) : const Color(0xFF293B56);
+    final border = primary ? AppTheme.primary : AppTheme.outline;
     return Material(
-      color: primary ? const Color(0xFF172947) : const Color(0xFF101A2A),
+      color: primary ? AppTheme.elevated : AppTheme.surface,
       borderRadius: BorderRadius.circular(AppTheme.cardRadius),
       child: InkWell(
         onTap: onTap,
@@ -643,15 +643,15 @@ class _ConnectionCard extends StatelessWidget {
                 height: 46,
                 decoration: BoxDecoration(
                   color: primary
-                      ? const Color(0xFF6B96FF).withValues(alpha: 0.16)
-                      : const Color(0xFF22334D),
+                      ? AppTheme.primary.withValues(alpha: 0.16)
+                      : AppTheme.elevated,
                   borderRadius: BorderRadius.circular(15),
                 ),
                 child: Icon(
                   icon,
                   color: primary
-                      ? const Color(0xFF9AB7FF)
-                      : const Color(0xFFB6C6DE),
+                      ? AppTheme.primary
+                      : AppTheme.text,
                   size: 23,
                 ),
               ),
