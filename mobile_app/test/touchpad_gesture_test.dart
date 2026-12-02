@@ -96,6 +96,11 @@ void main() {
     tester,
   ) async {
     await mountSurface(tester);
+    await tester.scrollUntilVisible(
+      find.text('Tap recognition delay'),
+      280,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Tap recognition delay'), findsOneWidget);
     expect(find.text('450 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
