@@ -190,6 +190,12 @@ class Hotkey:
 
         return result
 
+    def clear_all_hotkeys(self) -> None:
+        """Clear and persist an empty custom hotkey mapping."""
+        self.keys.clear()
+        self._save_hotkeys()
+        self.update_hotkeys(force=True)
+
     # ------------------------------------------------------------------
     # Binary Translation / Validation
     # ------------------------------------------------------------------

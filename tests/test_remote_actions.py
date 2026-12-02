@@ -156,3 +156,25 @@ def test_single_line_keyboard_text_keeps_direct_typing(monkeypatch):
     remote_actions._write_keyboard_text("hello")
 
     assert calls == [("write", "hello")]
+
+
+
+def test_reset_remote_permissions_restores_defaults_and_removes_device_overrides(tmp_path):
+    import json
+    from core.remote_actions import (
+        reset_remote_permissions,
+        save_device_remote_permissions,
+        save_remote_permissions,
+    )
+
+    global_path = tmp_path / "remote_permissions.json"
+    device_path = tmp_path / "remote_device_permissions.json"
+    phone_id = "a" * 32
+    save_remote_permissions({"keyboard": False}, global_path)
+    save_device_remote_permissions(phone_id, {"power": False}, device_path)
+
+    reset_remote_permissions(global_path, device_path)
+
+    stored = json.loads(global_path.read_text(encoding="utf-8"))
+    assert all(stored[name] is True for name in DEFAULT_REMOTE_PERMISSIONS)
+    assert not device_path.exists()

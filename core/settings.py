@@ -9,6 +9,38 @@ from pathlib import Path
 from core.utils.paths import config_path, ensure_user_file
 
 
+FACTORY_DEFAULTS = {
+    "device": {
+        "poll_interval_ms": "1.0",
+        "auto_reconnect": "true",
+        "dpad_as_mouse": "true",
+        "left_stick_deadzone": "0.100000",
+        "right_stick_deadzone": "0.100000",
+        "right_stick_invert_x": "false",
+        "right_stick_invert_y": "false",
+        "left_stick_invert_x": "false",
+        "left_stick_invert_y": "false",
+        "invert_buttons": "false",
+        "mouse_mode": "false",
+        "mouse_sensitivity": "1.000000",
+        "mouse_deadzone": "0.100",
+        "vibration_enabled": "true",
+    },
+    "startup": {"auto_start_control_server": "false"},
+    "ui": {
+        "language": "eng",
+        "theme": "dark",
+        "reduced_motion": "false",
+    },
+    "developer": {
+        "debug": "false",
+        "raw_hid_debug": "false",
+        "log_to_file": "false",
+        "log_file_path": "logs/mapper.log",
+    },
+}
+
+
 class SettingsManager:
     POLL_INTERVAL_MIN_MS = 1.0
     POLL_INTERVAL_MAX_MS = 1000.0
@@ -35,36 +67,9 @@ class SettingsManager:
                     self.path = default_config
 
             if not self.path.exists():
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.config["device"] = {
-                    "poll_interval_ms": "1.0",
-                    "auto_reconnect": "true",
-                    "dpad_as_mouse": "true",
-                    "left_stick_deadzone": "0.000000",
-                    "right_stick_deadzone": "0.000000",
-                    "right_stick_invert_x": "false",
-                    "right_stick_invert_y": "false",
-                    "left_stick_invert_x": "false",
-                    "left_stick_invert_y": "true",
-                    "mouse_mode": "false",
-                    "mouse_sensitivity": "1.0",
-                    "mouse_deadzone": "0.10",
-                    "vibration_enabled": "true"
-                }
-                self.config["ui"] = {
-                    "language": "eng",
-                    "theme": "dark",
-                    "reduced_motion": "false",
-                }
-                self.config["developer"] = {
-                    "debug": "false",
-                    "raw_hid_debug": "false",
-                    "log_to_file": "false",
-                    "log_file_path": "logs/mapper.log"
-                }
-                self.save()
+                self.reset_to_factory_defaults()
 
-        self.config.read(self.path)
+        self.config.read(self.path, encoding="utf-8")
 
     # -------- device --------
     def get_poll_interval_ms(self) -> float:
@@ -493,6 +498,12 @@ class SettingsManager:
                 except OSError:
                     pass
 
+    def reset_to_factory_defaults(self) -> None:
+        """Restore every application preference and per-controller override."""
+        self.config.clear()
+        self.config.read_dict(FACTORY_DEFAULTS)
+        self.save()
+
     # -------- normalization (ensure all keys exist and sane) --------
     def normalize(self):
         """
@@ -553,6 +564,14 @@ class SettingsManager:
             self.set_vibration_enabled(self.get_vibration_enabled())
         except Exception:
             self.set_vibration_enabled(True)
+
+        # Startup defaults
+        if not self.config.has_section("startup"):
+            self.config.add_section("startup")
+        try:
+            self.set_auto_start_control_server(self.get_auto_start_control_server())
+        except Exception:
+            self.set_auto_start_control_server(False)
 
         # UI defaults
         if not self.config.has_section("ui"):

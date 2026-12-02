@@ -16,6 +16,9 @@ from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 from core.dev_logging import configure_developer_logging, resolve_log_path, clear_log_file as clear_developer_log_file
 from core import windows_startup
 from core import windows_firewall
+from core.controller_layouts import reset_controller_layouts
+from core.remote_actions import reset_remote_permissions
+from core.utils.paths import config_root, local_root
 
 
 class _WheelSafeSpinBox(QSpinBox):
@@ -89,13 +92,17 @@ def _numeric_stepper(control: QAbstractSpinBox) -> QHBoxLayout:
 class SettingsPage(QWidget):
     vibration_enabled_changed = Signal(bool)
     raw_hid_monitor_state_changed = Signal(bool)
+    full_reset_completed = Signal()
 
-    def __init__(self, theme_manager, settings: object, profile_manager=None):
+    def __init__(
+        self, theme_manager, settings: object, profile_manager=None, hotkey_manager=None
+    ):
         super().__init__()
         self.setObjectName("settingsPage")
         self.theme_manager = theme_manager
         self.settings = settings
         self.profile_manager = profile_manager
+        self.hotkey_manager = hotkey_manager
         self._raw_hid_terminal: RawHidTerminalDialog | None = None
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
@@ -126,6 +133,7 @@ class SettingsPage(QWidget):
         self.menu.addTab("Device")
         self.menu.addTab("UI")
         self.menu.addTab("Developer")
+        self.menu.addTab("Storage & Maintenance")
         self.menu.setMinimumHeight(36)
         root.addWidget(self.menu)
 
@@ -504,6 +512,93 @@ class SettingsPage(QWidget):
         self.pages.addWidget(self._make_scrollable_page(dev_page))
 
         # ==========================================================
+        # STORAGE & MAINTENANCE PAGE
+        # ==========================================================
+        storage_page = QWidget()
+        storage_layout = QVBoxLayout(storage_page)
+        storage_layout.setContentsMargins(0, 0, 0, 0)
+        storage_layout.setSpacing(12)
+
+        storage_header = QLabel("Storage & Maintenance")
+        storage_header.setObjectName("settings_page_heading")
+        storage_layout.addWidget(storage_header)
+
+        storage_description = QLabel(
+            "VPadConnect keeps user settings outside the installation folder, "
+            "so updates and reinstallations do not overwrite your preferences."
+        )
+        storage_description.setObjectName("settings_page_description")
+        storage_description.setWordWrap(True)
+        storage_layout.addWidget(storage_description)
+
+        locations_group = QGroupBox("AppData locations")
+        locations_form = QFormLayout()
+        locations_form.setLabelAlignment(Qt.AlignLeft)
+        locations_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        locations_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
+        locations_form.setHorizontalSpacing(18)
+        locations_form.setVerticalSpacing(12)
+
+        roaming_row = QHBoxLayout()
+        self.edit_roaming_path = QLineEdit(str(config_root()))
+        self.edit_roaming_path.setReadOnly(True)
+        self.edit_roaming_path.setObjectName("settings_storage_path")
+        self.edit_roaming_path.setToolTip(
+            "Roaming AppData: application preferences, profiles, hotkeys and shared layouts."
+        )
+        roaming_row.addWidget(self.edit_roaming_path, 1)
+        self.btn_open_roaming_folder = QPushButton("Open folder")
+        self.btn_open_roaming_folder.setObjectName("settings_secondary")
+        roaming_row.addWidget(self.btn_open_roaming_folder)
+        locations_form.addRow("Preferences, profiles, hotkeys & layouts", roaming_row)
+
+        local_row = QHBoxLayout()
+        self.edit_local_path = QLineEdit(str(local_root()))
+        self.edit_local_path.setReadOnly(True)
+        self.edit_local_path.setObjectName("settings_storage_path")
+        self.edit_local_path.setToolTip(
+            "Local AppData: machine-local runtime data, logs and pairing/security identity."
+        )
+        local_row.addWidget(self.edit_local_path, 1)
+        self.btn_open_local_folder = QPushButton("Open folder")
+        self.btn_open_local_folder.setObjectName("settings_secondary")
+        local_row.addWidget(self.btn_open_local_folder)
+        locations_form.addRow("Runtime data, logs & security", local_row)
+
+        locations_group.setLayout(locations_form)
+        storage_layout.addWidget(locations_group)
+
+        reset_group = QGroupBox("Factory reset")
+        reset_layout = QVBoxLayout(reset_group)
+        reset_layout.setSpacing(10)
+        reset_description = QLabel(
+            "Restores device, interface and developer preferences, and removes "
+            "per-controller touchpad, gyro, lightbar and layout overrides. It also "
+            "clears custom hotkeys, shared controller layouts and remote-action "
+            "permission overrides, and turns off VPadConnect's Windows startup and "
+            "LAN discovery integrations.\n\n"
+            "Saved profiles, paired browser/mobile devices, TLS identity and existing "
+            "log files are preserved."
+        )
+        reset_description.setWordWrap(True)
+        reset_layout.addWidget(reset_description)
+
+        reset_button_row = QHBoxLayout()
+        reset_button_row.addStretch(1)
+        self.btn_full_reset = QPushButton("Full Reset Settings")
+        self.btn_full_reset.setObjectName("settings_danger")
+        self.btn_full_reset.setMinimumWidth(190)
+        self.btn_full_reset.setMinimumHeight(38)
+        reset_button_row.addWidget(self.btn_full_reset)
+        reset_layout.addLayout(reset_button_row)
+        storage_layout.addWidget(reset_group)
+        storage_layout.addStretch(1)
+
+        self.pages.addWidget(self._make_scrollable_page(storage_page))
+
+        # ==========================================================
         # SHARED BOTTOM BAR – Save to Profile
         # ==========================================================
         separator = QFrame()
@@ -728,6 +823,13 @@ class SettingsPage(QWidget):
         self.btn_open_log.clicked.connect(self._open_log_file)
         self.btn_open_log_folder.clicked.connect(self._open_log_folder)
         self.btn_clear_log.clicked.connect(self._clear_log_file)
+        self.btn_open_roaming_folder.clicked.connect(
+            lambda: self._open_storage_folder(config_root())
+        )
+        self.btn_open_local_folder.clicked.connect(
+            lambda: self._open_storage_folder(local_root())
+        )
+        self.btn_full_reset.clicked.connect(self._full_reset_settings)
         self._apply_reduced_motion()
         initial_log_path = configure_developer_logging(self.settings)
         self._refresh_logging_status(initial_log_path)
@@ -776,6 +878,16 @@ class SettingsPage(QWidget):
             QLabel#settings_page_heading {{ font-size:19px; font-weight:750; padding:5px 0 2px; }}
             QLabel#settings_page_description {{ color:{muted}; font-size:11px; padding-bottom:3px; }}
             QLabel#settings_logging_status {{ color:{muted}; font-size:11px; padding:4px 0; }}
+            QLineEdit#settings_storage_path {{
+                min-height:34px; padding:5px 9px; border-radius:8px;
+                color:{muted}; background:rgba(120, 140, 170, 0.08);
+            }}
+            QPushButton#settings_danger {{
+                color:#ffffff; background:#b83f4d; border:1px solid #d45e6b;
+                border-radius:9px; padding:8px 15px; font-weight:750;
+            }}
+            QPushButton#settings_danger:hover {{ background:#ca4b5a; }}
+            QPushButton#settings_danger:pressed {{ background:#96313f; }}
         """)
         self._settings_theme = theme
         self.lbl_profile_status.setStyleSheet(
@@ -789,6 +901,110 @@ class SettingsPage(QWidget):
         if self._raw_hid_terminal is not None:
             self._raw_hid_terminal.apply_theme(theme)
 
+
+    def _open_storage_folder(self, path: Path) -> None:
+        """Open an AppData directory in the operating system's file manager."""
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            opened = QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(path.resolve()))
+            )
+            if not opened:
+                raise OSError("The system could not open this folder.")
+        except OSError as exc:
+            QMessageBox.warning(self, "Storage location", str(exc))
+
+    def _full_reset_settings(self) -> None:
+        """Restore application preferences while retaining profiles and pairing."""
+        language = self.settings.get_ui_language()
+        confirm_text = (
+            "This restores factory defaults for application and per-controller "
+            "settings, clears custom hotkeys, shared controller layouts and remote "
+            "permission overrides, and turns off VPadConnect's Windows startup and "
+            "LAN discovery integrations.\n\n"
+            "Saved profiles, paired browser/mobile devices, TLS identity and existing "
+            "log files will be kept.\n\n"
+            "Continue with the full reset?"
+        )
+        answer = QMessageBox.question(
+            self,
+            tr("Full Reset Settings", language),
+            tr(confirm_text, language),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        self._autosave_timer.stop()
+        try:
+            self.settings.reset_to_factory_defaults()
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                tr("Full Reset Failed", language),
+                f"{tr('Could not restore the settings file:', language)}\n{exc}",
+            )
+            return
+
+        issues = []
+        operations = (
+            ("custom hotkeys", self.hotkey_manager.clear_all_hotkeys
+             if self.hotkey_manager is not None else None),
+            ("shared controller layouts", reset_controller_layouts),
+            ("remote-action permissions", reset_remote_permissions),
+        )
+        for label, operation in operations:
+            if operation is None:
+                continue
+            try:
+                operation()
+            except Exception as exc:
+                issues.append(f"Could not reset {label}: {exc}")
+
+        if os.name == "nt":
+            try:
+                if windows_startup.is_enabled():
+                    windows_startup.set_enabled(False)
+            except OSError as exc:
+                issues.append(f"Could not disable Windows startup: {exc}")
+
+            try:
+                if windows_firewall.is_lan_discovery_enabled():
+                    windows_firewall.set_lan_discovery_enabled(False)
+            except windows_firewall.FirewallAccessCancelled:
+                issues.append(
+                    "The Windows Firewall change was cancelled; its discovery rule may remain enabled."
+                )
+            except windows_firewall.FirewallIntegrationError as exc:
+                issues.append(f"Could not disable the LAN discovery firewall rule: {exc}")
+
+        try:
+            self.reload_from_settings()
+            log_path = configure_developer_logging(self.settings)
+            self._refresh_logging_status(log_path)
+            self.lbl_autosave_status.setText("Factory defaults restored")
+        except Exception as exc:
+            issues.append(f"Could not fully refresh the settings interface: {exc}")
+
+        language = self.settings.get_ui_language()
+        self.full_reset_completed.emit()
+        if issues:
+            QMessageBox.warning(
+                self,
+                tr("Settings Reset with Warnings", language),
+                "Application preferences were reset, but some integrations need attention:\n\n"
+                + "\n".join(f"• {item}" for item in issues),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                tr("Settings Reset", language),
+                tr(
+                    "Application settings have been restored to factory defaults.",
+                    language,
+                ),
+            )
 
     # ==========================================================
     # PROFILE HELPERS

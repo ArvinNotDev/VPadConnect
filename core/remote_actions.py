@@ -190,6 +190,17 @@ def save_remote_permissions(permissions: dict[str, bool], path: str | Path = PER
                 pass
 
 
+def reset_remote_permissions(
+    path: str | Path = PERMISSION_FILE,
+    device_path: str | Path = DEVICE_PERMISSION_FILE,
+) -> None:
+    """Restore factory permissions and remove all per-device overrides."""
+    save_remote_permissions(DEFAULT_REMOTE_PERMISSIONS, path)
+    device_store = Path(device_path)
+    with _DEVICE_PERMISSION_LOCK:
+        device_store.unlink(missing_ok=True)
+
+
 def remote_capabilities(permissions: dict[str, bool] | None = None) -> dict[str, bool]:
     current = dict(DEFAULT_REMOTE_PERMISSIONS)
     if permissions:

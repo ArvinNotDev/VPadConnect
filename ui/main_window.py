@@ -330,7 +330,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(controllers_page)
 
         self.settings_page = SettingsPage(
-            self.theme_manager, self.settings, self.profile_manager
+            self.theme_manager, self.settings, self.profile_manager, self.hotkey
         )
         self.controller_emulation_page.raw_hid_report.connect(
             self.settings_page.append_raw_hid_report
@@ -344,6 +344,9 @@ class MainWindow(QMainWindow):
         )
         self.settings_page.vibration_enabled_changed.connect(
             self.controllers_page.set_vibration_enabled
+        )
+        self.settings_page.full_reset_completed.connect(
+            self._on_full_reset_completed
         )
 
         main_layout.addWidget(self.pages, 1)
@@ -728,8 +731,42 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _on_full_reset_completed(self) -> None:
+        """Refresh active UI/services after SettingsPage restores factory defaults."""
+        try:
+            self.hotkey.update_hotkeys(force=True)
+            self.hotkey_page.refresh_list()
+            self.profiles_page.refresh_list()
+            self.controller_emulation_page.reload_controller_layouts()
+            self.controllers_page.set_vibration_enabled(
+                self.settings.get_vibration_enabled()
+            )
+        except Exception:
+            logger.exception(
+                "Could not fully refresh controller UI after settings reset"
+            )
+
+        try:
+            server = getattr(self.web_remote_page, "web_server", None)
+            if server is not None:
+                server.reset_session_permissions()
+        except Exception:
+            logger.exception(
+                "Could not refresh active remote permissions after settings reset"
+            )
+
+        self.settings_page.reload_from_settings()
+        try:
+            self.theme_manager.apply_theme(self.settings.get_ui_theme())
+            self._apply_native_window_chrome()
+        except Exception:
+            logger.exception("Could not apply factory theme after settings reset")
+        self._apply_language()
+        self._refresh_profile_selector()
+        self._refresh_tray_menu()
+
     def _refresh_profile_selector(self) -> None:
-        """Update the active profile chip and its available-profile menu."""
+        """Update the active profile chip and its available-profile menu.""
         name = self.profile_manager.get_active_profile_name()
         try:
             language = self.settings.get_ui_language()

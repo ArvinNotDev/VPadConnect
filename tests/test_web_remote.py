@@ -970,3 +970,22 @@ def test_mobile_reconnect_reuses_existing_mapper_without_duplicate_controller(mo
     assert duplicate_mapper.gamepad_state["buttons"]["A"] == 1
     assert len(mappers) == 2
 
+
+
+
+def test_reset_session_permissions_restores_factory_defaults_for_live_sessions():
+    import threading
+    from core.web_remote import WebRemoteServer
+    from core.remote_actions import DEFAULT_REMOTE_PERMISSIONS
+
+    server = WebRemoteServer.__new__(WebRemoteServer)
+    server._lock = threading.RLock()
+    server._sessions = {
+        "active": {"permissions": {"keyboard": False}, "closed": False},
+        "closed": {"permissions": {"power": False}, "closed": True},
+    }
+
+    server.reset_session_permissions()
+
+    assert server._sessions["active"]["permissions"] == DEFAULT_REMOTE_PERMISSIONS
+    assert server._sessions["closed"]["permissions"] == {"power": False}

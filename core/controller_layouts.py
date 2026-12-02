@@ -186,6 +186,12 @@ def load_controller_layouts(path: str | Path | None = None) -> list[dict[str, An
     return [default_controller_layout()]
 
 
+def reset_controller_layouts(path: str | Path | None = None) -> None:
+    """Remove saved custom layouts so the built-in controller layout is used."""
+    target = Path(path) if path is not None else DEFAULT_LAYOUT_PATH
+    target.unlink(missing_ok=True)
+
+
 def save_controller_layouts(layouts: list[dict[str, Any]], path: str | Path | None = None) -> None:
     target = Path(path) if path is not None else DEFAULT_LAYOUT_PATH
     validated = [validate_controller_layout(item) for item in layouts]

@@ -72,3 +72,17 @@ def test_guide_button_is_supported_by_the_shared_mapping_schema():
     button["label"] = "GUIDE"
 
     assert validate_controller_layout(layout)["controls"][2]["action"] == "GUIDE"
+
+
+
+def test_reset_controller_layouts_removes_custom_layout_library(tmp_path):
+    from core.controller_layouts import reset_controller_layouts
+
+    path = tmp_path / "controller_layouts.json"
+    save_controller_layout(default_controller_layout("Custom layout"), path)
+    assert load_controller_layouts(path)[0]["name"] == "Custom layout"
+
+    reset_controller_layouts(path)
+
+    assert not path.exists()
+    assert load_controller_layouts(path)[0]["name"] == "My Controller"

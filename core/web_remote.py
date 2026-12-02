@@ -459,6 +459,13 @@ class WebRemoteServer:
                 for name, default in DEFAULT_REMOTE_PERMISSIONS.items()
             }
 
+    def reset_session_permissions(self) -> None:
+        """Apply factory remote-action permissions to every live session."""
+        with self._lock:
+            for session in self._sessions.values():
+                if not session.get("closed", False):
+                    session["permissions"] = dict(DEFAULT_REMOTE_PERMISSIONS)
+
     def set_session_permissions(
         self, session_id: str, permissions: dict[str, Any]
     ) -> bool:
