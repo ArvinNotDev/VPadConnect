@@ -138,7 +138,7 @@ def test_multiline_keyboard_text_uses_paste_and_restores_clipboard(monkeypatch):
     )
     monkeypatch.setattr(remote_actions.time, "sleep", lambda _seconds: None)
 
-    remote_actions._write_keyboard_text("first line\\nsecond line")
+    remote_actions._write_keyboard_text("first line\nsecond line")
 
     assert calls == [("send", "ctrl+v")]
     assert clipboard["value"] == "pre-existing clipboard"
