@@ -154,7 +154,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                 'Dock Mode fills the display, keeps it awake, and releases those resources when you exit.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: Color(0xFF788AA4),
+                  color: AppTheme.subtle,
                   fontSize: 11,
                   height: 1.45,
                 ),
@@ -236,7 +236,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                       onPressed: _leaveDock,
                       icon: const Icon(
                         Icons.close_rounded,
-                        color: Color(0xFFFFA0AA),
+                        color: AppTheme.danger,
                       ),
                     ),
                   ],
@@ -526,7 +526,7 @@ class _MetricCard extends StatelessWidget {
                   data.extra,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Color(0xFF7588A2), fontSize: 9),
+                  style: const TextStyle(color: AppTheme.subtle, fontSize: 9),
                 ),
               ],
             ],
