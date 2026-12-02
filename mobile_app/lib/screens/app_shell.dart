@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_theme.dart';
 import '../models/pairing_target.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_input_service.dart';
@@ -121,6 +122,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         session: widget.session,
         disconnecting: _disconnecting,
         onDisconnect: _disconnect,
+        onOpenTab: _selectTab,
       ),
     ];
 
@@ -234,12 +236,12 @@ class _ConnectionHeader extends StatelessWidget {
             height: 38,
             width: 38,
             decoration: BoxDecoration(
-              color: const Color(0xFF1A2B46),
+              color: AppTheme.elevated,
               borderRadius: BorderRadius.circular(13),
             ),
             child: const Icon(
               Icons.sports_esports_rounded,
-              color: Color(0xFF8FB1FF),
+              color: AppTheme.primary,
             ),
           ),
           const SizedBox(width: 11),
@@ -258,7 +260,7 @@ class _ConnectionHeader extends StatelessWidget {
                 SizedBox(height: 2),
                 Text(
                   'Mobile Companion',
-                  style: TextStyle(color: Color(0xFF8496B0), fontSize: 10),
+                  style: TextStyle(color: AppTheme.muted, fontSize: 10),
                 ),
               ],
             ),
@@ -302,123 +304,160 @@ class HomeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-      children: [
-        const _PageEyebrow('CONNECTED WORKSPACE'),
-        const SizedBox(height: 8),
-        const Text(
-          'Everything\nyou need to control.',
-          style: TextStyle(
-            fontSize: 31,
-            height: 1.1,
-            fontWeight: FontWeight.w900,
-            letterSpacing: -.8,
-          ),
-        ),
-        const SizedBox(height: 18),
-        _SurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.computer_rounded,
-                    color: Color(0xFF8FB1FF),
-                    size: 21,
-                  ),
-                  const SizedBox(width: 9),
-                  const Expanded(
-                    child: Text(
-                      'Connected PC',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  _StatePill(
-                    label: session.gamepadAvailable
-                        ? 'GAMEPAD READY'
-                        : 'LIMITED',
-                    positive: session.gamepadAvailable,
-                  ),
-                ],
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentMaxWidth),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 560;
+            final tools = <Widget>[
+              _ToolCard(
+                icon: Icons.sports_esports_rounded,
+                title: 'Gaming controller',
+                subtitle: 'Dual sticks, triggers and game presets',
+                accent: AppTheme.primary,
+                onTap: () => onOpenTab(1),
               ),
-              const SizedBox(height: 16),
-              Text(
-                session.pcName.isEmpty ? session.baseUri.host : session.pcName,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
+              _ToolCard(
+                icon: Icons.mouse_rounded,
+                title: 'Touchpad & Air Mouse',
+                subtitle: 'Control the pointer with touch or motion',
+                accent: AppTheme.cyan,
+                onTap: () => onOpenTab(2),
+              ),
+              _ToolCard(
+                icon: Icons.desktop_windows_rounded,
+                title: 'PC Remote',
+                subtitle: 'Keyboard, media, clipboard and desktop tools',
+                accent: const Color(0xFFBAA2FF),
+                onTap: () => onOpenTab(3),
+              ),
+              _ToolCard(
+                icon: Icons.dashboard_customize_rounded,
+                title: 'Controller layouts',
+                subtitle: 'Build and save a custom touch controller',
+                accent: AppTheme.success,
+                onTap: () => onOpenTab(5),
+              ),
+              _ToolCard(
+                icon: Icons.monitor_heart_rounded,
+                title: 'System Monitor',
+                subtitle: 'Live PC metrics and full-screen Dock Mode',
+                accent: AppTheme.warning,
+                onTap: () => onOpenTab(6),
+              ),
+            ];
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+              children: [
+                const _PageEyebrow('YOUR WORKSPACE'),
+                const SizedBox(height: 8),
+                const Text('Your PC,\nwithin reach.', style: AppTheme.pageTitle),
+                const SizedBox(height: 8),
+                const Text(
+                  'Gaming, touch controls and desktop tools in one place.',
+                  style: TextStyle(
+                    color: AppTheme.muted,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                'Paired phone: ${session.deviceName}',
-                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
-              ),
-              if (!session.gamepadAvailable) ...[
-                const SizedBox(height: 13),
+                const SizedBox(height: 20),
+                _SurfaceCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: .13),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.computer_rounded,
+                              color: AppTheme.primary,
+                              size: 21,
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          const Expanded(
+                            child: Text(
+                              'Connected PC',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          _StatePill(
+                            label: session.gamepadAvailable ? 'READY' : 'LIMITED',
+                            positive: session.gamepadAvailable,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 15),
+                      Text(
+                        session.pcName.isEmpty
+                            ? session.baseUri.host
+                            : session.pcName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppTheme.text,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Paired phone · ${session.deviceName}',
+                        style: const TextStyle(
+                          color: AppTheme.muted,
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (!session.gamepadAvailable) ...[
+                        const SizedBox(height: 13),
+                        const _InfoBanner(
+                          icon: Icons.info_outline_rounded,
+                          text:
+                              'ViGEmBus is unavailable on this PC. Touchpad and PC Remote are still available.',
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const _SectionHeading(
+                  title: 'TOOLS',
+                  subtitle: 'Choose a control surface to continue.',
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final tool in tools)
+                      SizedBox(
+                        width: wide
+                            ? (constraints.maxWidth - 10) / 2
+                            : constraints.maxWidth,
+                        child: tool,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 22),
                 const _InfoBanner(
-                  icon: Icons.info_outline_rounded,
+                  icon: Icons.shield_outlined,
                   text:
-                      'ViGEmBus is unavailable on this PC. Touchpad and PC Remote can still be used.',
+                      'This device is paired over HTTPS with a verified desktop certificate. Use trusted local networks.',
                 ),
               ],
-            ],
-          ),
+            );
+          },
         ),
-        const SizedBox(height: 22),
-        const _SectionHeading(
-          title: 'YOUR TOOLS',
-          subtitle: 'Choose how you want to use your phone.',
-        ),
-        const SizedBox(height: 12),
-        _ToolCard(
-          icon: Icons.sports_esports_rounded,
-          title: 'Gaming controller',
-          subtitle: 'Dual sticks, triggers and game presets',
-          accent: const Color(0xFF769CFF),
-          onTap: () => onOpenTab(1),
-        ),
-        const SizedBox(height: 10),
-        _ToolCard(
-          icon: Icons.mouse_rounded,
-          title: 'Touchpad & Air Mouse',
-          subtitle: 'Control the pointer with touch or motion',
-          accent: const Color(0xFF56D4C5),
-          onTap: () => onOpenTab(2),
-        ),
-        const SizedBox(height: 10),
-        _ToolCard(
-          icon: Icons.desktop_windows_rounded,
-          title: 'PC Remote',
-          subtitle: 'Keyboard, media, clipboard and desktop tools',
-          accent: const Color(0xFFBA9BFF),
-          onTap: () => onOpenTab(3),
-        ),
-        const SizedBox(height: 10),
-        _ToolCard(
-          icon: Icons.dashboard_customize_rounded,
-          title: 'Controller layouts',
-          subtitle: 'Build, save and use a custom touch controller',
-          accent: const Color(0xFF75D9A5),
-          onTap: () => onOpenTab(5),
-        ),
-        const SizedBox(height: 10),
-        _ToolCard(
-          icon: Icons.monitor_heart_rounded,
-          title: 'System Monitor',
-          subtitle: 'Live PC metrics and full-screen Dock Mode',
-          accent: const Color(0xFFF0B66B),
-          onTap: () => onOpenTab(6),
-        ),
-        const SizedBox(height: 22),
-        const _InfoBanner(
-          icon: Icons.shield_outlined,
-          text:
-              'Paired over HTTPS with a verified desktop certificate. Keep this connection on a trusted network.',
-        ),
-      ],
+      ),
     );
   }
 }
@@ -428,121 +467,167 @@ class SettingsView extends StatelessWidget {
     required this.session,
     required this.disconnecting,
     required this.onDisconnect,
+    required this.onOpenTab,
     super.key,
   });
 
   final PairedSession session;
   final bool disconnecting;
   final VoidCallback onDisconnect;
+  final ValueChanged<int> onOpenTab;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-      children: [
-        const _PageEyebrow('PREFERENCES'),
-        const SizedBox(height: 5),
-        const Text(
-          'Settings',
-          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
-        ),
-        const SizedBox(height: 18),
-        const _SettingsGroup(
-          title: 'Controller',
-          icon: Icons.sports_esports_rounded,
-          rows: [
-            _SettingRowData('Button layout', 'Xbox or PlayStation'),
-            _SettingRowData('Control presets', 'Standard, Driving, Shooter'),
-            _SettingRowData('Motion steering', 'Enable and calibrate'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        const _SettingsGroup(
-          title: 'Touch & feedback',
-          icon: Icons.touch_app_rounded,
-          rows: [
-            _SettingRowData('Pointer sensitivity', 'Adjust movement speed'),
-            _SettingRowData('Air Mouse sensitivity', 'Tune motion response'),
-            _SettingRowData('Haptic feedback', 'Optional touch feedback'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _SurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentMaxWidth),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+          children: [
+            const _PageEyebrow('PREFERENCES & SECURITY'),
+            const SizedBox(height: 8),
+            const Text('Settings', style: AppTheme.pageTitle),
+            const SizedBox(height: 8),
+            const Text(
+              'Manage your control surfaces and review this paired connection.',
+              style: TextStyle(color: AppTheme.muted, fontSize: 13, height: 1.45),
+            ),
+            const SizedBox(height: 22),
+            const _SectionHeading(
+              title: 'CONTROL SURFACES',
+              subtitle: 'Open a tool to change its available options.',
+            ),
+            const SizedBox(height: 12),
+            _ToolCard(
+              icon: Icons.sports_esports_rounded,
+              title: 'Controller',
+              subtitle: 'Button style, presets and motion steering',
+              accent: AppTheme.primary,
+              onTap: () => onOpenTab(1),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.dashboard_customize_rounded,
+              title: 'Custom layout editor',
+              subtitle: 'Arrange and resize your touch controls',
+              accent: AppTheme.success,
+              onTap: () => onOpenTab(5),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.mouse_rounded,
+              title: 'Touchpad & Air Mouse',
+              subtitle: 'Pointer gestures, scroll and motion settings',
+              accent: AppTheme.cyan,
+              onTap: () => onOpenTab(2),
+            ),
+            const SizedBox(height: 22),
+            const _SectionHeading(
+              title: 'CONNECTION',
+              subtitle: 'Security details for the paired desktop.',
+            ),
+            const SizedBox(height: 12),
+            _SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.verified_user_outlined, color: Color(0xFF55D5C6)),
-                  SizedBox(width: 9),
+                  const Row(
+                    children: [
+                      Icon(Icons.verified_user_outlined, color: AppTheme.success),
+                      SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          'Secure connection',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      _StatePill(label: 'VERIFIED', positive: true),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
                   Text(
-                    'Secure connection',
-                    style: TextStyle(fontWeight: FontWeight.w800),
+                    session.pcName.isEmpty
+                        ? session.baseUri.host
+                        : session.pcName,
+                    style: const TextStyle(
+                      color: AppTheme.text,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  SelectableText(
+                    session.baseUri.toString(),
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'TLS SHA-256 FINGERPRINT',
+                    style: AppTheme.sectionTitle,
+                  ),
+                  const SizedBox(height: 7),
+                  SelectableText(
+                    formatFingerprint(session.fingerprint),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      color: AppTheme.cyan,
+                      fontSize: 11,
+                      height: 1.7,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Text(
-                session.baseUri.toString(),
-                style: const TextStyle(color: Color(0xFFBAC9DD), fontSize: 12),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'TLS SHA-256 fingerprint',
-                style: TextStyle(color: Color(0xFF8296B2), fontSize: 10),
-              ),
-              const SizedBox(height: 6),
-              SelectableText(
-                formatFingerprint(session.fingerprint),
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  color: Color(0xFF69D7CE),
-                  fontSize: 10,
-                  height: 1.7,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _SurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Session',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                session.deviceName,
-                style: const TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: disconnecting ? null : onDisconnect,
-                  icon: disconnecting
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.link_off_rounded),
-                  label: Text(
-                    disconnecting ? 'Disconnecting…' : 'Disconnect this device',
+            ),
+            const SizedBox(height: 12),
+            _SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.devices_rounded, color: AppTheme.primary),
+                      SizedBox(width: 9),
+                      Text(
+                        'This session',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ],
                   ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFFF929C),
-                    side: const BorderSide(color: Color(0xFF713847)),
+                  const SizedBox(height: 8),
+                  Text(
+                    session.deviceName,
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
                   ),
-                ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: disconnecting ? null : onDisconnect,
+                      icon: disconnecting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.link_off_rounded),
+                      label: Text(
+                        disconnecting
+                            ? 'Disconnecting…'
+                            : 'Disconnect this device',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.danger,
+                        side: BorderSide(
+                          color: AppTheme.danger.withValues(alpha: .45),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -555,7 +640,7 @@ class _PageEyebrow extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     text,
     style: const TextStyle(
-      color: Color(0xFF66BFC5),
+      color: AppTheme.cyan,
       fontSize: 9,
       fontWeight: FontWeight.w900,
       letterSpacing: 1.8,
@@ -578,13 +663,13 @@ class _SectionHeading extends StatelessWidget {
           fontSize: 10,
           fontWeight: FontWeight.w900,
           letterSpacing: 1.5,
-          color: Color(0xFF8194B0),
+          color: AppTheme.muted,
         ),
       ),
       const SizedBox(height: 5),
       Text(
         subtitle,
-        style: const TextStyle(color: Color(0xFF9AAAC0), fontSize: 12),
+        style: const TextStyle(color: AppTheme.muted, fontSize: 12),
       ),
     ],
   );
@@ -598,9 +683,9 @@ class _SurfaceCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: const Color(0xFF101A2A),
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: const Color(0xFF293B56)),
+      color: AppTheme.surface,
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+      border: Border.all(color: AppTheme.outline),
     ),
     child: child,
   );
@@ -613,7 +698,7 @@ class _StatePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = positive ? const Color(0xFF58D7A3) : const Color(0xFFF0BA72);
+    final color = positive ? AppTheme.success : AppTheme.warning;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
@@ -648,16 +733,16 @@ class _ToolCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: const Color(0xFF101A2A),
-    borderRadius: BorderRadius.circular(18),
+    color: AppTheme.surface,
+    borderRadius: BorderRadius.circular(AppTheme.cardRadius),
     child: InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFF293B56)),
+          borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+          border: Border.all(color: AppTheme.outline),
         ),
         child: Row(
           children: [
@@ -714,14 +799,14 @@ class _InfoBanner extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(
-      color: const Color(0xFF14243A),
+      color: AppTheme.elevated,
       borderRadius: BorderRadius.circular(15),
-      border: Border.all(color: const Color(0xFF2B4567)),
+      border: Border.all(color: AppTheme.outline),
     ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: const Color(0xFF8AB0FF), size: 18),
+        Icon(icon, color: AppTheme.primary, size: 18),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -736,63 +821,4 @@ class _InfoBanner extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({
-    required this.title,
-    required this.icon,
-    required this.rows,
-  });
-  final String title;
-  final IconData icon;
-  final List<_SettingRowData> rows;
-
-  @override
-  Widget build(BuildContext context) => _SurfaceCard(
-    child: Column(
-      children: [
-        Row(
-          children: [
-            Icon(icon, color: const Color(0xFF8FB1FF)),
-            const SizedBox(width: 9),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ...rows.map(
-          (row) => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    row.title,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                Text(
-                  row.subtitle,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: Color(0xFF8194B0),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _SettingRowData {
-  const _SettingRowData(this.title, this.subtitle);
-  final String title;
-  final String subtitle;
 }
