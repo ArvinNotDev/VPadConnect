@@ -726,7 +726,7 @@ class _ControllerLayoutEditorViewState
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF080E18),
+        backgroundColor: AppTheme.background,
         leading: IconButton(
           onPressed: widget.onExit,
           icon: const Icon(Icons.arrow_back_rounded),
@@ -822,7 +822,7 @@ class _ControllerLayoutEditorViewState
                     const Icon(
                       Icons.sync_rounded,
                       size: 17,
-                      color: Color(0xFF55D5C6),
+                      color: AppTheme.cyan,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -859,7 +859,7 @@ class _ControllerLayoutEditorViewState
                   const Icon(
                     Icons.touch_app_rounded,
                     size: 17,
-                    color: Color(0xFF8FB1FF),
+                    color: AppTheme.primary,
                   ),
                   const SizedBox(width: 7),
                   Expanded(
@@ -868,7 +868,7 @@ class _ControllerLayoutEditorViewState
                           ? 'Using this layout · controls send input to the PC'
                           : 'Drag controls to move · tap a control to edit its properties',
                       style: const TextStyle(
-                        color: Color(0xFF9AADC5),
+                        color: AppTheme.muted,
                         fontSize: 10,
                       ),
                     ),
@@ -944,7 +944,7 @@ class _ControllerLayoutEditorViewState
                       tooltip: 'Remove control',
                       icon: const Icon(
                         Icons.delete_outline_rounded,
-                        color: Color(0xFFFF929C),
+                        color: AppTheme.danger,
                       ),
                     ),
                   ],
