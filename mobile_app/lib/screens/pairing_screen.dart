@@ -382,7 +382,7 @@ class _PairingScreenState extends State<PairingScreen> {
                   ],
                 ),
                 const SizedBox(height: 54),
-                const Text(
+                Text(
                   'Your PC.\nYour controls.',
                   style: AppTheme.pageTitle.copyWith(
                     fontSize: 38,
