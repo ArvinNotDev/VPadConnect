@@ -39,12 +39,14 @@ class GamepadView extends StatefulWidget {
     required this.input,
     required this.gamepadAvailable,
     this.active = true,
+    this.onImmersiveModeChanged,
     super.key,
   });
 
   final RemoteInputService input;
   final bool gamepadAvailable;
   final bool active;
+  final ValueChanged<bool>? onImmersiveModeChanged;
 
   @override
   State<GamepadView> createState() => _GamepadViewState();
@@ -56,6 +58,7 @@ class _GamepadViewState extends State<GamepadView> with WidgetsBindingObserver {
   bool _foreground = true;
   int _controlEpoch = 0;
   bool _manualLeft = false;
+  bool _immersiveMode = false;
 
   StreamSubscription<GravitySample>? _tiltSubscription;
   int _tiltEpoch = 0;
@@ -127,6 +130,12 @@ class _GamepadViewState extends State<GamepadView> with WidgetsBindingObserver {
     _manualLeft = false;
     if (_tiltEnabled) _stopTilt('Tilt steering is off.');
     input.releaseAll();
+  }
+
+  void _setImmersiveMode(bool enabled) {
+    if (_immersiveMode == enabled) return;
+    setState(() => _immersiveMode = enabled);
+    widget.onImmersiveModeChanged?.call(enabled);
   }
 
   void _selectPreset(_Preset preset) {
@@ -591,7 +600,24 @@ class _GamepadViewState extends State<GamepadView> with WidgetsBindingObserver {
               ],
             ),
           ),
-          SizedBox(width: 48, height: 48, child: _layoutToggle()),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(width: 48, height: 48, child: _layoutToggle()),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: _immersiveMode
+                    ? 'Exit immersive gamepad'
+                    : 'Immersive gamepad',
+                onPressed: () => _setImmersiveMode(!_immersiveMode),
+                icon: Icon(
+                  _immersiveMode
+                      ? Icons.close_fullscreen_rounded
+                      : Icons.open_in_full_rounded,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       if (!widget.gamepadAvailable) ...[
