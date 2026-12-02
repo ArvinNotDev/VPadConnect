@@ -29,6 +29,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _disconnecting = false;
   bool _terminalStatusHandled = false;
   bool _isForeground = true;
+  bool _touchpadFocusMode = false;
   late final RemoteInputService _input;
 
   @override
@@ -116,7 +117,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         gamepadAvailable: widget.session.gamepadAvailable,
         active: _isForeground && _selectedIndex == 1,
       ),
-      TouchpadView(input: _input, active: _isForeground && _selectedIndex == 2),
+      TouchpadView(
+        input: _input,
+        active: _isForeground && _selectedIndex == 2,
+        onFocusModeChanged: (enabled) {
+          if (mounted && _touchpadFocusMode != enabled) {
+            setState(() => _touchpadFocusMode = enabled);
+          }
+        },
+      ),
       RemoteView(session: widget.session),
       SettingsView(
         session: widget.session,
@@ -129,6 +138,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final compactGamepadLandscape =
         _selectedIndex == 1 &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final immersiveTouchpad = _selectedIndex == 2 && _touchpadFocusMode;
 
     return Scaffold(
       body: SafeArea(
@@ -176,7 +186,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ],
                 ),
               )
-            else
+            else if (!immersiveTouchpad)
               _ConnectionHeader(input: _input),
             Expanded(
               child: IndexedStack(index: _selectedIndex, children: pages),
@@ -184,7 +194,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ],
         ),
       ),
-      bottomNavigationBar: compactGamepadLandscape
+      bottomNavigationBar: compactGamepadLandscape || immersiveTouchpad
           ? null
           : NavigationBar(
               selectedIndex: _selectedIndex,
