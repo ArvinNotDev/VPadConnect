@@ -599,21 +599,37 @@ class _RemoteViewState extends State<RemoteView> {
                 ),
                 activeThumbColor: AppTheme.primary,
               ),
-              TextField(
-                controller: _textController,
-                focusNode: _textFocusNode,
-                minLines: 2,
-                maxLines: 4,
-                maxLength: 4096,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                onChanged: _handleTextChanged,
-                decoration: InputDecoration(
-                  hintText: _liveTyping
-                      ? 'Type here — changes are sent live to your PC…'
-                      : 'Type text to send to your PC…',
-                  counterText: '',
-                ),
+              Stack(
+                children: [
+                  TextField(
+                    controller: _textController,
+                    focusNode: _textFocusNode,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 4096,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    onChanged: _handleTextChanged,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.fromLTRB(12, 12, 52, 12),
+                      hintText: _liveTyping
+                          ? 'Type here — changes are sent live to your PC…'
+                          : 'Type text to send to your PC…',
+                      counterText: '',
+                    ),
+                  ),
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: IconButton(
+                      tooltip: 'Backspace on PC',
+                      onPressed: !_allowed('keyboard') || _loading || _sendingText
+                          ? null
+                          : () => _sendKeyboardKey('BACKSPACE'),
+                      icon: const Icon(Icons.backspace_outlined),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               if (_liveTyping)

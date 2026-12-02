@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
@@ -8,7 +9,6 @@ import 'gamepad_view.dart' show GamepadView;
 import 'touchpad_view.dart' show TouchpadView;
 import 'remote_view.dart' show RemoteView;
 import 'system_monitor_view.dart' show SystemMonitorView;
-import 'controller_layout_editor_view.dart' show ControllerLayoutEditorView;
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -39,16 +39,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _input = RemoteInputService(widget.session);
     _input.status.addListener(_handleTerminalConnection);
-    _input.layoutPreview.addListener(_handleLayoutPreview);
     _input.connect();
-  }
-
-  void _handleLayoutPreview() {
-    if (!mounted) return;
-    if (_input.layoutPreview.value != null && _selectedIndex != 5) {
-      _input.releaseAll();
-      setState(() => _selectedIndex = 5);
-    }
   }
 
   void _handleTerminalConnection() {
@@ -67,7 +58,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _input.status.removeListener(_handleTerminalConnection);
-    _input.layoutPreview.removeListener(_handleLayoutPreview);
     _input.dispose();
     super.dispose();
   }
@@ -80,10 +70,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (resumed) {
       _input.connect();
-      if (_selectedIndex == 6) _input.startMonitor();
+      if (_selectedIndex == 5) _input.startMonitor();
     } else {
       _input.releaseAll();
-      if (_selectedIndex == 6) _input.stopMonitor();
+      if (_selectedIndex == 5) _input.stopMonitor();
     }
   }
 
@@ -97,12 +87,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_selectedIndex == 5) {
-      return ControllerLayoutEditorView(
-        input: _input,
-        onExit: () => _selectTab(0),
-      );
-    }
-    if (_selectedIndex == 6) {
       return SystemMonitorView(
         input: _input,
         pcName: widget.session.pcName.isEmpty
@@ -133,11 +117,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
       ),
       RemoteView(session: widget.session),
-      SettingsView(
+      InfoView(
         session: widget.session,
         disconnecting: _disconnecting,
         onDisconnect: _disconnect,
-        onOpenTab: _selectTab,
       ),
     ];
 
@@ -190,7 +173,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         PopupMenuItem(value: 0, child: Text('Home')),
                         PopupMenuItem(value: 2, child: Text('Touchpad')),
                         PopupMenuItem(value: 3, child: Text('PC Remote')),
-                        PopupMenuItem(value: 4, child: Text('Settings')),
+                        PopupMenuItem(value: 4, child: Text('Info')),
                       ],
                     ),
                   ],
@@ -228,8 +211,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   label: 'PC Remote',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.tune_rounded),
-                  label: 'Settings',
+                  icon: Icon(Icons.info_outline_rounded),
+                  label: 'Info',
                 ),
               ],
             ),
@@ -354,18 +337,11 @@ class HomeView extends StatelessWidget {
                 onTap: () => onOpenTab(3),
               ),
               _ToolCard(
-                icon: Icons.dashboard_customize_rounded,
-                title: 'Controller layouts',
-                subtitle: 'Build and save a custom touch controller',
-                accent: AppTheme.success,
-                onTap: () => onOpenTab(5),
-              ),
-              _ToolCard(
                 icon: Icons.monitor_heart_rounded,
                 title: 'System Monitor',
                 subtitle: 'Live PC metrics and full-screen Dock Mode',
                 accent: AppTheme.warning,
-                onTap: () => onOpenTab(6),
+                onTap: () => onOpenTab(5),
               ),
             ];
 
@@ -483,19 +459,39 @@ class HomeView extends StatelessWidget {
   }
 }
 
-class SettingsView extends StatelessWidget {
-  const SettingsView({
+const MethodChannel _externalLinksChannel = MethodChannel(
+  'com.arvinnotdev.vpadconnect/external',
+);
+
+Future<void> _openExternalLink(BuildContext context, String url) async {
+  try {
+    await _externalLinksChannel.invokeMethod<void>('openUrl', {'url': url});
+  } on PlatformException catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error.message ?? 'Could not open this link.')),
+    );
+  } on MissingPluginException {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('External links are unavailable on this build.'),
+      ),
+    );
+  }
+}
+
+class InfoView extends StatelessWidget {
+  const InfoView({
     required this.session,
     required this.disconnecting,
     required this.onDisconnect,
-    required this.onOpenTab,
     super.key,
   });
 
   final PairedSession session;
   final bool disconnecting;
   final VoidCallback onDisconnect;
-  final ValueChanged<int> onOpenTab;
 
   @override
   Widget build(BuildContext context) {
@@ -505,56 +501,29 @@ class SettingsView extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
           children: [
-            const _PageEyebrow('PREFERENCES & SECURITY'),
+            const _PageEyebrow('VPADCONNECT'),
             const SizedBox(height: 8),
-            const Text('Settings', style: AppTheme.pageTitle),
+            const Text('Info', style: AppTheme.pageTitle),
             const SizedBox(height: 8),
             const Text(
-              'Manage your control surfaces and review this paired connection.',
-              style: TextStyle(color: AppTheme.muted, fontSize: 13, height: 1.45),
+              'Connection security, this session and project links.',
+              style: TextStyle(
+                color: AppTheme.muted,
+                fontSize: 13,
+                height: 1.45,
+              ),
             ),
             const SizedBox(height: 22),
-            const _SectionHeading(
-              title: 'CONTROL SURFACES',
-              subtitle: 'Open a tool to change its available options.',
-            ),
-            const SizedBox(height: 12),
-            _ToolCard(
-              icon: Icons.sports_esports_rounded,
-              title: 'Controller',
-              subtitle: 'Button style, presets and motion steering',
-              accent: AppTheme.primary,
-              onTap: () => onOpenTab(1),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.dashboard_customize_rounded,
-              title: 'Custom layout editor',
-              subtitle: 'Arrange and resize your touch controls',
-              accent: AppTheme.success,
-              onTap: () => onOpenTab(5),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.mouse_rounded,
-              title: 'Touchpad & Air Mouse',
-              subtitle: 'Pointer gestures, scroll and motion settings',
-              accent: AppTheme.cyan,
-              onTap: () => onOpenTab(2),
-            ),
-            const SizedBox(height: 22),
-            const _SectionHeading(
-              title: 'CONNECTION',
-              subtitle: 'Security details for the paired desktop.',
-            ),
-            const SizedBox(height: 12),
             _SurfaceCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.verified_user_outlined, color: AppTheme.success),
+                      Icon(
+                        Icons.verified_user_outlined,
+                        color: AppTheme.success,
+                      ),
                       SizedBox(width: 9),
                       Expanded(
                         child: Text(
@@ -578,7 +547,10 @@ class SettingsView extends StatelessWidget {
                   const SizedBox(height: 5),
                   SelectableText(
                     session.baseUri.toString(),
-                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    style: const TextStyle(
+                      color: AppTheme.muted,
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 14),
                   const Text(
@@ -616,7 +588,10 @@ class SettingsView extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     session.deviceName,
-                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    style: const TextStyle(
+                      color: AppTheme.muted,
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -645,6 +620,29 @@ class SettingsView extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => _openExternalLink(
+                    context,
+                    'https://github.com/ArvinNotDev/VPadConnect',
+                  ),
+                  icon: const Icon(Icons.code_rounded),
+                  label: const Text('GitHub'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => _openExternalLink(
+                    context,
+                    'https://reymit.ir/arvinnotdev',
+                  ),
+                  icon: const Icon(Icons.coffee_rounded),
+                  label: const Text('Buy me a coffee'),
+                ),
+              ],
             ),
           ],
         ),

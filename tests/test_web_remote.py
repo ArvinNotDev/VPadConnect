@@ -884,3 +884,89 @@ def test_desktop_mobile_session_events_and_targeted_disconnect(monkeypatch):
         "reset_gamepad", "release_mouse_buttons", "shutdown"
     ]
     assert "shutdown" not in mappers[1].calls
+
+def test_mobile_reconnect_reuses_existing_mapper_without_duplicate_controller(monkeypatch):
+    import hashlib
+    import time
+    import core.web_remote as web_remote
+
+    mappers = _install_mock_mappers(monkeypatch)
+    registered = []
+    added = []
+    removed = []
+    server = web_remote.WebRemoteServer(
+        object(), object(), object(),
+        mapper_added=registered.append,
+        session_added=added.append,
+        session_removed=removed.append,
+    )
+    device_id = "a" * 32
+    monkeypatch.setattr(server, "_save_trusted_device", lambda *_args, **_kwargs: None)
+    server.pairing_code = "123456"
+    server.pairing_deadline = time.monotonic() + 60
+
+    client = server.app.test_client()
+    paired = client.post(
+        "/api/pair",
+        json={"code": "123456", "name": "Test phone", "device_id": device_id},
+    )
+    assert paired.status_code == 200
+    credentials = paired.get_json()
+    resume_token = credentials["resume_token"]
+    monkeypatch.setattr(
+        server,
+        "_trusted_devices",
+        lambda: {
+            device_id: {
+                "token_hash": hashlib.sha256(resume_token.encode("utf-8")).hexdigest(),
+                "name": "Test phone",
+            }
+        },
+    )
+
+    # Recreate the extra live session that older reconnects used to allocate.
+    duplicate_token, duplicate_session, error = server._new_remote_session(
+        device_id, "Test phone"
+    )
+    assert error is None
+    assert duplicate_token is not None and duplicate_session is not None
+    duplicate_session["last_seen"] = time.monotonic() + 1
+    duplicate_mapper = duplicate_session["mapper"]
+
+    class FakeStream:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    old_stream = FakeStream()
+    duplicate_session["stream_ws"] = old_stream
+    duplicate_session["monitor_active"] = True
+    server._monitor_consumers.add(duplicate_token)
+
+    reconnected = client.post(
+        "/api/reconnect",
+        headers={"Authorization": f"Bearer {resume_token}"},
+        json={"device_id": device_id},
+    )
+
+    assert reconnected.status_code == 200
+    assert reconnected.get_json()["token"] == duplicate_token
+    assert old_stream.closed is True
+    assert server._sessions == {duplicate_token: duplicate_session}
+    assert duplicate_session["mapper"] is duplicate_mapper
+    assert duplicate_session["monitor_active"] is False
+    assert duplicate_token not in server._monitor_consumers
+    assert len(mappers) == 2  # Reconnect did not construct a third mapper.
+    assert len(registered) == 2
+    assert len(added) == 2
+    assert len(removed) == 1
+    assert "shutdown" in mappers[0].calls
+    assert "shutdown" not in duplicate_mapper.calls
+
+    state = {"mode": "gamepad", "buttons": {"A": True}}
+    assert _send_browser_state(server, duplicate_token, state).status_code == 200
+    assert duplicate_mapper.gamepad_state["buttons"]["A"] == 1
+    assert len(mappers) == 2
+

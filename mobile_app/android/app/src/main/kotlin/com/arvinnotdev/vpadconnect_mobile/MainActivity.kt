@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.view.Surface
 import android.view.WindowManager
@@ -49,6 +52,31 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     result.notImplemented()
                 }
             }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.arvinnotdev.vpadconnect/external"
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "openUrl") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val url = call.argument<String>("url")
+            val allowedUrls = setOf(
+                "https://github.com/ArvinNotDev/VPadConnect",
+                "https://reymit.ir/arvinnotdev"
+            )
+            if (url !in allowedUrls) {
+                result.error("INVALID_URL", "This external URL is not allowed.", null)
+                return@setMethodCallHandler
+            }
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                result.success(null)
+            } catch (error: ActivityNotFoundException) {
+                result.error("NO_BROWSER", "No app can open this link.", null)
+            }
+        }
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, eventChannelName)
             .setStreamHandler(object : EventChannel.StreamHandler {

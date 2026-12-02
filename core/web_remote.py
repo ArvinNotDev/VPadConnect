@@ -798,6 +798,67 @@ class WebRemoteServer:
             session["stream_close_reason"] = None
             return True
 
+    def _reconnect_remote_session(
+        self, device_id: str, name: str
+    ) -> tuple[str | None, dict[str, Any] | None, str | None]:
+        """Resume a trusted phone's existing mapper instead of creating another one."""
+        now = time.monotonic()
+        retired: list[dict[str, Any]] = []
+        reused: tuple[str, dict[str, Any]] | None = None
+        old_stream = None
+
+        with self._lock:
+            matches = sorted(
+                (
+                    (token, session)
+                    for token, session in self._sessions.items()
+                    if session.get("device_id") == device_id
+                    and not session.get("closed", False)
+                ),
+                key=lambda item: float(item[1].get("last_seen", 0)),
+                reverse=True,
+            )
+            for token, session in matches:
+                disconnected_at = session.get("stream_disconnected_at")
+                expired = (
+                    now - float(session.get("last_seen", now)) > SESSION_IDLE_SECONDS
+                    or (
+                        session.get("stream_ws") is None
+                        and disconnected_at is not None
+                        and now - disconnected_at > _stream_reconnect_grace(session)
+                    )
+                )
+                if expired or reused is not None:
+                    self._sessions.pop(token, None)
+                    self._monitor_consumers.discard(token)
+                    retired.append(session)
+                    continue
+
+                reused = (token, session)
+                old_stream = session.get("stream_ws")
+                session["stream_ws"] = None
+                session["last_seen"] = now
+                session["stream_disconnected_at"] = now
+                session["stream_close_reason"] = "mobile_reconnect"
+                session["monitor_active"] = False
+                session["monitor_sequence"] = self._monitor_sequence
+                self._monitor_consumers.discard(token)
+
+        for session in retired:
+            self._close_session(session)
+            self._notify_session_removed(session)
+
+        if reused is None:
+            return self._new_remote_session(device_id, name)
+
+        if old_stream is not None:
+            try:
+                old_stream.close()
+            except Exception:
+                pass
+        self._release_stream_inputs(reused[1])
+        return reused[0], reused[1], None
+
     def _new_remote_session(self, device_id: str, name: str) -> tuple[str | None, dict[str, Any] | None, str | None]:
         """Create one authenticated input session through the existing mapper path."""
         with self._lock:
@@ -1116,7 +1177,7 @@ class WebRemoteServer:
             provided_hash = hashlib.sha256(resume_token.encode("utf-8")).hexdigest()
             if trusted is None or not hmac.compare_digest(trusted["token_hash"], provided_hash):
                 return jsonify({"ok": False, "error": "This device is not trusted by the PC. Scan the QR code to pair again."}), 401
-            token, session, error = self._new_remote_session(device_id, trusted["name"])
+            token, session, error = self._reconnect_remote_session(device_id, trusted["name"])
             if error or token is None or session is None:
                 status = 429 if error and "maximum" in error else 503
                 return jsonify({"ok": False, "error": error or "Reconnect failed."}), status
@@ -1295,10 +1356,14 @@ class WebRemoteServer:
             except (ConnectionClosed, OSError, RuntimeError, ValueError):
                 pass
             finally:
+                detached = False
                 if session is not None:
-                    self._set_monitor_subscription(token, session, False)
                     with self._lock:
+                        # A replacement stream may already own this session. An
+                        # older socket must not clear its monitor subscription or
+                        # release the replacement client's inputs.
                         if session.get("stream_ws") is ws:
+                            self._set_monitor_subscription(token, session, False)
                             session["stream_ws"] = None
                             session["stream_disconnected_at"] = time.monotonic()
                             session["stream_close_reason"] = close_reason
