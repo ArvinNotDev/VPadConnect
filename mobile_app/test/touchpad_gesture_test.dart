@@ -96,10 +96,9 @@ void main() {
     tester,
   ) async {
     await mountSurface(tester);
-    await tester.scrollUntilVisible(
-      find.text('Tap recognition delay'),
-      280,
-      scrollable: find.byType(Scrollable),
+    await tester.drag(
+      find.byType(ListView),
+      const Offset(0, -900),
     );
     await tester.pumpAndSettle();
     expect(find.text('Tap recognition delay'), findsOneWidget);
