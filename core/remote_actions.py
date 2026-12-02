@@ -5,6 +5,7 @@ import os
 import platform
 import subprocess
 import threading
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -205,6 +206,28 @@ def _keyboard_call(method: str, value: str) -> None:
     getattr(keyboard, method)(value)
 
 
+def _write_keyboard_text(text: str) -> None:
+    """Insert text without turning embedded newlines into standalone Enter presses."""
+    if "\\n" not in text and "\\r" not in text:
+        _keyboard_call("write", text)
+        return
+
+    # A paste preserves line breaks as text input (for example in a multiline
+    # editor or chat composer) instead of issuing Enter key events that may
+    # submit a form. Restore the user's clipboard immediately after the paste.
+    import pyperclip
+
+    previous_clipboard = pyperclip.paste()
+    try:
+        pyperclip.copy(text)
+        _keyboard_call("send", "ctrl+v")
+        # Give the focused application time to consume WM_PASTE before
+        # restoring the clipboard contents that were there before this action.
+        time.sleep(0.15)
+    finally:
+        pyperclip.copy(previous_clipboard)
+
+
 def _media_key(command: str) -> None:
     if os.name != "nt":
         raise RuntimeError("System media keys are supported only on Windows")
@@ -299,7 +322,7 @@ class RemoteActionSession:
         if adapters and action in adapters:
             return adapters[action](payload)
         if action == "keyboard_text":
-            _keyboard_call("write", payload["text"])
+            _write_keyboard_text(payload["text"])
             return {"sent_characters": len(payload["text"])}
         if action == "keyboard_key":
             _keyboard_call("send", KEY_NAMES[payload["key"]])
