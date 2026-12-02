@@ -677,7 +677,7 @@ class _TouchpadViewState extends State<TouchpadView>
         ],
         const SizedBox(height: 16),
         Container(
-          height: _focusMode ? (screenHeight * .58).clamp(300.0, 700.0) : 260,
+          height: _focusMode ? (screenHeight * .68).clamp(300.0, 700.0) : 260,
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: AppTheme.navigation,
@@ -1009,7 +1009,7 @@ class _MouseButton extends StatelessWidget {
     icon: Icon(icon, size: 16),
     label: Text(label, style: const TextStyle(fontSize: 9)),
     style: OutlinedButton.styleFrom(
-      minimumSize: const Size(0, 46),
+      minimumSize: const Size(48, 48),
       padding: const EdgeInsets.symmetric(horizontal: 5),
     ),
   );
@@ -1031,7 +1031,7 @@ class _SettingsCard extends StatelessWidget {
     padding: const EdgeInsets.all(15),
     decoration: BoxDecoration(
       color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(19),
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
       border: Border.all(color: AppTheme.outline),
     ),
     child: Column(
