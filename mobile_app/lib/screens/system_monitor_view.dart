@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/theme/app_theme.dart';
 import '../services/remote_input_service.dart';
 
 class SystemMonitorView extends StatefulWidget {
@@ -88,9 +89,9 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
   Widget build(BuildContext context) {
     if (_dockMode) return _buildDock(context);
     return Scaffold(
-      backgroundColor: const Color(0xFF080E18),
+      backgroundColor: AppTheme.background,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF080E18),
+        backgroundColor: AppTheme.background,
         leading: IconButton(
           onPressed: widget.onExit,
           icon: const Icon(Icons.arrow_back_rounded),
@@ -113,12 +114,17 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
         top: false,
         child: ValueListenableBuilder<Map<String, dynamic>?>(
           valueListenable: widget.input.monitorData,
-          builder: (context, data, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
-            children: [
+          builder: (context, data, _) => Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppTheme.contentMaxWidth,
+              ),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                children: [
               Text(
                 widget.pcName,
-                style: const TextStyle(color: Color(0xFF9EB2CE), fontSize: 13),
+                style: const TextStyle(color: AppTheme.muted, fontSize: 13),
               ),
               const SizedBox(height: 6),
               const Text(
@@ -130,7 +136,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                 data == null
                     ? 'Waiting for the desktop monitor…'
                     : 'Updates while this screen is open.',
-                style: const TextStyle(color: Color(0xFF879AB5), fontSize: 12),
+                style: const TextStyle(color: AppTheme.muted, fontSize: 12),
               ),
               const SizedBox(height: 18),
               _MetricGrid(data: data, landscape: false),
@@ -153,7 +159,9 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                   height: 1.45,
                 ),
               ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -166,7 +174,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
     return PopScope(
       canPop: false,
       child: Scaffold(
-        backgroundColor: const Color(0xFF070B12),
+        backgroundColor: AppTheme.navigation,
         body: SafeArea(
           child: Column(
             children: [
@@ -181,7 +189,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                           Text(
                             widget.pcName.toUpperCase(),
                             style: const TextStyle(
-                              color: Color(0xFF7D91AD),
+                              color: AppTheme.subtle,
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 1.4,
@@ -250,7 +258,7 @@ class _SystemMonitorViewState extends State<SystemMonitorView> {
                         ? 'Waiting for the PC · reconnecting automatically'
                         : 'LOCAL CONNECTION · LIVE UPDATES',
                     style: const TextStyle(
-                      color: Color(0xFF64758D),
+                      color: AppTheme.subtle,
                       fontSize: 9,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.3,
@@ -342,17 +350,26 @@ class _MetricGrid extends StatelessWidget {
       ),
     ];
     if (!dock) {
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: cards.length,
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: 1.34,
-        ),
-        itemBuilder: (context, index) => _MetricCard(data: cards[index]),
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 900
+              ? 4
+              : constraints.maxWidth >= 560
+              ? 3
+              : 2;
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: cards.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              childAspectRatio: columns == 2 ? 1.34 : 1.48,
+            ),
+            itemBuilder: (context, index) => _MetricCard(data: cards[index]),
+          );
+        },
       );
     }
     return LayoutBuilder(
@@ -446,9 +463,9 @@ class _MetricCard extends StatelessWidget {
     return Container(
       padding: EdgeInsets.all(dock ? 14 : 13),
       decoration: BoxDecoration(
-        color: const Color(0xFF101A29),
+        color: AppTheme.surface,
         borderRadius: BorderRadius.circular(dock ? 17 : 16),
-        border: Border.all(color: const Color(0xFF25364E)),
+        border: Border.all(color: AppTheme.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -498,7 +515,7 @@ class _MetricCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: Color(0xFF9BAEC7),
+                  color: AppTheme.muted,
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
                 ),
@@ -527,7 +544,7 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connected = label == 'Connected';
-    final color = connected ? const Color(0xFF55D69F) : const Color(0xFFF0B66B);
+    final color = connected ? AppTheme.success : AppTheme.warning;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
