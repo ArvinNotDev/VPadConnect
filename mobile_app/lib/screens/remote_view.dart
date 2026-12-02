@@ -15,8 +15,14 @@ class RemoteView extends StatefulWidget {
 class _RemoteViewState extends State<RemoteView> {
   late final RemoteActionService _actions;
   final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
   final TextEditingController _clipboardController = TextEditingController();
   final Set<String> _capabilities = {};
+  String? _lastClearedText;
+  bool _liveTyping = false;
+  String _liveMirroredText = '';
+  int _liveRemoteCaretOffset = 0;
+  Future<void> _liveActionQueue = Future<void>.value();
   bool _loading = true;
   String? _error;
   String? _lastAction;
@@ -28,12 +34,15 @@ class _RemoteViewState extends State<RemoteView> {
   void initState() {
     super.initState();
     _actions = RemoteActionService(widget.session);
+    _textController.addListener(_handleLiveSelectionChange);
     _refreshStatus();
   }
 
   @override
   void dispose() {
+    _textController.removeListener(_handleLiveSelectionChange);
     _textController.dispose();
+    _textFocusNode.dispose();
     _clipboardController.dispose();
     _actions.dispose();
     super.dispose();
@@ -102,6 +111,282 @@ class _RemoteViewState extends State<RemoteView> {
         _lastAction = null;
       });
     }
+  }
+
+  Future<void> _sendBufferedText() async {
+    final text = _textController.text;
+    if (text.isEmpty || !_allowed('keyboard') || _loading) return;
+
+    await _run('keyboard_text', {'text': text});
+    if (!mounted || _error != null) return;
+
+    setState(() {
+      _lastClearedText = text;
+      _textController.clear();
+    });
+  }
+
+  void _restoreLastText() {
+    final previous = _lastClearedText;
+    if (previous == null || _textController.text.isNotEmpty || _liveTyping) {
+      return;
+    }
+    setState(() {
+      _textController.value = TextEditingValue(
+        text: previous,
+        selection: TextSelection.collapsed(offset: previous.length),
+      );
+      _lastClearedText = null;
+    });
+  }
+
+  Future<void> _setLiveTyping(bool enabled) async {
+    if (enabled == _liveTyping) return;
+
+    // Do not silently discard a draft when switching modes. Send it first,
+    // then continue with key-by-key input from a clean live buffer.
+    if (enabled && _textController.text.isNotEmpty) {
+      await _sendBufferedText();
+      if (!mounted || _error != null) return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      if (!enabled) {
+        if (_liveMirroredText.isNotEmpty) {
+          _lastClearedText = _liveMirroredText;
+        }
+        _textController.clear();
+      }
+      _liveTyping = enabled;
+      _liveMirroredText = _textController.text;
+      final selection = _textController.selection;
+      _liveRemoteCaretOffset = selection.isValid
+          ? selection.extentOffset.clamp(0, _textController.text.length).toInt()
+          : _textController.text.length;
+    });
+
+    if (enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _liveTyping) {
+          FocusScope.of(context).requestFocus(_textFocusNode);
+        }
+      });
+    }
+  }
+
+  void _handleLiveSelectionChange() {
+    if (!_liveTyping) return;
+    final value = _textController.value;
+    if (value.text != _liveMirroredText || !value.selection.isValid) return;
+
+    final nextOffset = value.selection.extentOffset
+        .clamp(0, value.text.length)
+        .toInt();
+    if (nextOffset == _liveRemoteCaretOffset) return;
+
+    _enqueueCursorMove(
+      value.text,
+      _liveRemoteCaretOffset,
+      nextOffset,
+    );
+    _liveRemoteCaretOffset = nextOffset;
+  }
+
+  void _handleTextChanged(String value, {int? caretOffset}) {
+    if (!_liveTyping) {
+      setState(() {});
+      return;
+    }
+
+    final previous = _liveMirroredText;
+    if (previous == value) return;
+
+    final prefix = _commonPrefixLength(previous, value);
+    final suffix = _commonSuffixLength(previous, value, prefix);
+    final oldEnd = previous.length - suffix;
+    final newEnd = value.length - suffix;
+    final removed = previous.substring(prefix, oldEnd);
+    final inserted = value.substring(prefix, newEnd);
+    final remoteCaret = _liveRemoteCaretOffset
+        .clamp(0, previous.length)
+        .toInt();
+
+    if (removed.isNotEmpty) {
+      final count = removed.runes.length;
+      if (inserted.isEmpty && remoteCaret == oldEnd) {
+        _enqueueRepeatedKey('BACKSPACE', count);
+      } else if (inserted.isEmpty && remoteCaret == prefix) {
+        _enqueueRepeatedKey('DELETE', count);
+      } else {
+        _enqueueCursorMove(previous, remoteCaret, oldEnd);
+        _enqueueRepeatedKey('BACKSPACE', count);
+      }
+    }
+
+    if (inserted.isNotEmpty) {
+      if (removed.isEmpty) {
+        _enqueueCursorMove(previous, remoteCaret, prefix);
+      }
+      _enqueueLiveAction('keyboard_text', {'text': inserted});
+    }
+
+    final selection = _textController.selection;
+    final nextCaret = (caretOffset ??
+            (selection.isValid ? selection.extentOffset : value.length))
+        .clamp(0, value.length)
+        .toInt();
+    _liveMirroredText = value;
+    _liveRemoteCaretOffset = prefix + inserted.length;
+    // Keep the relative desktop caret position synchronized with the local
+    // editor after ordinary typing, deletion, or replacement.
+    if (nextCaret != _liveRemoteCaretOffset) {
+      _enqueueCursorMove(
+        value,
+        _liveRemoteCaretOffset,
+        nextCaret,
+      );
+      _liveRemoteCaretOffset = nextCaret;
+    }
+  }
+
+  int _commonPrefixLength(String a, String b) {
+    final limit = a.length < b.length ? a.length : b.length;
+    var index = 0;
+    while (index < limit && a.codeUnitAt(index) == b.codeUnitAt(index)) {
+      index++;
+    }
+    if (index > 0 &&
+        index < a.length &&
+        _isHighSurrogate(a.codeUnitAt(index - 1)) &&
+        _isLowSurrogate(a.codeUnitAt(index))) {
+      index--;
+    }
+    return index;
+  }
+
+  int _commonSuffixLength(String a, String b, int prefix) {
+    var count = 0;
+    final maxCount = (a.length - prefix) < (b.length - prefix)
+        ? a.length - prefix
+        : b.length - prefix;
+    while (count < maxCount &&
+        a.codeUnitAt(a.length - count - 1) ==
+            b.codeUnitAt(b.length - count - 1)) {
+      count++;
+    }
+    if (count > 0) {
+      final aStart = a.length - count;
+      final bStart = b.length - count;
+      if ((aStart > 0 &&
+              _isHighSurrogate(a.codeUnitAt(aStart - 1)) &&
+              _isLowSurrogate(a.codeUnitAt(aStart))) ||
+          (bStart > 0 &&
+              _isHighSurrogate(b.codeUnitAt(bStart - 1)) &&
+              _isLowSurrogate(b.codeUnitAt(bStart)))) {
+        count--;
+      }
+    }
+    return count;
+  }
+
+  bool _isHighSurrogate(int value) => value >= 0xD800 && value <= 0xDBFF;
+  bool _isLowSurrogate(int value) => value >= 0xDC00 && value <= 0xDFFF;
+
+  void _enqueueCursorMove(String text, int from, int to) {
+    if (from == to) return;
+    final start = from < to ? from : to;
+    final end = from < to ? to : from;
+    final count = text.substring(start, end).runes.length;
+    _enqueueRepeatedKey(to < from ? 'LEFT' : 'RIGHT', count);
+  }
+
+  void _enqueueRepeatedKey(String key, int count) {
+    for (var index = 0; index < count; index++) {
+      _enqueueLiveAction('keyboard_key', {'key': key});
+    }
+  }
+
+  void _enqueueLiveAction(
+    String action, [
+    Map<String, dynamic> payload = const {},
+  ]) {
+    _liveActionQueue = _liveActionQueue.then((_) async {
+      if (!mounted) return;
+      try {
+        await _actions.send(action, payload);
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _error = error.toString());
+      }
+    });
+  }
+
+  void _sendKeyboardKey(String key) {
+    if (!_liveTyping) {
+      _run('keyboard_key', {'key': key});
+      return;
+    }
+
+    if (key == 'ENTER') {
+      _replaceLiveSelection('\\n');
+    } else if (key == 'BACKSPACE') {
+      _deleteLiveText(forward: false);
+    } else if (key == 'DELETE') {
+      _deleteLiveText(forward: true);
+    } else {
+      _enqueueLiveAction('keyboard_key', {'key': key});
+    }
+  }
+
+  void _replaceLiveSelection(String replacement) {
+    final value = _textController.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final start = selection.start;
+    final end = selection.end;
+    final updated = value.text.replaceRange(start, end, replacement);
+    final caret = start + replacement.length;
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: caret),
+    );
+    _handleTextChanged(updated, caretOffset: caret);
+  }
+
+  void _deleteLiveText({required bool forward}) {
+    final value = _textController.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    var start = selection.start;
+    var end = selection.end;
+
+    if (selection.isCollapsed) {
+      if (forward) {
+        if (end >= value.text.length) {
+          _enqueueLiveAction('keyboard_key', {'key': 'DELETE'});
+          return;
+        }
+        final rune = value.text.substring(end).runes.first;
+        end += rune > 0xFFFF ? 2 : 1;
+      } else {
+        if (start <= 0) {
+          _enqueueLiveAction('keyboard_key', {'key': 'BACKSPACE'});
+          return;
+        }
+        final rune = value.text.substring(0, start).runes.last;
+        start -= rune > 0xFFFF ? 2 : 1;
+      }
+    }
+
+    final updated = value.text.replaceRange(start, end, '');
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start),
+    );
+    _handleTextChanged(updated, caretOffset: start);
   }
 
   Future<void> _confirmPower(String command) async {
@@ -206,50 +491,125 @@ class _RemoteViewState extends State<RemoteView> {
         const SizedBox(height: 14),
         _RemoteCard(
           title: 'Keyboard & text',
-          subtitle: 'Send text to the currently focused desktop app.',
+          subtitle: _liveTyping
+              ? 'Live typing is active · every change is sent to the PC.'
+              : 'Draft text first, or enable live typing to send each change.',
           enabled: _allowed('keyboard') && !_loading,
           child: Column(
             children: [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                value: _liveTyping,
+                onChanged: _loading || !_allowed('keyboard')
+                    ? null
+                    : _setLiveTyping,
+                title: const Text(
+                  'Live typing',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  _liveTyping
+                      ? 'Characters, edits and new lines go to the PC immediately.'
+                      : 'Each keystroke is sent as you type; no Send text button.',
+                  style: const TextStyle(fontSize: 10),
+                ),
+                activeThumbColor: const Color(0xFF6B96FF),
+              ),
               TextField(
                 controller: _textController,
+                focusNode: _textFocusNode,
                 minLines: 2,
                 maxLines: 4,
                 maxLength: 4096,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  hintText: 'Type text to send to your PC…',
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                onChanged: _handleTextChanged,
+                decoration: InputDecoration(
+                  hintText: _liveTyping
+                      ? 'Type here — changes are sent live to your PC…'
+                      : 'Type text to send to your PC…',
                   counterText: '',
                 ),
               ),
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: !_allowed('keyboard') || _loading || _textController.text.isEmpty
-                      ? null
-                      : () => _run('keyboard_text', {'text': _textController.text}),
-                  icon: const Icon(Icons.send_rounded),
-                  label: const Text('Send text'),
+              if (_liveTyping)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF35D07F).withValues(alpha: .09),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFF35D07F).withValues(alpha: .3),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.bolt_rounded,
+                        color: Color(0xFF35D07F),
+                        size: 17,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'LIVE · No manual send required',
+                          style: TextStyle(
+                            color: Color(0xFF8FE5B5),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: !_allowed('keyboard') ||
+                                _loading ||
+                                _textController.text.isEmpty
+                            ? null
+                            : _sendBufferedText,
+                        icon: const Icon(Icons.send_rounded),
+                        label: const Text('Send text'),
+                      ),
+                    ),
+                    if (_lastClearedText != null &&
+                        _textController.text.isEmpty) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _restoreLastText,
+                        icon: const Icon(Icons.undo_rounded),
+                        label: const Text('Restore'),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 7,
                 runSpacing: 7,
                 children: [
-                  _ActionButton('Enter', Icons.keyboard_return_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'ENTER'})),
-                  _ActionButton('Tab', Icons.keyboard_tab_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'TAB'})),
-                  _ActionButton('Esc', Icons.cancel_outlined, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'ESCAPE'})),
-                  _ActionButton('Backspace', Icons.backspace_outlined, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'BACKSPACE'})),
-                  _ActionButton('↑', Icons.keyboard_arrow_up_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'UP'})),
-                  _ActionButton('↓', Icons.keyboard_arrow_down_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'DOWN'})),
-                  _ActionButton('←', Icons.keyboard_arrow_left_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'LEFT'})),
-                  _ActionButton('→', Icons.keyboard_arrow_right_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'RIGHT'})),
-                  _ActionButton('Delete', Icons.delete_outline_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'DELETE'})),
-                  _ActionButton('Home', Icons.first_page_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'HOME'})),
-                  _ActionButton('End', Icons.last_page_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'END'})),
-                  _ActionButton('PgUp', Icons.keyboard_double_arrow_up_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'PAGE_UP'})),
-                  _ActionButton('PgDn', Icons.keyboard_double_arrow_down_rounded, !_allowed('keyboard'), () => _run('keyboard_key', {'key': 'PAGE_DOWN'})),
+                  _ActionButton('Enter', Icons.keyboard_return_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('ENTER')),
+                  _ActionButton('Tab', Icons.keyboard_tab_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('TAB')),
+                  _ActionButton('Esc', Icons.cancel_outlined, !_allowed('keyboard'), () => _sendKeyboardKey('ESCAPE')),
+                  _ActionButton('Backspace', Icons.backspace_outlined, !_allowed('keyboard'), () => _sendKeyboardKey('BACKSPACE')),
+                  _ActionButton('↑', Icons.keyboard_arrow_up_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('UP')),
+                  _ActionButton('↓', Icons.keyboard_arrow_down_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('DOWN')),
+                  _ActionButton('←', Icons.keyboard_arrow_left_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('LEFT')),
+                  _ActionButton('→', Icons.keyboard_arrow_right_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('RIGHT')),
+                  _ActionButton('Delete', Icons.delete_outline_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('DELETE')),
+                  _ActionButton('Home', Icons.first_page_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('HOME')),
+                  _ActionButton('End', Icons.last_page_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('END')),
+                  _ActionButton('PgUp', Icons.keyboard_double_arrow_up_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('PAGE_UP')),
+                  _ActionButton('PgDn', Icons.keyboard_double_arrow_down_rounded, !_allowed('keyboard'), () => _sendKeyboardKey('PAGE_DOWN')),
                 ],
               ),
               const SizedBox(height: 12),
