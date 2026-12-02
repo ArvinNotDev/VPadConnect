@@ -38,6 +38,7 @@ class _Contact:
     last_x: int
     last_y: int
     moved: bool = False
+    ended_at: float | None = None
 
 
 def _decode_touch_point(report: bytes, offset: int) -> TouchPoint | None:
@@ -271,6 +272,8 @@ class DualSenseTouchpadMouse:
                     <= self.TWO_FINGER_JOIN_SECONDS
                 and now - min(contact.started_at for contact in contacts)
                     <= self.TAP_MAX_SECONDS
+                and all(contact.ended_at is not None for contact in contacts)
+                and abs(contacts[0].ended_at - contacts[1].ended_at) <= 0.180
             ):
                 self._click("right", now)
             self._pending_tap = None
@@ -321,10 +324,17 @@ class DualSenseTouchpadMouse:
             return True
 
         if self._contacts and not current:
+            for contact in self._contacts.values():
+                contact.ended_at = now
             self._finish_gesture(now)
             return True
         if not current:
             return True
+
+        removed_ids = set(self._contacts) - set(current)
+        for contact_id in removed_ids:
+            self._contacts[contact_id].ended_at = now
+            self._contacts.pop(contact_id, None)
 
         new_ids = set(current) - set(self._contacts)
         if new_ids:

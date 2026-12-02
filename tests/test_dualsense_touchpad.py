@@ -118,6 +118,15 @@ def test_two_finger_tap_performs_right_click():
     assert ("up", "right") in mouse.events
 
 
+def test_two_finger_tap_requires_near_simultaneous_lift():
+    mouse = FakeMouse()
+    touchpad = DualSenseTouchpadMouse(mouse=mouse)
+    touchpad.process(_report([(1, 800, 400), (2, 1100, 400)]), now=1.00)
+    touchpad.process(_report([(2, 1100, 400)]), now=1.05)
+    touchpad.process(_report(), now=1.25)
+    assert ("down", "right") not in mouse.events
+
+
 def test_double_tap_hold_starts_drag_and_releases_on_lift():
     mouse = FakeMouse()
     touchpad = DualSenseTouchpadMouse(mouse=mouse)
