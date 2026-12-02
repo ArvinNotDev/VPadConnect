@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../core/theme/app_theme.dart';
 import '../models/pairing_target.dart';
 import '../models/paired_device.dart';
 import '../services/pairing_service.dart';
@@ -184,7 +185,7 @@ class _PairingScreenState extends State<PairingScreen> {
                 const SizedBox(height: 8),
                 const Text(
                   'Use the HTTPS address and six-digit code shown in the desktop Web Companion page.',
-                  style: TextStyle(color: Color(0xFF94A5BE), height: 1.45),
+                  style: TextStyle(color: AppTheme.muted, height: 1.45),
                 ),
                 const SizedBox(height: 20),
                 TextFormField(
@@ -345,14 +346,14 @@ class _PairingScreenState extends State<PairingScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(16),
                         gradient: const LinearGradient(
-                          colors: [Color(0xFF6B96FF), Color(0xFF54D6D0)],
+                          colors: [AppTheme.primary, AppTheme.cyan],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
                       ),
                       child: const Icon(
                         Icons.sports_esports_rounded,
-                        color: Color(0xFF07101F),
+                        color: AppTheme.background,
                         size: 27,
                       ),
                     ),
@@ -372,7 +373,7 @@ class _PairingScreenState extends State<PairingScreen> {
                         Text(
                           'Mobile Companion',
                           style: TextStyle(
-                            color: Color(0xFF94A5BE),
+                            color: AppTheme.muted,
                             fontSize: 12,
                           ),
                         ),
@@ -383,18 +384,17 @@ class _PairingScreenState extends State<PairingScreen> {
                 const SizedBox(height: 54),
                 const Text(
                   'Your PC.\nYour controls.',
-                  style: TextStyle(
+                  style: AppTheme.pageTitle.copyWith(
                     fontSize: 38,
                     height: 1.08,
                     letterSpacing: -1.2,
-                    fontWeight: FontWeight.w900,
                   ),
                 ),
                 const SizedBox(height: 14),
                 const Text(
                   'Connect your phone to VPadConnect and turn it into a game controller, touchpad, and remote control.',
                   style: TextStyle(
-                    color: Color(0xFF9AAAC0),
+                    color: AppTheme.muted,
                     height: 1.55,
                     fontSize: 15,
                   ),
@@ -406,7 +406,7 @@ class _PairingScreenState extends State<PairingScreen> {
                       child: Text(
                         'PAIRED PCS',
                         style: TextStyle(
-                          color: Color(0xFF8194B0),
+                          color: AppTheme.muted,
                           fontSize: 10,
                           fontWeight: FontWeight.w900,
                           letterSpacing: 1.5,
@@ -434,7 +434,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     child: Text(
                       'Your trusted PCs will appear here after the first QR pairing.',
                       style: TextStyle(
-                        color: Color(0xFF94A5BE),
+                        color: AppTheme.muted,
                         fontSize: 12,
                         height: 1.4,
                       ),
@@ -503,7 +503,7 @@ class _PairingScreenState extends State<PairingScreen> {
                     child: Text(
                       'No VPadConnect PCs found yet. Check that the desktop server is running on this Wi-Fi network. A network firewall can block discovery; QR pairing is still available.',
                       style: TextStyle(
-                        color: Color(0xFF94A5BE),
+                        color: AppTheme.muted,
                         fontSize: 12,
                         height: 1.4,
                       ),
@@ -541,16 +541,16 @@ class _PairingScreenState extends State<PairingScreen> {
                   const Text(
                     'Verifying the desktop identity and pairing securely…',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF94A5BE), fontSize: 12),
+                    style: TextStyle(color: AppTheme.muted, fontSize: 12),
                   ),
                 ],
                 if (_error != null) ...[
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF391D2B),
+                      color: AppTheme.danger.withValues(alpha: .12),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFF7B354D)),
+                      border: Border.all(color: AppTheme.danger.withValues(alpha: .45)),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -626,14 +626,14 @@ class _ConnectionCard extends StatelessWidget {
     final border = primary ? const Color(0xFF557AC6) : const Color(0xFF293B56);
     return Material(
       color: primary ? const Color(0xFF172947) : const Color(0xFF101A2A),
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(AppTheme.cardRadius),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         child: Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppTheme.cardRadius),
             border: Border.all(color: border),
           ),
           child: Row(
@@ -668,7 +668,7 @@ class _ConnectionCard extends StatelessWidget {
                     Text(
                       subtitle,
                       style: const TextStyle(
-                        color: Color(0xFF94A5BE),
+                        color: AppTheme.muted,
                         fontSize: 12,
                       ),
                     ),
@@ -678,7 +678,7 @@ class _ConnectionCard extends StatelessWidget {
               trailing ??
                   const Icon(
                     Icons.chevron_right_rounded,
-                    color: Color(0xFF8194B0),
+                    color: AppTheme.muted,
                   ),
             ],
           ),
