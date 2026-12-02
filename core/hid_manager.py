@@ -96,7 +96,7 @@ class HIDWorker(QObject):
         try:
             idle_cycles = 0
             read_timeout_ms = max(1, int(round(self.poll_interval * 1000.0)))
-            read_length = 78 if self._is_dualshock4() and self._is_bluetooth_transport() else 65
+            read_length = 78 if self._is_bluetooth_transport() and (self._is_dualshock4() or self._is_dualsense()) else 65
             while self._running and not self._stop_event.is_set():
                 try:
                     try:

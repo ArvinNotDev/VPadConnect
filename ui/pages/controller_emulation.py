@@ -6,7 +6,7 @@ from typing import Optional, Tuple
 from PySide6.QtWidgets import (
     QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QListWidget, QPushButton,
     QDialog, QListWidgetItem, QSizePolicy, QMessageBox, QFrame, QCheckBox,
-    QColorDialog, QDialogButtonBox, QSplitter
+    QColorDialog, QDialogButtonBox, QSplitter, QDoubleSpinBox, QSpinBox
 )
 from PySide6.QtCore import (
     Qt, Signal, Slot, QTimer, QThread, QObject, QUrl, QEasingCurve, QSize,
@@ -793,10 +793,110 @@ class DualSenseLightbarDialog(AnimatedDialog):
         }
 
 
+class DualSenseTouchpadDialog(AnimatedDialog):
+    """Per-controller settings for the DualSense touchpad mouse."""
+
+    def __init__(self, controller_name: str, settings: dict, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("DualSense Touchpad Mouse")
+        self.setMinimumWidth(390)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 14)
+        root.setSpacing(12)
+
+        identity = QLabel(f"Controller: {controller_name}")
+        identity.setWordWrap(True)
+        root.addWidget(identity)
+
+        description = QLabel(
+            "Use the DualSense touch surface as a desktop trackpad. "
+            "It works independently from stick mouse mode and XInput output."
+        )
+        description.setWordWrap(True)
+        description.setStyleSheet("color:#91a2bc; font-size:11px;")
+        root.addWidget(description)
+
+        self.enabled = QCheckBox("Enable touchpad as mouse")
+        self.enabled.setChecked(bool(settings.get("enabled", True)))
+        root.addWidget(self.enabled)
+
+        self.tap_to_click = QCheckBox("Tap to left-click")
+        self.tap_to_click.setChecked(bool(settings.get("tap_to_click", True)))
+        root.addWidget(self.tap_to_click)
+
+        self.reverse_scroll = QCheckBox("Reverse two-finger scrolling")
+        self.reverse_scroll.setChecked(bool(settings.get("reverse_scroll", False)))
+        root.addWidget(self.reverse_scroll)
+
+        def add_spin_row(label: str, control: QWidget) -> None:
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label), 1)
+            row.addWidget(control)
+            root.addLayout(row)
+
+        self.sensitivity = QDoubleSpinBox()
+        self.sensitivity.setRange(0.25, 4.0)
+        self.sensitivity.setSingleStep(0.10)
+        self.sensitivity.setDecimals(2)
+        self.sensitivity.setValue(float(settings.get("sensitivity", 1.7)))
+        add_spin_row("Pointer sensitivity", self.sensitivity)
+
+        self.scroll_sensitivity = QDoubleSpinBox()
+        self.scroll_sensitivity.setRange(0.25, 6.0)
+        self.scroll_sensitivity.setSingleStep(0.25)
+        self.scroll_sensitivity.setDecimals(2)
+        self.scroll_sensitivity.setValue(
+            float(settings.get("scroll_sensitivity", 2.0))
+        )
+        add_spin_row("Scroll sensitivity", self.scroll_sensitivity)
+
+        self.tap_delay = QSpinBox()
+        self.tap_delay.setRange(100, 500)
+        self.tap_delay.setSingleStep(25)
+        self.tap_delay.setSuffix(" ms")
+        self.tap_delay.setValue(int(settings.get("tap_delay_ms", 450)))
+        add_spin_row("Tap / double-tap delay", self.tap_delay)
+
+        self.enabled.toggled.connect(self._set_controls_enabled)
+        self._set_controls_enabled(self.enabled.isChecked())
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Save | QDialogButtonBox.Cancel,
+            orientation=Qt.Horizontal,
+        )
+        buttons.button(QDialogButtonBox.Save).setText("Save")
+        buttons.button(QDialogButtonBox.Cancel).setText("Cancel")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        root.addWidget(buttons)
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        for control in (
+            self.tap_to_click,
+            self.reverse_scroll,
+            self.sensitivity,
+            self.scroll_sensitivity,
+            self.tap_delay,
+        ):
+            control.setEnabled(bool(enabled))
+
+    def get_settings(self) -> dict:
+        return {
+            "enabled": self.enabled.isChecked(),
+            "sensitivity": self.sensitivity.value(),
+            "scroll_sensitivity": self.scroll_sensitivity.value(),
+            "reverse_scroll": self.reverse_scroll.isChecked(),
+            "tap_to_click": self.tap_to_click.isChecked(),
+            "tap_delay_ms": self.tap_delay.value(),
+        }
+
+
 class EmuListItemWidget(QWidget):
     emulate_requested = Signal(str, str, object)
     delete_requested = Signal(object)
     lightbar_requested = Signal(object)
+    touchpad_requested = Signal(object)
     layout_requested = Signal(object)
 
     def __init__(self, hid: str, emu: str, device=None, parent=None):
@@ -860,6 +960,15 @@ class EmuListItemWidget(QWidget):
         self.btn_lightbar.setToolTip("Configure this controller's Lightbar")
         self.btn_lightbar.clicked.connect(lambda: self.lightbar_requested.emit(self))
         layout.addWidget(self.btn_lightbar)
+
+        self.btn_touchpad = QPushButton("Touchpad")
+        self.btn_touchpad.setToolTip(
+            "Configure the DualSense touchpad as a desktop mouse"
+        )
+        self.btn_touchpad.clicked.connect(
+            lambda: self.touchpad_requested.emit(self)
+        )
+        layout.addWidget(self.btn_touchpad)
 
         self.btn_layout = QPushButton("Edit Layout")
         self.btn_layout.setToolTip(
@@ -946,6 +1055,7 @@ class EmuListItemWidget(QWidget):
             and is_dualsense_device(device.get("vendor_id"), device.get("product_id"))
         )
         self.btn_lightbar.setVisible(supported)
+        self.btn_touchpad.setVisible(supported)
 
     def set_battery(self, percent: int | None, charging: bool = False):
         if percent is None:
@@ -1530,6 +1640,7 @@ class ControllerEmulation(QWidget):
         widget.emulate_requested.connect(self._on_emulate_requested)
         widget.delete_requested.connect(lambda w=widget, i=item: self._on_delete_requested(w, i))
         widget.lightbar_requested.connect(self._on_lightbar_requested)
+        widget.touchpad_requested.connect(self._on_touchpad_requested)
         layout_handler = getattr(self, "_on_layout_requested", None)
         if callable(layout_handler):
             widget.layout_requested.connect(layout_handler)
@@ -1660,6 +1771,52 @@ class ControllerEmulation(QWidget):
             color, enabled = resolve_lightbar_color(updated, battery_state)
             output.set_color(color, enabled=enabled)
 
+    def _touchpad_settings_for_device(self, device: dict) -> tuple[str, dict]:
+        stable_id = stable_controller_id(
+            device.get("vendor_id"),
+            device.get("product_id"),
+            device.get("path"),
+            device.get("serial_number"),
+        )
+        return stable_id, self.settings.get_controller_touchpad_settings(stable_id)
+
+    def _on_touchpad_requested(self, widget: EmuListItemWidget) -> None:
+        item = self._find_item_by_widget(widget)
+        stored = item.data(Qt.UserRole) if item is not None else None
+        device = (stored or (None,))[0]
+        if not device:
+            record = self._mapping_records.get(id(item)) if item is not None else None
+            device = (record or {}).get("last_device")
+        if not device:
+            return
+
+        stable_id, current = self._touchpad_settings_for_device(device)
+        dialog = DualSenseTouchpadDialog(widget.hid, current, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        updated = dialog.get_settings()
+        try:
+            self.settings.set_controller_touchpad_settings(stable_id, updated)
+            self.settings.save()
+        except Exception as exc:
+            logger.exception("Could not save DualSense touchpad settings")
+            QMessageBox.critical(
+                self,
+                "Touchpad settings failed",
+                f"The touchpad settings could not be saved.\\n{exc}",
+            )
+            return
+
+        mapper = self.mappers.get(device.get("path"))
+        if mapper is not None:
+            mapper.configure_touchpad(updated)
+        self.notification_requested.emit(
+            "Touchpad settings saved",
+            f"Touchpad mouse settings for {widget.hid} have been saved.",
+            "success",
+        )
+
     def reload_controller_layouts(self) -> None:
         """Apply the newly activated profile's layout to connected controllers."""
         for record in list(self._mapping_records.values()):
@@ -1682,6 +1839,17 @@ class ControllerEmulation(QWidget):
             except (AttributeError, TypeError):
                 layout = {}
             mapper.configure_layout(layout)
+            if is_dualsense_device(
+                device.get("vendor_id"), device.get("product_id")
+            ):
+                try:
+                    mapper.configure_touchpad(
+                        self.settings.get_controller_touchpad_settings(stable_id)
+                    )
+                except (AttributeError, TypeError):
+                    logger.debug(
+                        "Could not reload DualSense touchpad settings", exc_info=True
+                    )
 
     def _on_layout_requested(self, widget: EmuListItemWidget) -> None:
         """Edit, persist, and apply the layout for one physical controller."""

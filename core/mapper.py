@@ -30,6 +30,7 @@ from core.dualsense_gyro import (
     is_dualsense, is_dualshock4,
 )
 from core.mouse import Mouse, MouseMotion
+from core.dualsense_touchpad import DualSenseTouchpadMouse
 from core.utils.controller_monitor import controllerMonitor
 from core.utils.hotkey_commander import HotkeyCommander
 from core.utils.paths import resource_path
@@ -83,6 +84,15 @@ class Mapper:
         self._battery_state = None
         self.lightbar_output = lightbar_output
         self.gyro_steering = None
+        self.touchpad_mouse = None
+        if is_dualsense(controller.vendor_id, controller.product_id):
+            try:
+                touchpad_settings = settings.get_controller_touchpad_settings(
+                    controller.stable_id
+                )
+            except (AttributeError, TypeError):
+                touchpad_settings = {}
+            self.touchpad_mouse = DualSenseTouchpadMouse(**touchpad_settings)
         try:
             self.lightbar_settings = settings.get_controller_lightbar_settings(
                 controller.stable_id
@@ -183,6 +193,9 @@ class Mapper:
             logger.info("Stopped mapping for %s", self.controller.name)
         self._connected = False
         self._mouse_motion.reset()
+        touchpad_mouse = getattr(self, "touchpad_mouse", None)
+        if touchpad_mouse is not None:
+            touchpad_mouse.reset()
         try:
             self.input_action_dispatcher.release_all()
         except Exception:
@@ -239,6 +252,13 @@ class Mapper:
                 )
                 self._last_raw_report_log_at = now
 
+        touchpad_mouse = getattr(self, "touchpad_mouse", None)
+        if touchpad_mouse is not None:
+            try:
+                touchpad_mouse.process(data)
+            except Exception:
+                logger.debug("DualSense touchpad processing failed", exc_info=True)
+
         if isinstance(self.emulator, EmulateX360):
             self._handle_x360_input(data)
         else:
@@ -248,6 +268,11 @@ class Mapper:
         """Handle device-level errors."""
         logger.error("Device error from %s: %s", self.controller.name, msg)
         self.stop()
+
+    def configure_touchpad(self, settings: dict) -> None:
+        """Apply per-controller touchpad preferences without restarting HID."""
+        if self.touchpad_mouse is not None:
+            self.touchpad_mouse.configure(settings)
 
     def set_gyro_factory_calibration(self, report: bytes) -> None:
         if self.gyro_steering is not None:

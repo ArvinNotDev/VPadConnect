@@ -246,6 +246,71 @@ class SettingsManager:
             str(bool(settings.get("charging_indication", False))).lower(),
         )
 
+    # -------- per-controller DualSense Touchpad Mouse --------
+    @staticmethod
+    def _touchpad_section(controller_id: str) -> str:
+        digest = hashlib.sha256(str(controller_id).encode("utf-8")).hexdigest()[:20]
+        return f"touchpad_{digest}"
+
+    def get_controller_touchpad_settings(self, controller_id: str) -> dict:
+        section = self._touchpad_section(controller_id)
+        if not self.config.has_section(section):
+            return {
+                "enabled": True,
+                "sensitivity": 1.7,
+                "scroll_sensitivity": 2.0,
+                "reverse_scroll": False,
+                "tap_to_click": True,
+                "tap_delay_ms": 450,
+            }
+        try:
+            sensitivity = self.config.getfloat(section, "sensitivity", fallback=1.7)
+        except (configparser.Error, ValueError):
+            sensitivity = 1.7
+        try:
+            scroll_sensitivity = self.config.getfloat(
+                section, "scroll_sensitivity", fallback=2.0
+            )
+        except (configparser.Error, ValueError):
+            scroll_sensitivity = 2.0
+        try:
+            tap_delay_ms = self.config.getint(section, "tap_delay_ms", fallback=450)
+        except (configparser.Error, ValueError):
+            tap_delay_ms = 450
+        return {
+            "enabled": self.config.getboolean(section, "enabled", fallback=True),
+            "sensitivity": max(0.25, min(4.0, sensitivity)),
+            "scroll_sensitivity": max(0.25, min(6.0, scroll_sensitivity)),
+            "reverse_scroll": self.config.getboolean(section, "reverse_scroll", fallback=False),
+            "tap_to_click": self.config.getboolean(section, "tap_to_click", fallback=True),
+            "tap_delay_ms": max(100, min(500, tap_delay_ms)),
+        }
+
+    def set_controller_touchpad_settings(
+        self, controller_id: str, settings: dict
+    ) -> None:
+        section = self._touchpad_section(controller_id)
+        if not self.config.has_section(section):
+            self.config.add_section(section)
+        sensitivity = max(0.25, min(4.0, float(settings.get("sensitivity", 1.7))))
+        scroll_sensitivity = max(
+            0.25, min(6.0, float(settings.get("scroll_sensitivity", 2.0)))
+        )
+        try:
+            tap_delay_ms = int(settings.get("tap_delay_ms", 450))
+        except (TypeError, ValueError):
+            tap_delay_ms = 450
+        values = {
+            "enabled": str(bool(settings.get("enabled", True))).lower(),
+            "sensitivity": f"{sensitivity:.3f}",
+            "scroll_sensitivity": f"{scroll_sensitivity:.3f}",
+            "reverse_scroll": str(bool(settings.get("reverse_scroll", False))).lower(),
+            "tap_to_click": str(bool(settings.get("tap_to_click", True))).lower(),
+            "tap_delay_ms": str(max(100, min(500, tap_delay_ms))),
+        }
+        for key, value in values.items():
+            self.config.set(section, key, value)
+
     # -------- per-controller physical button layouts --------
     @staticmethod
     def _controller_layout_section(controller_id: str) -> str:
