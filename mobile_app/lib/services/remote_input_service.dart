@@ -270,62 +270,56 @@ class RemoteInputService {
   }
 
   void setMode(String mode) {
-    _mode = mode == 'mouse' ? 'mouse' : 'gamepad';
-    _scheduleFlush(immediate: true);
-  }
-
-  void startMonitor() {
-    _monitorRequested = true;
-    final socket = _socket;
-    if (connected.value &&
-        socket != null &&
-        socket.readyState == WebSocket.open) {
-      socket.add(jsonEncode({'type': 'monitor_start'}));
-    }
-  }
-
-  void stopMonitor() {
-    _monitorRequested = false;
-    final socket = _socket;
-    if (socket != null && socket.readyState == WebSocket.open) {
-      socket.add(jsonEncode({'type': 'monitor_stop'}));
-    }
-    monitorData.value = null;
-  }
-
-  void sendProtocolMessage(Map<String, Object?> message) {
-    final socket = _socket;
-    if (!connected.value ||
-        socket == null ||
-        socket.readyState != WebSocket.open) {
+    final nextMode = mode == 'mouse' ? 'mouse' : 'gamepad';
+    if (_mode == nextMode) {
+      if (_dirty) _scheduleFlush(immediate: true);
       return;
     }
-    try {
-      socket.add(jsonEncode(message));
-    } catch (_) {
-      status.value = 'Reconnecting';
-    }
+    _mode = nextMode;
+    _scheduleFlush(immediate: true);
   }
 
   void setButton(String key, bool pressed) {
     if (!_buttons.containsKey(key)) return;
+    final nextValue = pressed ? 1 : 0;
+    final modeChanged = _mode != 'gamepad';
+    if (!modeChanged && _buttons[key] == nextValue) {
+      if (_dirty) _scheduleFlush(immediate: true);
+      return;
+    }
     _mode = 'gamepad';
-    _buttons[key] = pressed ? 1 : 0;
+    _buttons[key] = nextValue;
     _scheduleFlush(immediate: true);
   }
 
   void setAnalog(String key, double value, {bool immediate = false}) {
     if (!_analog.containsKey(key)) return;
+    final nextValue = value.round().clamp(0, 255).toInt();
+    final modeChanged = _mode != 'gamepad';
+    if (!modeChanged && _analog[key] == nextValue) {
+      if (immediate && _dirty) _scheduleFlush(immediate: true);
+      return;
+    }
     _mode = 'gamepad';
-    _analog[key] = value.round().clamp(0, 255).toInt();
+    _analog[key] = nextValue;
     _scheduleFlush(immediate: immediate);
   }
 
   void setStick(String stick, double x, double y) {
     if (stick != 'left' && stick != 'right') return;
+    final xKey = '${stick}_x';
+    final yKey = '${stick}_y';
+    final nextX = MotionAxisMapper.toGamepadAxisByte(x);
+    final nextY = MotionAxisMapper.toGamepadAxisByte(y);
+    final modeChanged = _mode != 'gamepad';
+    if (!modeChanged &&
+        _joystick[xKey] == nextX &&
+        _joystick[yKey] == nextY) {
+      return;
+    }
     _mode = 'gamepad';
-    _joystick['${stick}_x'] = MotionAxisMapper.toGamepadAxisByte(x);
-    _joystick['${stick}_y'] = MotionAxisMapper.toGamepadAxisByte(y);
+    _joystick[xKey] = nextX;
+    _joystick[yKey] = nextY;
     _scheduleFlush();
   }
 
@@ -352,8 +346,14 @@ class RemoteInputService {
 
   void setMouseButton(String key, bool pressed) {
     if (!const {'left', 'right', 'middle'}.contains(key)) return;
+    final nextValue = pressed ? 1 : 0;
+    final modeChanged = _mode != 'mouse';
+    if (!modeChanged && _mouse[key] == nextValue) {
+      if (_dirty) _scheduleFlush(immediate: true);
+      return;
+    }
     _mode = 'mouse';
-    _mouse[key] = pressed ? 1 : 0;
+    _mouse[key] = nextValue;
     _scheduleFlush(immediate: true);
   }
 
