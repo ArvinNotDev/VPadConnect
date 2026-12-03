@@ -101,6 +101,7 @@ class Mapper:
                     self.wiimote_settings = getter(controller.stable_id)
                 except Exception:
                     logger.debug("Could not load Wii Remote settings", exc_info=True)
+            self.wiimote_parser.configure_settings(self.wiimote_settings)
         if is_dualsense(controller.vendor_id, controller.product_id):
             try:
                 touchpad_settings = settings.get_controller_touchpad_settings(
@@ -374,8 +375,14 @@ class Mapper:
                 )
             screen_width, screen_height = Mouse.size()
             sensitivity = max(0.25, min(2.0, float(options.get("ir_sensitivity", 1.0))))
-            x = 0.5 + ((self._wiimote_ir_position[0] / 1023.0) - 0.5) * sensitivity
-            y = 0.5 + ((self._wiimote_ir_position[1] / 767.0) - 0.5) * sensitivity
+            x_min = int(options.get("ir_x_min", 0))
+            x_max = max(x_min + 1, int(options.get("ir_x_max", 1023)))
+            y_min = int(options.get("ir_y_min", 0))
+            y_max = max(y_min + 1, int(options.get("ir_y_max", 767)))
+            x_normalized = (self._wiimote_ir_position[0] - x_min) / (x_max - x_min)
+            y_normalized = (self._wiimote_ir_position[1] - y_min) / (y_max - y_min)
+            x = 0.5 + (x_normalized - 0.5) * sensitivity
+            y = 0.5 + (y_normalized - 0.5) * sensitivity
             if options.get("ir_invert_y", False):
                 y = 1.0 - y
             try:
@@ -394,6 +401,10 @@ class Mapper:
         if self.wiimote_parser is None:
             return
         self.wiimote_settings = dict(settings or {})
+        self.wiimote_parser.configure_settings(self.wiimote_settings)
+
+    def calibrate_wiimote_nunchuk(self) -> tuple[int, int] | None:
+        return self.wiimote_parser.calibrate_nunchuk_center() if self.wiimote_parser else None
 
     def calibrate_wiimote_gyro(self) -> bool:
         return bool(self.wiimote_motion and self.wiimote_motion.calibrate())

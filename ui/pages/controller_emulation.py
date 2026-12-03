@@ -23,6 +23,8 @@ from core.settings import SettingsManager
 from core.hid import HIDManager
 from core import hid
 from core.controller import stable_controller_id, is_preferred_sony_gamepad_interface
+from core.wiimote import is_wiimote_device
+from ui.pages.modal.wiimote_settings import WiiRemoteSettingsDialog
 from core.dualsense_lightbar import (
     DEFAULT_LIGHTBAR_COLOR,
     DualSenseLightbar,
@@ -898,6 +900,7 @@ class EmuListItemWidget(QWidget):
     lightbar_requested = Signal(object)
     touchpad_requested = Signal(object)
     layout_requested = Signal(object)
+    wiimote_requested = Signal(object)
 
     def __init__(self, hid: str, emu: str, device=None, parent=None):
         super().__init__(parent)
@@ -976,6 +979,11 @@ class EmuListItemWidget(QWidget):
         )
         self.btn_layout.clicked.connect(lambda: self.layout_requested.emit(self))
         layout.addWidget(self.btn_layout)
+
+        self.btn_wiimote = QPushButton("Wii Setup")
+        self.btn_wiimote.setToolTip("View Wii Remote sensors and configure MotionPlus, Nunchuk and IR controls")
+        self.btn_wiimote.clicked.connect(lambda: self.wiimote_requested.emit(self))
+        layout.addWidget(self.btn_wiimote)
         self.set_device(device)
 
         self.btn_emulate = QPushButton("Emulate")
@@ -1056,6 +1064,7 @@ class EmuListItemWidget(QWidget):
         )
         self.btn_lightbar.setVisible(supported)
         self.btn_touchpad.setVisible(supported)
+        self.btn_wiimote.setVisible(bool(device and is_wiimote_device(device)))
 
     def set_battery(self, percent: int | None, charging: bool = False):
         if percent is None:
@@ -1482,6 +1491,8 @@ class ControllerEmulation(QWidget):
                 name = "DualSense Edge (PS5 Controller)"
             elif vendor_id == 0x10C4 and product_id == 0x82C0:
                 name = "UnoJoy Controller (Arduino)"
+            elif is_wiimote_device(device):
+                name = device.get("product_string") or "Nintendo Wii Remote"
             else:
                 continue
 
@@ -1644,6 +1655,7 @@ class ControllerEmulation(QWidget):
         layout_handler = getattr(self, "_on_layout_requested", None)
         if callable(layout_handler):
             widget.layout_requested.connect(layout_handler)
+        widget.wiimote_requested.connect(self._on_wiimote_requested)
 
         # A newly configured, already-detected controller is immediately ready
         # for use. The same button then becomes Stop if the user wants to pause it.
@@ -1690,6 +1702,8 @@ class ControllerEmulation(QWidget):
             return "Dualsense"
         if vid == 0x10C4 and pid == 0x82C0:
             return "Unojoy"
+        if is_wiimote_device(device):
+            return "WiiRemote"
         return "Generic"
 
     def _auto_reconnect_enabled(self) -> bool:
@@ -1964,6 +1978,42 @@ class ControllerEmulation(QWidget):
                 f"The input layout for {widget.hid} was saved to application settings only.",
                 "warning",
             )
+
+    def _on_wiimote_requested(self, widget: EmuListItemWidget) -> None:
+        """Open live Wii Remote diagnostics and persist this device's options."""
+        item = self._find_item_by_widget(widget)
+        stored = item.data(Qt.UserRole) if item is not None else None
+        device = (stored or (None,))[0]
+        if not device and item is not None:
+            record = self._mapping_records.get(id(item))
+            device = (record or {}).get("last_device")
+        if not device:
+            QMessageBox.warning(self, "Wii Remote unavailable", "Connect this Wii Remote before opening its setup.")
+            return
+        path = device.get("path")
+        mapper = self.mappers.get(path)
+        if mapper is None:
+            QMessageBox.warning(self, "Wii Remote stopped", "Start emulation to view live Wii Remote sensors and configure its features.")
+            return
+        stable_id = stable_controller_id(
+            device.get("vendor_id"), device.get("product_id"),
+            device.get("path"), device.get("serial_number"),
+        )
+        try:
+            current = self.settings.get_controller_wiimote_settings(stable_id)
+        except Exception:
+            current = {}
+        dialog = WiiRemoteSettingsDialog(widget.hid, mapper, current, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        updated = dialog.get_settings()
+        try:
+            self.settings.set_controller_wiimote_settings(stable_id, updated)
+            self.settings.save()
+            mapper.configure_wiimote(self.settings.get_controller_wiimote_settings(stable_id))
+        except Exception as exc:
+            logger.exception("Could not save Wii Remote settings")
+            QMessageBox.critical(self, "Wii Remote settings failed", str(exc))
 
     @Slot(bool)
     def set_raw_hid_monitor_active(self, active: bool) -> None:

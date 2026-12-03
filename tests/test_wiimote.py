@@ -135,3 +135,56 @@ def test_classic_and_nunchuk_states_build_compatible_generic_input_reports():
     assert report[8] & 0x01
     assert report[9] & 0x02
     assert report[10] == 0
+
+
+def test_wiimote_parser_applies_nunchuk_center_calibration_and_deadzone():
+    parser = WiiRemoteParser()
+    parser.configure_settings({
+        "nunchuk_stick_x_center": 120,
+        "nunchuk_stick_y_center": 140,
+        "nunchuk_deadzone": 0.15,
+    })
+    state, _ = parser.handle_report(bytes((0x20, 0, 0, 0x02, 0xFF)))
+    memory = bytes((0x21, 0, 0, 0, 0x00, 0xFA)) + bytes.fromhex("0000a4200000") + bytes(10)
+    parser.handle_report(memory)
+    report = bytes((0x37, 0, 0, 128, 128, 128)) + bytes(10) + bytes((120, 140, 64, 64, 64, 0x00))
+    state, _ = parser.handle_report(report)
+    assert state.extension == "nunchuk"
+    assert state.left_stick == (128, 128)
+
+
+def test_motion_processor_integrates_gyro_calibrates_and_recenters():
+    from core.wiimote import WiiMotionProcessor
+
+    processor = WiiMotionProcessor()
+    for _ in range(20):
+        processor.update({"rates_dps": (0.0, 0.0, 2.0)}, 0.01, deadzone_dps=0.0, smoothing=0.0)
+    assert processor.calibrate() is True
+    processor.update({"rates_dps": (0.0, 0.0, 12.0)}, 0.02, deadzone_dps=0.0, smoothing=0.0)
+    before = processor.to_stick()
+    assert before[0] > 128
+    processor.recenter()
+    assert processor.to_stick() == (128, 128)
+
+
+def test_wiimote_settings_are_per_controller_and_factory_reset_clears_them(tmp_path):
+    from core.settings import SettingsManager
+
+    manager = SettingsManager(tmp_path / "settings.conf")
+    manager.set_controller_wiimote_settings("wiimote-a", {
+        "gyro_to_right_stick": True,
+        "gyro_sensitivity": 2.5,
+        "ir_x_min": 100,
+        "ir_x_max": 900,
+    })
+    manager.set_controller_wiimote_settings("wiimote-b", {"ir_pointer_enabled": True})
+    manager.save()
+
+    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_to_right_stick"] is True
+    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_sensitivity"] == 2.5
+    assert manager.get_controller_wiimote_settings("wiimote-b")["ir_pointer_enabled"] is True
+    assert manager.get_controller_wiimote_settings("wiimote-a")["ir_pointer_enabled"] is False
+
+    manager.reset_to_factory_defaults()
+    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_to_right_stick"] is False
+    assert not any(section.startswith("wiimote_") for section in manager.config.sections())

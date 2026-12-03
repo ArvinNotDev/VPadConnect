@@ -321,6 +321,30 @@ class WiiRemoteParser:
         self._extension_memory_pending = False
         self._motionplus_memory_pending = False
         self._motionplus_probe_pending = True
+        self.nunchuk_calibration = {"stick_x_center": 128, "stick_y_center": 128}
+        self.nunchuk_deadzone = 0.08
+        self._nunchuk_samples: list[tuple[int, int]] = []
+
+    def configure_settings(self, settings: dict | None) -> None:
+        settings = settings if isinstance(settings, dict) else {}
+        self.nunchuk_calibration = {
+            "stick_x_center": max(1, min(254, int(settings.get("nunchuk_stick_x_center", 128)))),
+            "stick_y_center": max(1, min(254, int(settings.get("nunchuk_stick_y_center", 128)))),
+        }
+        self.nunchuk_deadzone = max(0.0, min(0.5, float(settings.get("nunchuk_deadzone", 0.08))))
+
+    def calibrate_nunchuk_center(self) -> tuple[int, int] | None:
+        if len(self._nunchuk_samples) < 10:
+            return None
+        count = len(self._nunchuk_samples)
+        center_x = int(round(sum(sample[0] for sample in self._nunchuk_samples) / count))
+        center_y = int(round(sum(sample[1] for sample in self._nunchuk_samples) / count))
+        self.nunchuk_calibration = {
+            "stick_x_center": max(1, min(254, center_x)),
+            "stick_y_center": max(1, min(254, center_y)),
+        }
+        self._nunchuk_samples.clear()
+        return self.nunchuk_calibration["stick_x_center"], self.nunchuk_calibration["stick_y_center"]
 
     def handle_report(self, data: bytes | bytearray | list[int]) -> tuple[WiiRemoteState, tuple[bytes, ...]]:
         report = normalize_input_report(data)
@@ -426,7 +450,14 @@ class WiiRemoteParser:
                         if extension.get("accelerometer"):
                             self.state.accelerometer = extension["accelerometer"]
             elif self.state.extension == "nunchuk":
-                extension = parse_nunchuk(extension_data[:6])
+                raw_extension = extension_data[:6]
+                if len(raw_extension) >= 2:
+                    self._nunchuk_samples.append((raw_extension[0], raw_extension[1]))
+                    if len(self._nunchuk_samples) > 120:
+                        del self._nunchuk_samples[:len(self._nunchuk_samples) - 120]
+                extension = parse_nunchuk(
+                    raw_extension, self.nunchuk_calibration, self.nunchuk_deadzone
+                )
                 if extension:
                     self.state.buttons.update(extension["buttons"])
                     self.state.left_stick = extension["left_stick"]

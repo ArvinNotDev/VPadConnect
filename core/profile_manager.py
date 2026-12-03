@@ -595,11 +595,11 @@ class ProfileManager:
         saved_layout_sections = {
             section
             for section in data
-            if section.startswith("controller_layout_")
+            if section.startswith(("controller_layout_", "wiimote_"))
         }
         for section in cfg.sections():
             if (
-                section.startswith("controller_layout_")
+                section.startswith(("controller_layout_", "wiimote_"))
                 and section not in saved_layout_sections
             ):
                 cfg.remove_section(section)

@@ -406,6 +406,95 @@ class SettingsManager:
             for axis in ("x", "y", "z"):
                 self.config.remove_option(section, f"center_{axis}")
 
+    # -------- per-controller Wii Remote --------
+    @staticmethod
+    def _wiimote_section(controller_id: str) -> str:
+        digest = hashlib.sha256(str(controller_id).encode("utf-8")).hexdigest()[:20]
+        return f"wiimote_{digest}"
+
+    def get_controller_wiimote_settings(self, controller_id: str) -> dict:
+        section = self._wiimote_section(controller_id)
+        defaults = {
+            "gyro_to_right_stick": False,
+            "gyro_to_mouse": False,
+            "gyro_sensitivity": 1.0,
+            "gyro_deadzone_dps": 1.5,
+            "gyro_smoothing": 0.08,
+            "gyro_invert_x": False,
+            "gyro_invert_y": False,
+            "tilt_to_right_stick": False,
+            "ir_pointer_enabled": False,
+            "ir_invert_y": False,
+            "ir_sensitivity": 1.0,
+            "ir_smoothing": 0.04,
+            "ir_x_min": 0,
+            "ir_x_max": 1023,
+            "ir_y_min": 0,
+            "ir_y_max": 767,
+            "nunchuk_stick_x_center": 128,
+            "nunchuk_stick_y_center": 128,
+            "nunchuk_deadzone": 0.08,
+        }
+        if not self.config.has_section(section):
+            return defaults
+        result = {}
+        for key, default in defaults.items():
+            try:
+                if isinstance(default, bool):
+                    result[key] = self.config.getboolean(section, key, fallback=default)
+                elif isinstance(default, int):
+                    result[key] = self.config.getint(section, key, fallback=default)
+                else:
+                    result[key] = self.config.getfloat(section, key, fallback=default)
+            except (configparser.Error, ValueError):
+                result[key] = default
+        result["gyro_sensitivity"] = max(0.05, min(8.0, result["gyro_sensitivity"]))
+        result["gyro_deadzone_dps"] = max(0.0, min(25.0, result["gyro_deadzone_dps"]))
+        result["gyro_smoothing"] = max(0.0, min(0.5, result["gyro_smoothing"]))
+        result["ir_sensitivity"] = max(0.25, min(2.0, result["ir_sensitivity"]))
+        result["ir_smoothing"] = max(0.0, min(0.5, result["ir_smoothing"]))
+        result["nunchuk_deadzone"] = max(0.0, min(0.5, result["nunchuk_deadzone"]))
+        for key in ("ir_x_min", "ir_x_max"):
+            result[key] = max(0, min(1023, result[key]))
+        for key in ("ir_y_min", "ir_y_max"):
+            result[key] = max(0, min(767, result[key]))
+        if result["ir_x_max"] <= result["ir_x_min"]:
+            result["ir_x_min"], result["ir_x_max"] = 0, 1023
+        if result["ir_y_max"] <= result["ir_y_min"]:
+            result["ir_y_min"], result["ir_y_max"] = 0, 767
+        for key in ("nunchuk_stick_x_center", "nunchuk_stick_y_center"):
+            result[key] = max(1, min(254, result[key]))
+        return result
+
+    def set_controller_wiimote_settings(self, controller_id: str, settings: dict) -> None:
+        section = self._wiimote_section(controller_id)
+        if not self.config.has_section(section):
+            self.config.add_section(section)
+        values = self.get_controller_wiimote_settings(controller_id)
+        values.update(settings if isinstance(settings, dict) else {})
+        bool_keys = {
+            "gyro_to_right_stick", "gyro_to_mouse", "gyro_invert_x",
+            "gyro_invert_y", "tilt_to_right_stick", "ir_pointer_enabled", "ir_invert_y",
+        }
+        int_limits = {
+            "ir_x_min": (0, 1023), "ir_x_max": (0, 1023),
+            "ir_y_min": (0, 767), "ir_y_max": (0, 767),
+            "nunchuk_stick_x_center": (1, 254), "nunchuk_stick_y_center": (1, 254),
+        }
+        float_limits = {
+            "gyro_sensitivity": (0.05, 8.0), "gyro_deadzone_dps": (0.0, 25.0),
+            "gyro_smoothing": (0.0, 0.5), "ir_sensitivity": (0.25, 2.0),
+            "ir_smoothing": (0.0, 0.5), "nunchuk_deadzone": (0.0, 0.5),
+        }
+        for key in bool_keys:
+            self.config.set(section, key, str(bool(values.get(key, False))).lower())
+        for key, (low, high) in int_limits.items():
+            value = max(low, min(high, int(values.get(key, low))))
+            self.config.set(section, key, str(value))
+        for key, (low, high) in float_limits.items():
+            value = max(low, min(high, float(values.get(key, 0.0))))
+            self.config.set(section, key, f"{value:.5f}")
+
     # -------- ui --------
     def get_ui_language(self):
         return self.config.get("ui", "language", fallback="eng")
