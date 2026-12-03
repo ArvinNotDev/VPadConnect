@@ -137,6 +137,14 @@ overwriting existing AppData files or deleting the legacy copies.
 - Keep controller profiles and application settings between launches.
 - Use developer diagnostics when investigating device or report-handling issues.
 
+### Nintendo Wii Remote
+- Supports Nintendo RVL-CNT-01 (Wii Remote) and RVL-CNT-01-TR / Wii Remote Plus Bluetooth HID devices when Windows exposes them through HIDAPI.
+- The Wii Remote is mapped through the same virtual Xbox 360 controller pipeline as other physical HID controllers. Default buttons, D-Pad, Nunchuk sticks/buttons, and Classic Controller controls can be edited with **Edit Layout**.
+- Open **Wii Setup** on the controller row for live extension, battery, accelerometer, MotionPlus and IR status; per-device calibration and motion/pointer settings are stored in AppData.
+- MotionPlus gyro functions are enabled only after a supported MotionPlus ID is detected. A standard Wii Remote without MotionPlus provides accelerometer-based tilt only.
+- IR pointer mode requires an IR sensor bar or two compatible IR emitters positioned above or below the display. The bar supplies infrared light; it does not need to be connected to the PC as a data device.
+- Wii Remote rumble is binary on/off because the original controller does not expose independent analog motor intensity.
+
 ### Sony controller features
 
 VPadConnect contains dedicated profiles and controller-specific handling for Sony devices.
@@ -218,6 +226,15 @@ Review the PC Remote permissions in VPadConnect before pairing a device. Disable
 Download and run <code>VPadConnect-Setup.exe</code> from the [latest release](https://github.com/ArvinNotDev/VPadConnect/releases/latest). Complete setup and restart Windows if the driver installer requests it.
 
 ### 2. Connect a controller
+
+#### Pair a Nintendo Wii Remote on Windows
+1. Open **Windows Settings → Bluetooth & devices → Add device → Bluetooth**. Use a classic Bluetooth adapter; the Wii Remote is not a Bluetooth LE controller.
+2. Press the red **SYNC** button under the battery cover, or press **1 + 2** to make the remote discoverable. Select **Nintendo RVL-CNT-01** when it appears. If Windows requests a PIN, try `0000`; pairing behavior varies with the Bluetooth adapter and Windows stack.
+3. Return to VPadConnect → **Controller Emulation → Add Controller → Refresh**, select the detected Wii Remote, then choose **Emulate Xbox**.
+4. Start emulation and open **Wii Setup** to confirm battery, extension, accelerometer, IR and MotionPlus status.
+
+For MotionPlus gyro input, use a Wii Remote Plus with built-in MotionPlus or attach the MotionPlus accessory to the bottom expansion connector of an original remote. For IR pointer input, place a powered Wii sensor bar or a compatible two-emitter IR bar above or below the display and enable **IR Pointer** in **Wii Setup**. A Nunchuk or Classic Controller plugs into the remote's lower expansion connector.
+
 
 Connect your controller using USB or Bluetooth, then launch VPadConnect.
 
@@ -476,6 +493,8 @@ The Web Companion uses a local self-signed certificate, which browsers do not tr
 
 - VPadConnect is beta software; behavior can vary across Windows versions, controller revisions, USB/Bluetooth modes, and HID interfaces.
 - Generic HID support depends on the device's report format. Not every controller can be expected to work automatically.
+- Wii Remote pairing and report delivery depend on the Windows Bluetooth stack and adapter. The application cannot pair a remote that Windows does not expose as a HID device.
+- MotionPlus gyro and IR pointer behavior still require physical validation with the corresponding accessories. The IR pointer needs two visible IR emitters; losing both points freezes pointer movement instead of moving the cursor unpredictably.
 - DualShock 4 gyro steering and rumble were added in Beta 3 but have not yet been physically validated with a DualShock 4 controller.
 - ViGEmBus is retired; virtual XInput compatibility with future Windows releases is not guaranteed.
 - Keyboard and mouse output from physical-controller layouts uses the local Windows input backends; keyboard injection behavior may depend on Windows permissions and the target game's input handling.
