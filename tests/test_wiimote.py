@@ -1,12 +1,15 @@
 from core.wiimote import (
     WiiRemoteParser,
     WiiRemoteState,
+    accelerometer_tilt_to_stick,
     build_generic_report,
     initialization_reports,
     hidapi_output_payload,
     is_wiimote_device,
     output_report,
+    normalize_accelerometer,
     parse_accelerometer,
+    parse_accelerometer_calibration,
     parse_button_word,
     parse_classic,
     parse_extension_id,
@@ -33,11 +36,13 @@ def test_output_commands_have_expected_transaction_and_register_layout():
     assert set_player_led(2) == bytes.fromhex("521120")
     assert set_rumble(True) == bytes.fromhex("521001")
     assert request_status_bytes() == bytes.fromhex("521500")
-    assert read_register(0xA400FA, 6) == bytes.fromhex("521700A400FA0006")
+    assert read_register(0xA400FA, 6) == bytes.fromhex("521704A400FA0006")
+    assert read_register(0x000016, 10) == bytes.fromhex("5217000016000A")
+    assert read_register(0x000020, 10) == bytes.fromhex("5217000020000A")
     assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155") + bytes(15)
     assert output_report(0x10, 0) == b"\x52\x10\x00"
     startup = initialization_reports()
-    assert len(startup) == 9
+    assert len(startup) == 11
     assert startup[1] == output_report(0x13, 0x06)
     assert startup[2] == output_report(0x1A, 0x06)
     assert startup[3] == write_register(0xB00030, b"\x01")
@@ -45,7 +50,9 @@ def test_output_commands_have_expected_transaction_and_register_layout():
     assert startup[5] == write_register(0xB0001A, bytes.fromhex("6303"))
     assert startup[6] == write_register(0xB00033, b"\x01")
     assert startup[7] == write_register(0xB00030, b"\x08")
-    assert startup[8] == set_report_mode()
+    assert startup[8] == read_register(0x000016, 10)
+    assert startup[9] == read_register(0x000020, 10)
+    assert startup[10] == set_report_mode()
     assert [hidapi_output_payload(set_player_led(player)) for player in range(1, 5)] == [
         bytes.fromhex("1110"), bytes.fromhex("1120"),
         bytes.fromhex("1140"), bytes.fromhex("1180"),
@@ -75,12 +82,41 @@ def test_core_buttons_and_accelerometer_decode_all_axis_lsb_bits():
     assert parse_accelerometer(report) == {"x": 512, "y": 256, "z": 768}
 
 
+def test_factory_accelerometer_calibration_decodes_and_normalizes_all_axes():
+    calibration_bytes = bytes.fromhex("808080009A9A9A00") + bytes(2)
+    calibration = parse_accelerometer_calibration(calibration_bytes)
+    assert calibration == {
+        "zero_g": {"x": 512, "y": 512, "z": 512},
+        "one_g": {"x": 616, "y": 616, "z": 616},
+    }
+    normalized = normalize_accelerometer(
+        {"x": 616, "y": 512, "z": 408}, calibration
+    )
+    assert normalized == {"x": 1.0, "y": 0.0, "z": -1.0}
+
+
+def test_tilt_mapping_corrects_both_reversed_motion_axes():
+    horizontal = accelerometer_tilt_to_stick({"x": 0.5, "y": 0.0, "z": 0.866})
+    vertical = accelerometer_tilt_to_stick({"x": 0.0, "y": 0.5, "z": 0.866})
+    assert horizontal[0] < 128
+    assert vertical[1] > 128
+    assert horizontal[1] == 128
+    assert vertical[0] == 128
+
+
 def test_nunchuk_stick_buttons_and_accelerometer_are_decoded():
     result = parse_nunchuk(bytes((128, 128, 64, 65, 66, 0b00101101)))
     assert result is not None
     assert result["left_stick"] == (128, 128)
     assert result["buttons"] == {"nunchuk_c": True, "nunchuk_z": False}
     assert result["accelerometer"] == {"x": 259, "y": 262, "z": 264}
+    # Nunchuk raw Y is down-positive; XInput positive Y is up.
+    up = parse_nunchuk(bytes((228, 27, 64, 65, 66, 0x00)))
+    down = parse_nunchuk(bytes((35, 220, 64, 65, 66, 0x00)))
+    assert up["left_stick"][0] > 128
+    assert up["left_stick"][1] > 128
+    assert down["left_stick"][0] < 128
+    assert down["left_stick"][1] < 128
 
 
 def test_classic_controller_and_pro_compatible_six_byte_payload():
@@ -112,7 +148,7 @@ def test_ir_invalid_points_are_discarded_and_valid_points_are_kept():
 
 
 def test_status_report_reports_extension_and_battery():
-    status = parse_status_report(bytes((0x20, 0, 0, 0x02, 0x80)))
+    status = parse_status_report(bytes((0x20, 0, 0, 0x02, 0, 0, 0x80)))
     assert status["extension_connected"] is True
     assert status["battery_percent"] in (50, 51)
     assert status["low_battery"] is False
@@ -128,9 +164,10 @@ def test_parser_handles_short_and_unknown_reports_without_crashing():
 
 def test_parser_requests_extension_id_when_status_reports_insertion():
     parser = WiiRemoteParser()
-    state, commands = parser.handle_report(bytes((0x20, 0, 0, 0x02, 0xFF)))
+    state, commands = parser.handle_report(bytes((0x20, 0, 0, 0x02, 0, 0, 0xFF)))
     assert state.extension_connected is True
-    assert len(commands) == 3
+    assert len(commands) == 4
+    assert commands[0] == set_report_mode()
     assert commands[-1] == read_register(0xA400FA, 6)
 
 
@@ -155,13 +192,23 @@ def test_wiimote_parser_applies_nunchuk_center_calibration_and_deadzone():
         "nunchuk_stick_y_center": 140,
         "nunchuk_deadzone": 0.15,
     })
-    state, _ = parser.handle_report(bytes((0x20, 0, 0, 0x02, 0xFF)))
-    memory = bytes((0x21, 0, 0, 0, 0x00, 0xFA)) + bytes.fromhex("0000a4200000") + bytes(10)
+    state, _ = parser.handle_report(bytes((0x20, 0, 0, 0x02, 0, 0, 0xFF)))
+    memory = bytes((0x21, 0, 0, 0x50, 0x00, 0xFA)) + bytes.fromhex("0000a4200000") + bytes(10)
     parser.handle_report(memory)
     report = bytes((0x37, 0, 0, 128, 128, 128)) + bytes(10) + bytes((120, 140, 64, 64, 64, 0x00))
     state, _ = parser.handle_report(report)
     assert state.extension == "nunchuk"
     assert state.left_stick == (128, 128)
+
+
+def test_parser_accepts_factory_calibration_memory_response():
+    parser = WiiRemoteParser()
+    calibration_bytes = bytes.fromhex("808080009A9A9A00") + bytes(2)
+    memory = bytes((0x21, 0, 0, 0x90, 0x00, 0x16)) + calibration_bytes
+    state, _ = parser.handle_report(memory)
+    assert state.accelerometer_calibrated is True
+    assert parser.accelerometer_calibration["zero_g"]["x"] == 512
+    assert parser.accelerometer_calibration["one_g"]["z"] == 616
 
 
 def test_wiimote_settings_are_per_controller_and_factory_reset_clears_them(tmp_path):
@@ -215,7 +262,7 @@ def test_status_extension_removal_resets_cached_extension_and_restarts_core_mode
     parser = WiiRemoteParser()
     parser.state.extension = "nunchuk"
     parser.state.extension_connected = True
-    state, commands = parser.handle_report(bytes((0x20, 0, 0, 0, 0xFF)))
+    state, commands = parser.handle_report(bytes((0x20, 0, 0, 0, 0, 0, 0xFF)))
     assert state.extension is None
     assert state.left_stick == (128, 128)
     assert commands == (set_report_mode(),)

@@ -120,13 +120,19 @@ def write_register(address: int, data: bytes) -> bytes:
 
 
 def read_register(address: int, size: int = 6) -> bytes:
-    """Request up to 16 bytes from a Wii Remote memory-mapped register."""
+    """Read Wii Remote EEPROM or an I2C control-register address.
+
+    READ_DATA's MM bit must be 0x04 for the speaker, extension and IR
+    register spaces (A2/A4/B0). EEPROM reads, including sensor calibration,
+    use MM=0x00.
+    """
     size = int(size)
     if not 1 <= size <= 16:
         raise ValueError("Wii Remote register reads must request 1..16 bytes")
     address = int(address) & 0xFFFFFF
+    memory_type = 0x04 if ((address >> 16) & 0xFF) in (0xA2, 0xA4, 0xB0) else 0x00
     return output_report(
-        0x17, 0x00, (address >> 16) & 0xFF,
+        0x17, memory_type, (address >> 16) & 0xFF,
         (address >> 8) & 0xFF, address & 0xFF, 0x00, size,
     )
 
@@ -149,6 +155,12 @@ def initialization_reports(enable_ir: bool = True) -> tuple[bytes, ...]:
             write_register(0xB00033, b"\x01"),
             write_register(0xB00030, b"\x08"),
         ))
+    # Read the factory accelerometer calibration (zero-G and +1G values).
+    # Nintendo remotes mirror this block at 0x20 as a fallback copy.
+    reports.extend((
+        read_register(0x000016, 10),
+        read_register(0x000020, 10),
+    ))
     reports.append(set_report_mode(REPORT_CORE_ACCEL_IR_EXT6))
     return tuple(reports)
 
@@ -172,6 +184,84 @@ def parse_accelerometer(report: bytes) -> dict[str, int] | None:
     }
 
 
+def parse_accelerometer_calibration(data: bytes | bytearray) -> dict | None:
+    """Decode the Wii Remote EEPROM zero-G and +1G calibration block."""
+    raw = bytes(data)
+    if len(raw) < 8:
+        return None
+
+    zero_lsb = raw[3]
+    one_lsb = raw[7]
+    zero_g = {
+        "x": (raw[0] << 2) | ((zero_lsb >> 4) & 0x03),
+        "y": (raw[1] << 2) | ((zero_lsb >> 2) & 0x03),
+        "z": (raw[2] << 2) | (zero_lsb & 0x03),
+    }
+    one_g = {
+        "x": (raw[4] << 2) | ((one_lsb >> 4) & 0x03),
+        "y": (raw[5] << 2) | ((one_lsb >> 2) & 0x03),
+        "z": (raw[6] << 2) | (one_lsb & 0x03),
+    }
+
+    # Reject erased/corrupt EEPROM contents; each axis should have a useful
+    # zero-to-one-gravity span while remaining within the sensor's 10-bit range.
+    for axis in ("x", "y", "z"):
+        delta = one_g[axis] - zero_g[axis]
+        if not (20 <= abs(delta) <= 512):
+            return None
+        if not (0 <= zero_g[axis] <= 1023 and 0 <= one_g[axis] <= 1023):
+            return None
+
+    return {"zero_g": zero_g, "one_g": one_g}
+
+
+def normalize_accelerometer(
+    raw: dict[str, int],
+    calibration: dict | None = None,
+) -> dict[str, float]:
+    """Convert raw Wii Remote accelerometer counts to calibrated G units."""
+    fallback_zero = {"x": 512, "y": 512, "z": 512}
+    fallback_one = {"x": 616, "y": 616, "z": 616}
+    zero_g = calibration.get("zero_g", fallback_zero) if isinstance(calibration, dict) else fallback_zero
+    one_g = calibration.get("one_g", fallback_one) if isinstance(calibration, dict) else fallback_one
+    result = {}
+    for axis in ("x", "y", "z"):
+        zero = float(zero_g.get(axis, fallback_zero[axis]))
+        one = float(one_g.get(axis, fallback_one[axis]))
+        span = one - zero
+        if abs(span) < 1:
+            span = fallback_one[axis] - fallback_zero[axis]
+        result[axis] = (float(raw.get(axis, zero)) - zero) / span
+    return result
+
+
+def accelerometer_tilt_to_stick(
+    acceleration_g: dict[str, float],
+    max_tilt_degrees: float = 35.0,
+    deadzone_degrees: float = 2.0,
+) -> tuple[int, int]:
+    """Map calibrated gravity tilt to a centered stick, correcting both axes."""
+    x = float(acceleration_g.get("x", 0.0))
+    y = float(acceleration_g.get("y", 0.0))
+    z = float(acceleration_g.get("z", 1.0))
+    roll = math.degrees(math.atan2(x, math.hypot(y, z)))
+    pitch = math.degrees(math.atan2(y, math.hypot(x, z)))
+
+    limit = max(5.0, float(max_tilt_degrees))
+    deadzone = max(0.0, min(limit - 1.0, float(deadzone_degrees)))
+
+    def axis_from_angle(angle: float) -> int:
+        magnitude = abs(angle)
+        if magnitude <= deadzone:
+            return 128
+        scaled = min(1.0, (magnitude - deadzone) / (limit - deadzone))
+        signed = math.copysign(scaled, angle)
+        return max(0, min(255, int(round(128 + signed * 127))))
+
+    # Both motion axes were reversed in VPadConnect's previous tilt mapping.
+    return axis_from_angle(-roll), axis_from_angle(pitch)
+
+
 def _stick_axis(value: int, center: int = 128, deadzone: float = 0.08) -> int:
     """Normalize an 8-bit stick axis to 0..255 with center/deadzone handling."""
     value = max(0, min(255, int(value)))
@@ -193,7 +283,9 @@ def parse_nunchuk(data: bytes, calibration: dict | None = None,
         return None
     calibration = calibration if isinstance(calibration, dict) else {}
     sx = _stick_axis(data[0], calibration.get("stick_x_center", 128), deadzone)
-    sy = _stick_axis(data[1], calibration.get("stick_y_center", 128), deadzone)
+    # Nunchuk Y grows toward physical down; XInput positive Y is up.
+    raw_y_center = int(calibration.get("stick_y_center", 128))
+    sy = _stick_axis(255 - data[1], 255 - raw_y_center, deadzone)
     packed = data[5]
     accel = {
         "x": (data[2] << 2) | ((packed >> 2) & 0x03),
@@ -276,7 +368,7 @@ def parse_extension_id(data: bytes) -> str | None:
 
 
 def parse_status_report(report: bytes) -> dict | None:
-    if len(report) < 5 or report[0] != REPORT_STATUS:
+    if len(report) < 7 or report[0] != REPORT_STATUS:
         return None
     flags = report[3]
     return {
@@ -284,8 +376,8 @@ def parse_status_report(report: bytes) -> dict | None:
         "speaker_enabled": bool(flags & 0x04),
         "ir_enabled": bool(flags & 0x08),
         "low_battery": bool(flags & 0x01),
-        "battery_raw": report[4],
-        "battery_percent": max(0, min(100, int(round(report[4] * 100 / 255)))),
+        "battery_raw": report[6],
+        "battery_percent": max(0, min(100, int(round(report[6] * 100 / 255)))),
     }
 
 
@@ -297,6 +389,9 @@ class WiiRemoteState:
     left_trigger: int = 0
     right_trigger: int = 0
     accelerometer: dict | None = None
+    accelerometer_g: dict[str, float] | None = None
+    accelerometer_calibrated: bool = False
+    nunchuk_accelerometer: dict | None = None
     ir_points: tuple[tuple[int, int], ...] = ()
     extension: str | None = None
     extension_connected: bool = False
@@ -312,6 +407,7 @@ class WiiRemoteParser:
     def __init__(self) -> None:
         self.state = WiiRemoteState()
         self._extension_memory_pending = False
+        self.accelerometer_calibration: dict | None = None
         self.nunchuk_calibration = {"stick_x_center": 128, "stick_y_center": 128}
         self.nunchuk_deadzone = 0.08
         self._nunchuk_samples: list[tuple[int, int]] = []
@@ -352,34 +448,60 @@ class WiiRemoteParser:
             self.state.extension_connected = status["extension_connected"]
             self.state.battery_percent = status["battery_percent"]
             self.state.low_battery = status["low_battery"]
-            if status["extension_connected"] and not self._extension_memory_pending:
-                self._extension_memory_pending = True
-                commands.extend((
-                    write_register(0xA400F0, b"\x55"),
-                    write_register(0xA400FB, b"\x00"),
-                    read_register(0xA400FA, 6),
-                ))
-            elif not status["extension_connected"] and self.state.extension is not None:
-                self.state.extension = None
-                self.state.left_stick = (128, 128)
-                self.state.right_stick = (128, 128)
-                self.state.left_trigger = 0
-                self.state.right_trigger = 0
-                self.state.extension_changed = True
-                self._nunchuk_samples.clear()
-                commands.append(set_report_mode())
+
+            # Wii Remote status reports reset the active data-reporting mode.
+            # Restore core+accelerometer+IR+extension reports after every status.
+            commands.append(set_report_mode(REPORT_CORE_ACCEL_IR_EXT6))
+
+            if status["extension_connected"]:
+                if self.state.extension is None and not self._extension_memory_pending:
+                    self._extension_memory_pending = True
+                    commands.extend((
+                        write_register(0xA400F0, b"\x55"),
+                        write_register(0xA400FB, b"\x00"),
+                        read_register(0xA400FA, 6),
+                    ))
+            else:
+                self._extension_memory_pending = False
+                if self.state.extension is not None:
+                    self.state.extension = None
+                    self.state.left_stick = (128, 128)
+                    self.state.right_stick = (128, 128)
+                    self.state.left_trigger = 0
+                    self.state.right_trigger = 0
+                    self.state.extension_changed = True
+                    self._nunchuk_samples.clear()
+                self.state.nunchuk_accelerometer = None
             return self.state, tuple(commands)
 
         if report_id == REPORT_MEMORY:
-            # 0x21: report ID, buttons, size/error, address, then register data.
-            if len(report) >= 12 and (report[3] & 0x0F) == 0:
+            # 0x21: report ID, buttons, size/error, address, then data bytes.
+            if len(report) >= 7:
+                size_error = report[3]
+                read_error = size_error & 0x0F
+                payload_size = ((size_error >> 4) & 0x0F) + 1
                 address = (report[4] << 8) | report[5]
-                payload = report[6:]
+                payload = report[6:6 + payload_size]
+
                 if address == 0x00FA and self._extension_memory_pending:
-                    self.state.extension = parse_extension_id(payload)
-                    self.state.extension_changed = True
                     self._extension_memory_pending = False
-                    commands.append(set_report_mode())
+                    if read_error == 0 and len(payload) >= 6:
+                        self.state.extension = parse_extension_id(payload)
+                        self.state.extension_changed = True
+                    return self.state, tuple(commands)
+
+                if address in (0x0016, 0x0020) and read_error == 0:
+                    calibration = parse_accelerometer_calibration(payload)
+                    if calibration is not None:
+                        # Prefer the primary block; use its mirrored copy only
+                        # when the primary block was unavailable or invalid.
+                        if address == 0x0016 or self.accelerometer_calibration is None:
+                            self.accelerometer_calibration = calibration
+                            self.state.accelerometer_calibrated = True
+                            if self.state.accelerometer is not None:
+                                self.state.accelerometer_g = normalize_accelerometer(
+                                    self.state.accelerometer, calibration
+                                )
             return self.state, tuple(commands)
 
         buttons = parse_button_word(report)
@@ -389,6 +511,11 @@ class WiiRemoteParser:
         if report_id in (REPORT_CORE_ACCEL, REPORT_CORE_ACCEL_IR,
                          REPORT_CORE_ACCEL_EXT16, REPORT_CORE_ACCEL_IR_EXT6):
             self.state.accelerometer = parse_accelerometer(report)
+            if self.state.accelerometer is not None:
+                self.state.accelerometer_g = normalize_accelerometer(
+                    self.state.accelerometer, self.accelerometer_calibration
+                )
+                self.state.accelerometer_calibrated = self.accelerometer_calibration is not None
 
         if report_id in (REPORT_CORE_ACCEL_IR, REPORT_CORE_IR_EXT9):
             self.state.ir_points = parse_ir_points(report[6:16] if report_id == REPORT_CORE_ACCEL_IR else report[3:13])
@@ -427,7 +554,9 @@ class WiiRemoteParser:
                 self.state.left_trigger = extension["left_trigger"]
                 self.state.right_trigger = extension["right_trigger"]
                 if extension.get("accelerometer"):
-                    self.state.accelerometer = extension["accelerometer"]
+                    # Keep the Nunchuk sensor separate from the Wii Remote's
+                    # accelerometer so remote tilt steering remains stable.
+                    self.state.nunchuk_accelerometer = extension["accelerometer"]
 
         if self.state.extension not in ("nunchuk", "classic"):
             self.state.left_stick = (128, 128)

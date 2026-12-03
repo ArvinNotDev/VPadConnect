@@ -35,7 +35,8 @@ from core.utils.controller_monitor import controllerMonitor
 from core.utils.hotkey_commander import HotkeyCommander
 from core.utils.paths import resource_path
 from core.wiimote import (
-    WiiRemoteParser, build_generic_report, set_player_led, set_rumble,
+    WiiRemoteParser, accelerometer_tilt_to_stick, build_generic_report,
+    set_player_led, set_rumble,
 )
 
 logger = logging.getLogger("vpadconnect.mapper")
@@ -92,6 +93,7 @@ class Mapper:
         self.wiimote_state = None
         self.wiimote_settings = {}
         self._wiimote_last_report_at = None
+        self._wiimote_accel_filtered: dict[str, float] | None = None
         self._wiimote_ir_position = None
         self._wiimote_prev_ir_a = False
         self._wiimote_prev_ir_b = False
@@ -332,18 +334,26 @@ class Mapper:
         options = self.wiimote_settings if isinstance(self.wiimote_settings, dict) else {}
 
         if options.get("tilt_to_right_stick", False) and state.accelerometer:
-            accel = state.accelerometer
-            ax = (float(accel["x"]) - 512.0) / 512.0
-            ay = (float(accel["y"]) - 512.0) / 512.0
-            az = (float(accel["z"]) - 512.0) / 512.0
-            roll = math.degrees(math.atan2(ax, max(0.05, math.sqrt(ay * ay + az * az))))
-            pitch = math.degrees(math.atan2(ay, max(0.05, math.sqrt(ax * ax + az * az))))
-            tilt_x = max(-1.0, min(1.0, roll / 45.0))
-            tilt_y = max(-1.0, min(1.0, pitch / 45.0))
-            state.right_stick = (
-                max(0, min(255, int(round(128 + tilt_x * 127)))),
-                max(0, min(255, int(round(128 - tilt_y * 127)))),
+            accel_g = state.accelerometer_g or {
+                "x": (float(state.accelerometer["x"]) - 512.0) / 104.0,
+                "y": (float(state.accelerometer["y"]) - 512.0) / 104.0,
+                "z": (float(state.accelerometer["z"]) - 512.0) / 104.0,
+            }
+            smoothing = 0.055
+            alpha = 1.0 - math.exp(-dt / smoothing)
+            if self._wiimote_accel_filtered is None:
+                self._wiimote_accel_filtered = dict(accel_g)
+            else:
+                for axis in ("x", "y", "z"):
+                    previous = self._wiimote_accel_filtered.get(axis, accel_g[axis])
+                    self._wiimote_accel_filtered[axis] = (
+                        previous + (float(accel_g[axis]) - previous) * alpha
+                    )
+            state.right_stick = accelerometer_tilt_to_stick(
+                self._wiimote_accel_filtered
             )
+        elif not options.get("tilt_to_right_stick", False):
+            self._wiimote_accel_filtered = None
 
         if options.get("ir_pointer_enabled", False):
             ir_a = bool(state.buttons.get("a") or state.buttons.get("classic_a"))

@@ -117,7 +117,7 @@ class HIDWorker(QObject):
             read_timeout_ms = max(1, int(round(self.poll_interval * 1000.0)))
             is_wiimote = self._is_wiimote()
             read_length = (
-                22 if is_wiimote else
+                64 if is_wiimote else
                 78 if self._is_bluetooth_transport() and (self._is_dualshock4() or self._is_dualsense())
                 else 65
             )
