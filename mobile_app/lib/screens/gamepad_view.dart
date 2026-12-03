@@ -1326,29 +1326,47 @@ class _AnalogStick extends StatefulWidget {
   State<_AnalogStick> createState() => _AnalogStickState();
 }
 
+class _StickVisualState {
+  const _StickVisualState({
+    this.position = Offset.zero,
+    this.held = false,
+  });
+
+  final Offset position;
+  final bool held;
+}
+
 class _AnalogStickState extends State<_AnalogStick> {
   int? _pointer;
-  Offset _position = Offset.zero;
+  final ValueNotifier<_StickVisualState> _visual =
+      ValueNotifier<_StickVisualState>(const _StickVisualState());
 
   void _update(PointerEvent event) {
     final center = Offset(widget.size / 2, widget.size / 2);
     var next = (event.localPosition - center) / (widget.size * .37);
     final magnitude = next.distance;
     if (magnitude > 1) next /= magnitude;
+
+    // Keep input delivery on the pointer event; only the tiny thumb layer
+    // listens for visual changes, so movement never rebuilds the control tree.
     widget.onChanged(next, true);
-    setState(() => _position = next);
+    final current = _visual.value;
+    if (current.position != next || !current.held) {
+      _visual.value = _StickVisualState(position: next, held: true);
+    }
   }
 
   void _end(PointerEvent event) {
     if (_pointer != event.pointer) return;
     _pointer = null;
     widget.onChanged(Offset.zero, false);
-    setState(() => _position = Offset.zero);
+    _visual.value = const _StickVisualState();
   }
 
   @override
   void dispose() {
     if (_pointer != null) widget.onChanged(Offset.zero, false);
+    _visual.dispose();
     super.dispose();
   }
 
@@ -1374,8 +1392,13 @@ class _AnalogStickState extends State<_AnalogStick> {
         onEnd: _end,
         child: RepaintBoundary(
           child: CustomPaint(
-            painter: _StickPainter(_position, held: _pointer != null),
-            child: const SizedBox.expand(),
+            painter: const _StickBasePainter(),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _StickThumbPainter(_visual),
+                child: const SizedBox.expand(),
+              ),
+            ),
           ),
         ),
       ),
@@ -1383,11 +1406,9 @@ class _AnalogStickState extends State<_AnalogStick> {
   );
 }
 
-class _StickPainter extends CustomPainter {
-  const _StickPainter(this.position, {required this.held});
-
-  final Offset position;
-  final bool held;
+/// Static artwork is painted once and remains cached while the thumb moves.
+class _StickBasePainter extends CustomPainter {
+  const _StickBasePainter();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1395,7 +1416,7 @@ class _StickPainter extends CustomPainter {
     if (radius <= 0) return;
     final center = size.center(Offset.zero);
     final base = Rect.fromCircle(center: center, radius: radius);
-    final outline = Paint()..style = PaintingStyle.stroke;
+
     canvas.drawCircle(
       center,
       radius * .97,
@@ -1411,10 +1432,15 @@ class _StickPainter extends CustomPainter {
       radius * .88,
       Paint()..color = const Color(0xFF0C1420),
     );
-    outline
-      ..color = held ? const Color(0xFF608AC3) : const Color(0xFF2B4058)
-      ..strokeWidth = 1.2;
-    canvas.drawCircle(center, radius * .74, outline);
+    canvas.drawCircle(
+      center,
+      radius * .74,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = const Color(0xFF2B4058),
+    );
+
     final guide = Paint()
       ..color = const Color(0xFF3A4D68)
       ..strokeWidth = 1.3;
@@ -1430,35 +1456,58 @@ class _StickPainter extends CustomPainter {
         guide,
       );
     }
-    final thumb = center + position * (radius * .59);
+  }
+
+  @override
+  bool shouldRepaint(covariant _StickBasePainter oldDelegate) => false;
+}
+
+/// Only the thumb is repainted for each pointer update. This avoids rebuilding
+/// the page and redrawing the static gradients/guides on every touch sample.
+class _StickThumbPainter extends CustomPainter {
+  _StickThumbPainter(this.visual) : super(repaint: visual);
+
+  final ValueListenable<_StickVisualState> visual;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = size.shortestSide / 2;
+    if (radius <= 0) return;
+
+    final state = visual.value;
+    final center = size.center(Offset.zero);
+    final thumb = center + state.position * (radius * .59);
     final cap = Rect.fromCircle(center: thumb, radius: radius * .31);
-    final path = Path()..addOval(cap);
-    canvas.drawShadow(path, const Color(0xE0000000), 5, false);
+
+    // A crisp offset shade replaces the per-frame canvas.drawShadow() call.
     canvas.drawOval(
-      cap,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: held
-              ? const [Color(0xFF8CACD6), Color(0xFF2E4A6A)]
-              : const [Color(0xFF647F9E), Color(0xFF26384F)],
-        ).createShader(cap),
+      cap.shift(Offset(0, radius * .035)),
+      Paint()..color = const Color(0x66000000),
     );
     canvas.drawOval(
       cap,
-      outline..color = held ? _blue : const Color(0xFF819BB9),
+      Paint()
+        ..color = state.held
+            ? const Color(0xFF789BC9)
+            : const Color(0xFF647F9E),
+    );
+    canvas.drawOval(
+      cap,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = state.held ? _blue : const Color(0xFF819BB9),
     );
     canvas.drawCircle(
       thumb,
       radius * .22,
-      outline..color = const Color(0x63303F52),
+      Paint()..color = const Color(0x63303F52),
     );
   }
 
   @override
-  bool shouldRepaint(covariant _StickPainter oldDelegate) =>
-      position != oldDelegate.position || held != oldDelegate.held;
+  bool shouldRepaint(covariant _StickThumbPainter oldDelegate) =>
+      oldDelegate.visual != visual;
 }
 
 class _LabeledControl extends StatelessWidget {
