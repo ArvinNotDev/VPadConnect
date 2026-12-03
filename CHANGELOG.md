@@ -3,6 +3,38 @@
 All notable user-facing changes to VPadConnect are documented
 here. Version numbers follow semantic-versioning conventions where practical.
 
+## [0.2.1-beta.7] — 2026-12-03
+
+### Wii Remote and Nunchuk
+
+- Fixed extension register reads to use the correct I²C memory space and
+  decode the Wii Remote memory-report size and error fields, allowing Nunchuk
+  identification to complete reliably.
+- Restore the selected continuous input-report mode after status reports and
+  use a full-size HID input buffer for Wii Remote reports.
+- Read and validate factory accelerometer calibration data from EEPROM, with
+  the mirrored calibration block as a fallback, and normalize motion readings
+  before tilt mapping.
+- Corrected both axes in accelerometer tilt-to-stick mapping and reversed the
+  Nunchuk vertical stick convention to match XInput.
+- Kept Nunchuk accelerometer data separate from the Wii Remote accelerometer
+  so extension sensor values cannot overwrite remote motion data.
+
+### Release packaging
+
+- Bump desktop and Windows installer product versions to `0.2.1-beta.7` and
+  `0.2.1.7`, respectively.
+- Set the new Android APK version to `0.2.1` (version code `7`).
+- Build a new Windows Setup installer and Android APK. Reuse the Beta 6 PS Vita
+  VPK byte-for-byte; no Vita rebuild is included.
+
+### Validation
+
+- The GitHub Actions regression workflow passed, including Wii Remote protocol,
+  extension, calibration, axis-direction and settings tests.
+- Automated tests do not replace physical validation with a Wii Remote and
+  Nunchuk over the target Windows Bluetooth adapter.
+
 ## [0.2.1-beta.6] — 2026-12-02
 
 ### New features
@@ -221,6 +253,7 @@ current desktop and Web Companion work into a fresh downloadable Windows release
 
 - Added live vibration settings and XInput vibration testing.
 
+[0.2.1-beta.7]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.7
 [0.2.1-beta.1]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.1
 [0.2.1-beta.6]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.6
 [0.2.1-beta.4]: https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.4

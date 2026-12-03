@@ -1,7 +1,7 @@
 name: vpadconnect_mobile
 description: Native Flutter companion for VPadConnect.
 publish_to: "none"
-version: 0.2.1+5
+version: 0.2.1+7
 
 environment:
   sdk: ">=3.8.0 <4.0.0"

@@ -75,15 +75,15 @@ The recommended way to install VPadConnect is the **Windows x64 setup installer*
 
 The installer is self-contained: it includes the application and the official ViGEmBus 1.22.0 installer. Python and an internet connection during installation are not required. The release also provides <code>SHA256SUMS.txt</code> for checksum verification.
 
-The **Beta 6** release includes three platform downloads:
+The **Beta 7** release includes three platform downloads:
 
 | File | Platform | Notes |
 |---|---|---|
-| <code>VPadConnect-Setup.exe</code> | Windows x64 | Newly built desktop setup installer |
-| <code>VPadConnect.apk</code> | Android | The existing Beta 5 APK, reused byte-for-byte; no new Android build is planned |
-| <code>VPadConnect-Vita.vpk</code> | PS Vita | Native homebrew companion package; hardware testing is still pending |
+| <code>VPadConnect-Setup.exe</code> | Windows x64 | Freshly rebuilt from the Beta 7 desktop source |
+| <code>VPadConnect.apk</code> | Android | Freshly rebuilt from the Beta 7 Flutter source (version code 7) |
+| <code>VPadConnect-Vita.vpk</code> | PS Vita | The Beta 6 VPK reused unchanged; no Vita rebuild |
 
-All three files are attached to the same [Beta 6 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
+All three files are attached to the same [Beta 7 GitHub Release](https://github.com/ArvinNotDev/VPadConnect/releases/latest).
 
 ### System requirements
 
@@ -519,8 +519,8 @@ Please avoid attaching pairing codes, session tokens, private TLS keys, or other
 
 ## Release notes
 
-- [Latest release — VPadConnect Beta 6](https://github.com/ArvinNotDev/VPadConnect/releases/latest)
-- [Previous release — VPadConnect 0.2.1 Beta 5](https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.5)
+- [Latest release — VPadConnect 0.2.1 Beta 7](https://github.com/ArvinNotDev/VPadConnect/releases/latest)
+- [Previous release — VPadConnect 0.2.1 Beta 6](https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.6)
 - [Full changelog](CHANGELOG.md)
 
 ## License
