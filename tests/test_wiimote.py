@@ -59,7 +59,7 @@ def test_nunchuk_stick_buttons_and_accelerometer_are_decoded():
     assert result is not None
     assert result["left_stick"] == (128, 128)
     assert result["buttons"] == {"nunchuk_c": True, "nunchuk_z": False}
-    assert result["accelerometer"] == {"x": 258, "y": 260, "z": 264}
+    assert result["accelerometer"] == {"x": 259, "y": 262, "z": 264}
 
 
 def test_classic_controller_and_pro_compatible_six_byte_payload():

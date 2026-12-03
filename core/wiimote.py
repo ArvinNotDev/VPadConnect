@@ -320,6 +320,7 @@ class WiiRemoteParser:
         self.state = WiiRemoteState()
         self._extension_memory_pending = False
         self._motionplus_memory_pending = False
+        self._motionplus_probe_pending = True
 
     def handle_report(self, data: bytes | bytearray | list[int]) -> tuple[WiiRemoteState, tuple[bytes, ...]]:
         report = normalize_input_report(data)
@@ -361,6 +362,8 @@ class WiiRemoteParser:
                     self.state.extension_changed = True
                     self._extension_memory_pending = False
                     if extension == "motionplus":
+                        self.state.motionplus_available = True
+                        self._motionplus_memory_pending = True
                         commands.extend((
                             write_register(0xA400F0, b"\x55"),
                             write_register(0xA400FE, b"\x04"),
@@ -372,14 +375,18 @@ class WiiRemoteParser:
                     self.state.motionplus_available = True
                     self.state.extension_changed = True
                     self._motionplus_memory_pending = False
-                elif address == 0x00FA and parse_extension_id(payload) == "motionplus":
-                    self.state.motionplus_available = True
-                    self._motionplus_memory_pending = True
-                    commands.extend((
-                        write_register(0xA600F0, b"\x55"),
-                        write_register(0xA600FE, b"\x04"),
-                        read_register(0xA400FA, 6),
-                    ))
+                elif address == 0x00FA and self._motionplus_probe_pending:
+                    self._motionplus_probe_pending = False
+                    if parse_extension_id(payload) == "motionplus":
+                        self.state.motionplus_available = True
+                        self.state.extension = "motionplus"
+                        self.state.extension_changed = True
+                        self._motionplus_memory_pending = True
+                        commands.extend((
+                            write_register(0xA600F0, b"\x55"),
+                            write_register(0xA600FE, b"\x04"),
+                            read_register(0xA400FA, 6),
+                        ))
             return self.state, tuple(commands)
 
         buttons = parse_button_word(report)
@@ -474,3 +481,88 @@ def build_generic_report(state: WiiRemoteState) -> bytes:
     }
     report[10] = hat_values.get(frozenset(pressed), 8)
     return bytes(report)
+
+
+class WiiMotionProcessor:
+    """Small gyro integrator with stationary calibration and a recenterable origin."""
+
+    def __init__(self) -> None:
+        self.center_rates = [0.0, 0.0, 0.0]
+        self.orientation = [0.0, 0.0]
+        self._origin = [0.0, 0.0]
+        self._filtered_rates = [0.0, 0.0, 0.0]
+        self._samples: list[tuple[float, float, float]] = []
+
+    def reset(self) -> None:
+        self.orientation[:] = (0.0, 0.0)
+        self._origin[:] = (0.0, 0.0)
+        self._filtered_rates[:] = (0.0, 0.0, 0.0)
+        self._samples.clear()
+
+    def update(
+        self,
+        gyro: dict | None,
+        dt: float,
+        sensitivity: float = 1.0,
+        deadzone_dps: float = 1.5,
+        smoothing: float = 0.08,
+        invert_x: bool = False,
+        invert_y: bool = False,
+    ) -> tuple[int, int]:
+        if not isinstance(gyro, dict):
+            return self.to_stick(invert_x, invert_y)
+        rates = gyro.get("rates_dps")
+        if not isinstance(rates, (tuple, list)) or len(rates) != 3:
+            return self.to_stick(invert_x, invert_y)
+        rates = tuple(float(value) for value in rates)
+        self._samples.append(rates)
+        if len(self._samples) > 180:
+            del self._samples[:len(self._samples) - 180]
+
+        dt = max(0.0005, min(0.05, float(dt)))
+        sensitivity = max(0.05, min(8.0, float(sensitivity)))
+        deadzone = max(0.0, min(25.0, float(deadzone_dps)))
+        smoothing = max(0.0, min(0.5, float(smoothing)))
+        alpha = 1.0 if smoothing <= 0 else 1.0 - math.exp(-dt / smoothing)
+
+        for index, value in enumerate(rates):
+            value -= self.center_rates[index]
+            if abs(value) < deadzone:
+                value = 0.0
+            self._filtered_rates[index] += (value - self._filtered_rates[index]) * alpha
+
+        # With the remote held like a pointer, Z rotation steers horizontally
+        # and X rotation steers vertically. Calibration removes per-unit bias.
+        self.orientation[0] += self._filtered_rates[2] * dt * sensitivity
+        self.orientation[1] += self._filtered_rates[0] * dt * sensitivity
+        self.orientation[0] = max(-90.0, min(90.0, self.orientation[0]))
+        self.orientation[1] = max(-90.0, min(90.0, self.orientation[1]))
+        return self.to_stick(invert_x, invert_y)
+
+    def to_stick(self, invert_x: bool = False, invert_y: bool = False) -> tuple[int, int]:
+        x_angle = self.orientation[0] - self._origin[0]
+        y_angle = self.orientation[1] - self._origin[1]
+        x = max(-1.0, min(1.0, x_angle / 45.0))
+        y = max(-1.0, min(1.0, y_angle / 45.0))
+        if invert_x:
+            x = -x
+        if invert_y:
+            y = -y
+        return (
+            max(0, min(255, int(round(128 + x * 127)))),
+            max(0, min(255, int(round(128 - y * 127)))),
+        )
+
+    def calibrate(self) -> bool:
+        """Estimate gyro bias from the recent stationary sample window."""
+        if len(self._samples) < 10:
+            return False
+        self.center_rates = [
+            sum(sample[axis] for sample in self._samples) / len(self._samples)
+            for axis in range(3)
+        ]
+        self._filtered_rates[:] = (0.0, 0.0, 0.0)
+        return True
+
+    def recenter(self) -> None:
+        self._origin = list(self.orientation)

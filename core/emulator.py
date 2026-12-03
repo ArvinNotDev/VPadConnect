@@ -26,7 +26,8 @@ class ListOfAllControllers:
 class EmulateX360:
     def __init__(self, device_path, controller_name, hotkey, rumble_enabled=False,
                  rumble_transport=None, vibration_enabled=True,
-                 rumble_controller_key=None, rumble_controller_type="Dualsense"):
+                 rumble_controller_key=None, rumble_controller_type="Dualsense",
+                 rumble_callback=None):
         self.device_path = device_path
         self.controller_name = controller_name
         self.hotkey = hotkey
@@ -34,6 +35,7 @@ class EmulateX360:
         self.is_monitoring = False
         self.could_instantiate = False
         self.rumble = None
+        self._external_rumble_callback = rumble_callback
         if rumble_enabled:
             rumble_class = DualShock4Rumble if rumble_controller_type == "Dualshock4" else DualSenseRumble
             self.rumble = rumble_class(
@@ -63,7 +65,7 @@ class EmulateX360:
     def instantiate_vg(self):
         try:
             self.v_x360 = vg.VX360Gamepad()
-            if self.rumble is not None:
+            if self.rumble is not None or self._external_rumble_callback is not None:
                 try:
                     self.v_x360.register_notification(self._on_xinput_vibration)
                 except Exception as exc:
@@ -77,7 +79,7 @@ class EmulateX360:
 
     @property
     def supports_rumble(self):
-        return self.rumble is not None
+        return self.rumble is not None or self._external_rumble_callback is not None
 
     @property
     def vibration_enabled(self):
@@ -85,12 +87,19 @@ class EmulateX360:
 
     def set_vibration_enabled(self, enabled):
         self._vibration_enabled = bool(enabled)
-        if not self._vibration_enabled and self.rumble is not None:
-            self.rumble.set_xinput_vibration(0, 0)
+        if not self._vibration_enabled:
+            if self.rumble is not None:
+                self.rumble.set_xinput_vibration(0, 0)
+            if self._external_rumble_callback is not None:
+                self._external_rumble_callback(False)
 
     def set_xinput_vibration(self, left_motor, right_motor):
-        """Queue independent Xbox left/right motor values without blocking input."""
-        if self.vibration_enabled:
+        """Forward XInput rumble to the physical device without blocking input."""
+        if not self.vibration_enabled:
+            return
+        if self._external_rumble_callback is not None:
+            self._external_rumble_callback(bool(left_motor or right_motor))
+        elif self.rumble is not None:
             self.rumble.set_xinput_vibration(left_motor, right_motor)
 
     def reset_output(self) -> None:
@@ -223,6 +232,11 @@ class EmulateX360:
             self.v_x360.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT)
 
     def shutdown(self):
+        if self._external_rumble_callback is not None:
+            try:
+                self._external_rumble_callback(False)
+            except Exception:
+                pass
         if self.rumble is not None:
             self.rumble.stop()
 

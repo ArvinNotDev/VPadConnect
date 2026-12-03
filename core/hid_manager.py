@@ -1,6 +1,10 @@
 from PySide6.QtCore import QObject, QThread, Signal
 import hid
+import queue
 import threading
+import time
+
+from core.wiimote import is_wiimote_device, initialization_reports, set_rumble
 
 
 class HIDWorker(QObject):
@@ -23,8 +27,17 @@ class HIDWorker(QObject):
         self._stop_event = threading.Event()
 
     def stop(self):
+        if self._is_wiimote():
+            self.controller.queue_output_report(set_rumble(False))
         self._running = False
         self._stop_event.set()
+
+    def _is_wiimote(self) -> bool:
+        return is_wiimote_device({
+            "vendor_id": self.controller.vendor_id,
+            "product_id": self.controller.product_id,
+            "product_string": self.controller.name,
+        })
 
     def _is_dualsense(self) -> bool:
         """Return True only for the supported Sony DualSense (PS5) HID device."""
@@ -61,6 +74,9 @@ class HIDWorker(QObject):
         ds = hid.device()
         try:
             ds.open_path(self.controller.device_path)
+            if self._is_wiimote():
+                for packet in initialization_reports(player=1, enable_ir=True):
+                    self.controller.queue_output_report(packet)
             # for rid in [0x05, 0x09, 0x20]:
             #     try:
             #         data = ds.get_feature_report(rid, 65)
@@ -96,9 +112,23 @@ class HIDWorker(QObject):
         try:
             idle_cycles = 0
             read_timeout_ms = max(1, int(round(self.poll_interval * 1000.0)))
-            read_length = 78 if self._is_bluetooth_transport() and (self._is_dualshock4() or self._is_dualsense()) else 65
+            is_wiimote = self._is_wiimote()
+            read_length = (
+                22 if is_wiimote else
+                78 if self._is_bluetooth_transport() and (self._is_dualshock4() or self._is_dualsense())
+                else 65
+            )
+            last_output_at = 0.0
             while self._running and not self._stop_event.is_set():
                 try:
+                    if is_wiimote and time.monotonic() - last_output_at >= 0.01:
+                        try:
+                            packet = self.controller.output_queue.get_nowait()
+                        except queue.Empty:
+                            packet = None
+                        if packet:
+                            ds.write(list(packet))
+                            last_output_at = time.monotonic()
                     try:
                         # Let hidapi block while idle. Once a report arrives,
                         # immediately return to read again; adding a sleep
@@ -131,5 +161,15 @@ class HIDWorker(QObject):
                     break
 
         finally:
+            if self._is_wiimote():
+                while True:
+                    try:
+                        packet = self.controller.output_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    try:
+                        ds.write(list(packet))
+                    except Exception:
+                        break
             ds.close()
             self.finished.emit()

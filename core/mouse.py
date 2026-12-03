@@ -50,6 +50,11 @@ class MouseMotion:
 
 class Mouse:
     @staticmethod
+    def size() -> tuple[int, int]:
+        width, height = pyautogui.size()
+        return int(width), int(height)
+
+    @staticmethod
     def move(x: int, y: int, duration: float = 0.0):
         pyautogui.moveTo(x, y, duration=duration)
         

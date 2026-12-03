@@ -1,3 +1,4 @@
+import queue
 import re
 
 
@@ -174,9 +175,29 @@ class Controller:
         self.transport = transport
         self.serial_number = serial_number
         self.sensor_calibration = None
+        self.output_queue = queue.Queue(maxsize=64)
         self.stable_id = stable_id or stable_controller_id(
             vendor_id, product_id, device_path, serial_number
         )
+
+    def queue_output_report(self, report: bytes) -> None:
+        """Queue a HID output report for the device's owning worker thread."""
+        packet = bytes(report)
+        if not packet:
+            return
+        try:
+            self.output_queue.put_nowait(packet)
+        except queue.Full:
+            # Drop the oldest stale output so a disconnected device cannot
+            # accumulate unbounded LED/rumble commands before it reconnects.
+            try:
+                self.output_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.output_queue.put_nowait(packet)
+            except queue.Full:
+                pass
 
     @property
     def unique_id(self):

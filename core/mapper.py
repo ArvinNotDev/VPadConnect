@@ -34,6 +34,9 @@ from core.dualsense_touchpad import DualSenseTouchpadMouse
 from core.utils.controller_monitor import controllerMonitor
 from core.utils.hotkey_commander import HotkeyCommander
 from core.utils.paths import resource_path
+from core.wiimote import (
+    WiiRemoteParser, WiiMotionProcessor, build_generic_report, set_rumble,
+)
 
 logger = logging.getLogger("vpadconnect.mapper")
 
@@ -85,6 +88,19 @@ class Mapper:
         self.lightbar_output = lightbar_output
         self.gyro_steering = None
         self.touchpad_mouse = None
+        self.wiimote_parser = WiiRemoteParser() if controller_type == "WiiRemote" else None
+        self.wiimote_motion = WiiMotionProcessor() if self.wiimote_parser is not None else None
+        self.wiimote_state = None
+        self.wiimote_settings = {}
+        self._wiimote_last_report_at = None
+        self._wiimote_ir_position = None
+        if self.wiimote_parser is not None:
+            getter = getattr(settings, "get_controller_wiimote_settings", None)
+            if callable(getter):
+                try:
+                    self.wiimote_settings = getter(controller.stable_id)
+                except Exception:
+                    logger.debug("Could not load Wii Remote settings", exc_info=True)
         if is_dualsense(controller.vendor_id, controller.product_id):
             try:
                 touchpad_settings = settings.get_controller_touchpad_settings(
@@ -115,6 +131,10 @@ class Mapper:
                 rumble_controller_key=controller.stable_id,
                 vibration_enabled=settings.get_vibration_enabled(),
                 rumble_controller_type=controller_type,
+                rumble_callback=(
+                    (lambda enabled: controller.queue_output_report(set_rumble(enabled)))
+                    if controller_type == "WiiRemote" else None
+                ),
             )
             if is_dualsense(controller.vendor_id, controller.product_id) or is_dualshock4(controller.vendor_id, controller.product_id):
                 try:
@@ -202,6 +222,13 @@ class Mapper:
             logger.debug("Could not release mapped keyboard/mouse inputs", exc_info=True)
         if self.gyro_steering is not None:
             self.gyro_steering.reset()
+        if self.wiimote_motion is not None:
+            self.wiimote_motion.reset()
+        if self.wiimote_parser is not None:
+            try:
+                self.controller.queue_output_report(set_rumble(False))
+            except Exception:
+                pass
 
         clear_battery = getattr(self.controllers_page, "clear_battery", None)
         if clear_battery is not None:
@@ -259,10 +286,121 @@ class Mapper:
             except Exception:
                 logger.debug("DualSense touchpad processing failed", exc_info=True)
 
+        if self.wiimote_parser is not None:
+            self._handle_wiimote_input(data)
+            return
+
         if isinstance(self.emulator, EmulateX360):
             self._handle_x360_input(data)
         else:
             self._handle_keyboard_input(data)
+
+    def _handle_wiimote_input(self, data: bytes) -> None:
+        """Decode Wii Remote reports and feed the established XInput mapper."""
+        parser = self.wiimote_parser
+        if parser is None:
+            return
+        state, commands = parser.handle_report(data)
+        self.wiimote_state = state
+        for packet in commands:
+            try:
+                self.controller.queue_output_report(packet)
+            except Exception:
+                logger.debug("Could not queue Wii Remote output report", exc_info=True)
+
+        if state.battery_percent is not None:
+            self._publish_battery(state.battery_percent, False)
+        if state.report_id in (0x20, 0x21):
+            return
+        if state.report_id not in (0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37):
+            return
+
+        now = time.monotonic()
+        dt = 0.008 if self._wiimote_last_report_at is None else max(
+            0.0005, min(0.05, now - self._wiimote_last_report_at)
+        )
+        self._wiimote_last_report_at = now
+        options = self.wiimote_settings if isinstance(self.wiimote_settings, dict) else {}
+
+        if state.gyro is not None and self.wiimote_motion is not None:
+            gyro_stick = self.wiimote_motion.update(
+                state.gyro, dt,
+                sensitivity=options.get("gyro_sensitivity", 1.0),
+                deadzone_dps=options.get("gyro_deadzone_dps", 1.5),
+                smoothing=options.get("gyro_smoothing", 0.08),
+                invert_x=options.get("gyro_invert_x", False),
+                invert_y=options.get("gyro_invert_y", False),
+            )
+            if options.get("gyro_to_right_stick", False) and state.motionplus_available:
+                state.right_stick = gyro_stick
+
+            if options.get("gyro_to_mouse", False) and state.motionplus_available:
+                rates = state.gyro.get("rates_dps", (0.0, 0.0, 0.0))
+                sensitivity = max(0.05, min(8.0, float(options.get("gyro_sensitivity", 1.0))))
+                dx = int(round(float(rates[2]) * dt * sensitivity * 8.0))
+                dy = int(round(-float(rates[0]) * dt * sensitivity * 8.0))
+                try:
+                    Mouse.moveRel(dx, dy, duration=0)
+                except Exception:
+                    logger.debug("Wii Remote gyro mouse update failed", exc_info=True)
+
+        if options.get("tilt_to_right_stick", False) and state.accelerometer:
+            accel = state.accelerometer
+            ax = (float(accel["x"]) - 512.0) / 512.0
+            ay = (float(accel["y"]) - 512.0) / 512.0
+            az = (float(accel["z"]) - 512.0) / 512.0
+            roll = math.degrees(math.atan2(ax, max(0.05, math.sqrt(ay * ay + az * az))))
+            pitch = math.degrees(math.atan2(ay, max(0.05, math.sqrt(ax * ax + az * az))))
+            tilt_x = max(-1.0, min(1.0, roll / 45.0))
+            tilt_y = max(-1.0, min(1.0, pitch / 45.0))
+            state.right_stick = (
+                max(0, min(255, int(round(128 + tilt_x * 127)))),
+                max(0, min(255, int(round(128 - tilt_y * 127)))),
+            )
+
+        if options.get("ir_pointer_enabled", False) and len(state.ir_points) >= 2:
+            points = state.ir_points
+            target_x = sum(point[0] for point in points) / len(points)
+            target_y = sum(point[1] for point in points) / len(points)
+            smoothing = max(0.0, min(0.5, float(options.get("ir_smoothing", 0.04))))
+            alpha = 1.0 if smoothing <= 0 else 1.0 - math.exp(-dt / smoothing)
+            if self._wiimote_ir_position is None:
+                self._wiimote_ir_position = (target_x, target_y)
+            else:
+                old_x, old_y = self._wiimote_ir_position
+                self._wiimote_ir_position = (
+                    old_x + (target_x - old_x) * alpha,
+                    old_y + (target_y - old_y) * alpha,
+                )
+            screen_width, screen_height = Mouse.size()
+            sensitivity = max(0.25, min(2.0, float(options.get("ir_sensitivity", 1.0))))
+            x = 0.5 + ((self._wiimote_ir_position[0] / 1023.0) - 0.5) * sensitivity
+            y = 0.5 + ((self._wiimote_ir_position[1] / 767.0) - 0.5) * sensitivity
+            if options.get("ir_invert_y", False):
+                y = 1.0 - y
+            try:
+                Mouse.move(
+                    max(0, min(screen_width - 1, int(round(x * (screen_width - 1))))),
+                    max(0, min(screen_height - 1, int(round(y * (screen_height - 1))))),
+                    duration=0,
+                )
+            except Exception:
+                logger.debug("Wii Remote IR pointer update failed", exc_info=True)
+
+        self._handle_x360_input(build_generic_report(state))
+
+    def configure_wiimote(self, settings: dict) -> None:
+        """Apply Wii Remote options without reopening its Bluetooth HID device."""
+        if self.wiimote_parser is None:
+            return
+        self.wiimote_settings = dict(settings or {})
+
+    def calibrate_wiimote_gyro(self) -> bool:
+        return bool(self.wiimote_motion and self.wiimote_motion.calibrate())
+
+    def recenter_wiimote_gyro(self) -> None:
+        if self.wiimote_motion is not None:
+            self.wiimote_motion.recenter()
 
     def handle_error(self, msg: str) -> None:
         """Handle device-level errors."""
