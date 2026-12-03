@@ -11,7 +11,7 @@ import math
 from typing import Any
 
 WIIMOTE_VENDOR_ID = 0x057E
-WIIMOTE_PRODUCT_IDS = frozenset({0x0306, 0x0330, 0x0337})
+WIIMOTE_PRODUCT_IDS = frozenset({0x0306, 0x0330})
 OUTPUT_PREFIX = 0x52
 REPORT_STATUS = 0x20
 REPORT_MEMORY = 0x21
@@ -440,15 +440,18 @@ class WiiRemoteParser:
             extension_data = report[16:22]
 
         if extension_data:
-            if self.state.extension == "motionplus":
+            extension = None
+            if self.state.motionplus_available:
                 self.state.gyro = parse_motionplus(extension_data[:6])
-                if self.state.gyro is None and len(extension_data) >= 6:
-                    extension = parse_nunchuk(extension_data[:6])
-                    if extension:
-                        self.state.buttons.update(extension["buttons"])
-                        self.state.left_stick = extension["left_stick"]
-                        if extension.get("accelerometer"):
-                            self.state.accelerometer = extension["accelerometer"]
+            if self.state.gyro is None and self.state.extension in ("nunchuk", "motionplus"):
+                raw_extension = extension_data[:6]
+                if len(raw_extension) >= 2:
+                    self._nunchuk_samples.append((raw_extension[0], raw_extension[1]))
+                    if len(self._nunchuk_samples) > 120:
+                        del self._nunchuk_samples[:len(self._nunchuk_samples) - 120]
+                extension = parse_nunchuk(
+                    raw_extension, self.nunchuk_calibration, self.nunchuk_deadzone
+                )
             elif self.state.extension == "nunchuk":
                 raw_extension = extension_data[:6]
                 if len(raw_extension) >= 2:
@@ -458,19 +461,16 @@ class WiiRemoteParser:
                 extension = parse_nunchuk(
                     raw_extension, self.nunchuk_calibration, self.nunchuk_deadzone
                 )
-                if extension:
-                    self.state.buttons.update(extension["buttons"])
-                    self.state.left_stick = extension["left_stick"]
-                    self.state.right_stick = extension["right_stick"]
-                    self.state.accelerometer = extension["accelerometer"]
             elif self.state.extension == "classic":
                 extension = parse_classic(extension_data[:6])
-                if extension:
-                    self.state.buttons.update(extension["buttons"])
-                    self.state.left_stick = extension["left_stick"]
-                    self.state.right_stick = extension["right_stick"]
-                    self.state.left_trigger = extension["left_trigger"]
-                    self.state.right_trigger = extension["right_trigger"]
+            if extension:
+                self.state.buttons.update(extension["buttons"])
+                self.state.left_stick = extension["left_stick"]
+                self.state.right_stick = extension["right_stick"]
+                self.state.left_trigger = extension["left_trigger"]
+                self.state.right_trigger = extension["right_trigger"]
+                if extension.get("accelerometer"):
+                    self.state.accelerometer = extension["accelerometer"]
 
         if self.state.extension not in ("nunchuk", "classic"):
             self.state.left_stick = (128, 128)
@@ -483,7 +483,7 @@ class WiiRemoteParser:
 
 def build_generic_report(state: WiiRemoteState) -> bytes:
     """Encode parsed Wii inputs into the existing generic HID profile layout."""
-    report = bytearray(11)
+    report = bytearray(13)
     lx, ly = state.left_stick
     rx, ry = state.right_stick
     report[2:8] = bytes((
@@ -492,15 +492,30 @@ def build_generic_report(state: WiiRemoteState) -> bytes:
         max(0, min(255, state.left_trigger)),
         max(0, min(255, state.right_trigger)),
     ))
-    sources = (
-        ("cross", "a", 0), ("circle", "b", 1),
-        ("square", "one", 2), ("triangle", "two", 3),
-        ("l1", "minus", 4), ("r1", "plus", 5),
-        ("share", "home", 6), ("option", "option", 7),
-        ("l3", "nunchuk_c", 8), ("r3", "nunchuk_z", 9),
-    )
-    for source, button, bit in sources:
-        if state.buttons.get(button, False):
+    buttons = state.buttons
+    source_states = {
+        "cross": buttons.get("a", False),
+        "circle": buttons.get("b", False),
+        "square": buttons.get("one", False) or buttons.get("x", False),
+        "triangle": buttons.get("two", False) or buttons.get("y", False),
+        "l1": buttons.get("nunchuk_c", False) or buttons.get("classic_l", False),
+        "r1": buttons.get("nunchuk_z", False) or buttons.get("classic_r", False),
+        "share": buttons.get("home", False),
+        "option": buttons.get("plus", False),
+        "l3": buttons.get("zl", False),
+        "r3": buttons.get("zr", False),
+        "minus": buttons.get("minus", False),
+        "plus": buttons.get("plus", False),
+        "home": buttons.get("home", False),
+        "nunchuk_c": buttons.get("nunchuk_c", False),
+        "nunchuk_z": buttons.get("nunchuk_z", False),
+        "classic_l": buttons.get("classic_l", False),
+        "classic_r": buttons.get("classic_r", False),
+        "zl": buttons.get("zl", False),
+        "zr": buttons.get("zr", False),
+    }
+    for bit, pressed in enumerate(source_states.values()):
+        if pressed:
             report[8 + bit // 8] |= 1 << (bit % 8)
     dpad_directions = ("up", "right", "down", "left")
     pressed = {name for name in dpad_directions if state.buttons.get(name, False)}
@@ -510,7 +525,7 @@ def build_generic_report(state: WiiRemoteState) -> bytes:
         frozenset(("down",)): 4, frozenset(("down", "left")): 5,
         frozenset(("left",)): 6, frozenset(("left", "up")): 7,
     }
-    report[10] = hat_values.get(frozenset(pressed), 8)
+    report[12] = hat_values.get(frozenset(pressed), 8)
     return bytes(report)
 
 

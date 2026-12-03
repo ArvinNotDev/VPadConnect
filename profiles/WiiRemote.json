@@ -17,7 +17,16 @@
     "share": {"byte": 8, "mask": "0x40"},
     "option": {"byte": 8, "mask": "0x80"},
     "l3": {"byte": 9, "mask": "0x01"},
-    "r3": {"byte": 9, "mask": "0x02"}
+    "r3": {"byte": 9, "mask": "0x02"},
+    "minus": {"byte": 9, "mask": "0x04"},
+    "plus": {"byte": 9, "mask": "0x08"},
+    "home": {"byte": 9, "mask": "0x10"},
+    "nunchuk_c": {"byte": 9, "mask": "0x20"},
+    "nunchuk_z": {"byte": 9, "mask": "0x40"},
+    "classic_l": {"byte": 9, "mask": "0x80"},
+    "classic_r": {"byte": 10, "mask": "0x01"},
+    "zl": {"byte": 10, "mask": "0x02"},
+    "zr": {"byte": 10, "mask": "0x04"}
   },
-  "dpad_hat": {"byte": 10, "mask": "0x0F"}
+  "dpad_hat": {"byte": 12, "mask": "0x0F"}
 }

@@ -84,7 +84,7 @@ def test_extension_signatures_identify_supported_devices_only():
 
 
 def test_motionplus_gyro_frames_are_decoded_and_extension_frames_ignored():
-    report = bytes((0, 0, 0, 0x00, 0x00, 0x02))
+    report = bytes((0, 0, 0, 0x00, 0x00, 0x82))
     result = parse_motionplus(report)
     assert result is not None
     assert result["raw"] == (0, 0, 8192)
@@ -134,7 +134,7 @@ def test_classic_and_nunchuk_states_build_compatible_generic_input_reports():
     assert report[2:8] == bytes((200, 80, 160, 96, 40, 0))
     assert report[8] & 0x01
     assert report[9] & 0x02
-    assert report[10] == 0
+    assert report[12] == 0
 
 
 def test_wiimote_parser_applies_nunchuk_center_calibration_and_deadzone():
@@ -188,3 +188,26 @@ def test_wiimote_settings_are_per_controller_and_factory_reset_clears_them(tmp_p
     manager.reset_to_factory_defaults()
     assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_to_right_stick"] is False
     assert not any(section.startswith("wiimote_") for section in manager.config.sections())
+
+
+def test_wii_remote_default_profile_maps_remote_and_extension_buttons():
+    from core.input_layout import default_controller_layout, load_controller_profile, resolve_x360_button_states
+
+    profile = load_controller_profile("WiiRemote")
+    layout = default_controller_layout(profile)
+    state = WiiRemoteState(buttons={
+        "a": True, "minus": True, "nunchuk_c": True,
+        "classic_l": True, "zl": True, "up": True,
+    })
+    report = build_generic_report(state)
+    assert len(report) == 13
+    source_states = {
+        name: bool(report[cfg["byte"]] & int(cfg["mask"], 16))
+        for name, cfg in profile["buttons"].items()
+    }
+    source_states.update({"dpad_up": report[12] == 0})
+    mapped = resolve_x360_button_states(source_states, layout)
+    assert mapped["a"] is True
+    assert mapped["back"] is True
+    assert mapped["lb"] is True
+    assert mapped["l3"] is True

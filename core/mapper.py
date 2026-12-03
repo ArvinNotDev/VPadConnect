@@ -94,6 +94,8 @@ class Mapper:
         self.wiimote_settings = {}
         self._wiimote_last_report_at = None
         self._wiimote_ir_position = None
+        self._wiimote_prev_ir_a = False
+        self._wiimote_prev_ir_b = False
         if self.wiimote_parser is not None:
             getter = getattr(settings, "get_controller_wiimote_settings", None)
             if callable(getter):
@@ -358,6 +360,19 @@ class Mapper:
                 max(0, min(255, int(round(128 + tilt_x * 127)))),
                 max(0, min(255, int(round(128 - tilt_y * 127)))),
             )
+
+        if options.get("ir_pointer_enabled", False):
+            ir_a = bool(state.buttons.get("a") or state.buttons.get("classic_a"))
+            ir_b = bool(state.buttons.get("b") or state.buttons.get("classic_b"))
+            try:
+                if ir_a and not self._wiimote_prev_ir_a:
+                    Mouse.leftClick()
+                if ir_b and not self._wiimote_prev_ir_b:
+                    Mouse.rightClick()
+            except Exception:
+                logger.debug("Wii Remote IR mouse button update failed", exc_info=True)
+            self._wiimote_prev_ir_a = ir_a
+            self._wiimote_prev_ir_b = ir_b
 
         if options.get("ir_pointer_enabled", False) and len(state.ir_points) >= 2:
             points = state.ir_points
