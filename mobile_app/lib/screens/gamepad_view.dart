@@ -1228,6 +1228,31 @@ class _PressureTriggerState extends State<_PressureTrigger> {
 
 double _pressureInset(Size size) => math.min(4.0, size.shortestSide * .12);
 
+const _verticalPressureFillGradient = LinearGradient(
+  begin: Alignment.centerLeft,
+  end: Alignment.centerRight,
+  colors: [
+    Color(0xFF106149),
+    _green,
+    Color(0xFF299C72),
+    Color(0xFF104F3F),
+  ],
+  stops: [0, .31, .7, 1],
+);
+
+const _horizontalPressureFillGradient = LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  colors: [
+    Color(0xFF106149),
+    _green,
+    Color(0xFF299C72),
+    Color(0xFF104F3F),
+  ],
+  stops: [0, .31, .7, 1],
+);
+
+
 /// Expensive chamber artwork is static while a trigger is being dragged.
 class _PressureBasePainter extends CustomPainter {
   const _PressureBasePainter({required this.vertical});
@@ -1308,17 +1333,10 @@ class _PressureFillPainter extends CustomPainter {
     canvas.drawRect(
       liquid,
       Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF106149),
-            _green,
-            Color(0xFF299C72),
-            Color(0xFF104F3F),
-          ],
-          stops: [0, .31, .7, 1],
-        ).createShader(rect),
+        ..shader = (vertical
+                ? _verticalPressureFillGradient
+                : _horizontalPressureFillGradient)
+            .createShader(rect),
     );
     if (vertical) {
       final cap = Rect.fromCenter(
