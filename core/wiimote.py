@@ -80,6 +80,14 @@ def output_report(report_id: int, *payload: int) -> bytes:
     return bytes((OUTPUT_PREFIX, int(report_id) & 0xFF, *(int(v) & 0xFF for v in payload)))
 
 
+def hidapi_output_payload(packet: bytes) -> bytes:
+    """Strip the Bluetooth HIDP transaction byte before calling hidapi.write()."""
+    value = bytes(packet)
+    if len(value) < 2 or value[0] != OUTPUT_PREFIX:
+        raise ValueError("Expected a Wii Remote Bluetooth output transaction")
+    return value[1:]
+
+
 def set_report_mode(mode: int = REPORT_CORE_ACCEL_IR_EXT6) -> bytes:
     """Enable continuous reporting in the selected Wii Remote data mode."""
     return output_report(0x12, 0x04, mode)
@@ -123,9 +131,13 @@ def read_register(address: int, size: int = 6) -> bytes:
     )
 
 
-def initialization_reports(player: int = 1, enable_ir: bool = True) -> tuple[bytes, ...]:
-    """Initialize player LED, status, IR camera and continuous reports."""
-    reports = [set_player_led(player), request_status()]
+def initialization_reports(enable_ir: bool = True) -> tuple[bytes, ...]:
+    """Initialize status, IR camera and continuous reports.
+
+    Player LEDs are configured separately by Mapper after loading per-device
+    settings, avoiding a startup race that could overwrite the selected player.
+    """
+    reports = [request_status()]
     if enable_ir:
         # Configure the IR camera in Basic mode before enabling its data output.
         reports.extend((

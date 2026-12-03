@@ -3,6 +3,7 @@ from core.wiimote import (
     WiiRemoteState,
     build_generic_report,
     initialization_reports,
+    hidapi_output_payload,
     is_wiimote_device,
     output_report,
     parse_accelerometer,
@@ -36,20 +37,32 @@ def test_output_commands_have_expected_transaction_and_register_layout():
     assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155") + bytes(15)
     assert output_report(0x10, 0) == b"\x52\x10\x00"
     startup = initialization_reports()
-    assert len(startup) == 10
-    assert startup[2] == output_report(0x13, 0x06)
-    assert startup[3] == output_report(0x1A, 0x06)
-    assert startup[4] == write_register(0xB00030, b"\x01")
-    assert startup[5] == write_register(0xB00000, bytes.fromhex("020000710100aa0064"))
-    assert startup[6] == write_register(0xB0001A, bytes.fromhex("6303"))
-    assert startup[7] == write_register(0xB00033, b"\x01")
-    assert startup[8] == write_register(0xB00030, b"\x08")
-    assert startup[9] == set_report_mode()
+    assert len(startup) == 9
+    assert startup[1] == output_report(0x13, 0x06)
+    assert startup[2] == output_report(0x1A, 0x06)
+    assert startup[3] == write_register(0xB00030, b"\x01")
+    assert startup[4] == write_register(0xB00000, bytes.fromhex("020000710100aa0064"))
+    assert startup[5] == write_register(0xB0001A, bytes.fromhex("6303"))
+    assert startup[6] == write_register(0xB00033, b"\x01")
+    assert startup[7] == write_register(0xB00030, b"\x08")
+    assert startup[8] == set_report_mode()
+    assert [hidapi_output_payload(set_player_led(player)) for player in range(1, 5)] == [
+        bytes.fromhex("1110"), bytes.fromhex("1120"),
+        bytes.fromhex("1140"), bytes.fromhex("1180"),
+    ]
 
 
 def request_status_bytes():
     from core.wiimote import request_status
     return request_status()
+
+
+def test_hidapi_output_payload_strips_bluetooth_hidp_header():
+    assert hidapi_output_payload(output_report(0x11, 0x10)) == bytes.fromhex("1110")
+    assert hidapi_output_payload(set_report_mode()) == bytes.fromhex("120437")
+    assert hidapi_output_payload(write_register(0xA400F0, b"\x55")) == (
+        write_register(0xA400F0, b"\x55")[1:]
+    )
 
 
 def test_core_buttons_and_accelerometer_decode_all_axis_lsb_bits():

@@ -4,7 +4,10 @@ import queue
 import threading
 import time
 
-from core.wiimote import is_wiimote_device, initialization_reports, request_status, set_rumble
+from core.wiimote import (
+    hidapi_output_payload, is_wiimote_device, initialization_reports,
+    request_status, set_rumble,
+)
 
 
 class HIDWorker(QObject):
@@ -75,7 +78,7 @@ class HIDWorker(QObject):
         try:
             ds.open_path(self.controller.device_path)
             if self._is_wiimote():
-                for packet in initialization_reports(player=1, enable_ir=True):
+                for packet in initialization_reports(enable_ir=True):
                     self.controller.queue_output_report(packet)
             # for rid in [0x05, 0x09, 0x20]:
             #     try:
@@ -132,7 +135,7 @@ class HIDWorker(QObject):
                         except queue.Empty:
                             packet = None
                         if packet:
-                            ds.write(list(packet))
+                            ds.write(list(hidapi_output_payload(packet)))
                             last_output_at = time.monotonic()
                     try:
                         # Let hidapi block while idle. Once a report arrives,
@@ -173,7 +176,7 @@ class HIDWorker(QObject):
                     except queue.Empty:
                         break
                     try:
-                        ds.write(list(packet))
+                        ds.write(list(hidapi_output_payload(packet)))
                     except Exception:
                         break
             ds.close()
