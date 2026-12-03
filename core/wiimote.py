@@ -82,7 +82,8 @@ def output_report(report_id: int, *payload: int) -> bytes:
 
 
 def set_report_mode(mode: int = REPORT_CORE_ACCEL_IR_EXT6) -> bytes:
-    return output_report(0x12, 0x00, mode)
+    """Enable continuous reporting in the selected Wii Remote data mode."""
+    return output_report(0x12, 0x04, mode)
 
 
 def request_status() -> bytes:
@@ -104,8 +105,10 @@ def write_register(address: int, data: bytes) -> bytes:
     if not value or len(value) > 16:
         raise ValueError("Wii Remote register writes must contain 1..16 bytes")
     address = int(address) & 0xFFFFFF
-    payload = (0x04, (address >> 16) & 0xFF, (address >> 8) & 0xFF,
-               address & 0xFF, len(value), *value)
+    payload = (
+        0x04, (address >> 16) & 0xFF, (address >> 8) & 0xFF,
+        address & 0xFF, len(value), *value, *(0x00 for _ in range(16 - len(value))),
+    )
     return output_report(0x16, *payload)
 
 
@@ -371,7 +374,14 @@ class WiiRemoteParser:
             elif not status["extension_connected"] and self.state.extension is not None:
                 self.state.extension = None
                 self.state.gyro = None
+                self.state.motionplus_available = False
+                self.state.left_stick = (128, 128)
+                self.state.right_stick = (128, 128)
+                self.state.left_trigger = 0
+                self.state.right_trigger = 0
                 self.state.extension_changed = True
+                self._nunchuk_samples.clear()
+                commands.append(set_report_mode())
             return self.state, tuple(commands)
 
         if report_id == REPORT_MEMORY:
@@ -385,6 +395,7 @@ class WiiRemoteParser:
                     self.state.motionplus_available = extension == "motionplus" or self.state.motionplus_available
                     self.state.extension_changed = True
                     self._extension_memory_pending = False
+                    commands.append(set_report_mode())
                     if extension == "motionplus":
                         self.state.motionplus_available = True
                         self._motionplus_memory_pending = True
@@ -399,6 +410,7 @@ class WiiRemoteParser:
                     self.state.motionplus_available = True
                     self.state.extension_changed = True
                     self._motionplus_memory_pending = False
+                    commands.append(set_report_mode())
                 elif address == 0x00FA and self._motionplus_probe_pending:
                     self._motionplus_probe_pending = False
                     if parse_extension_id(payload) == "motionplus":

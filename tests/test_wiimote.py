@@ -29,12 +29,12 @@ def test_nintendo_windows_hid_discovery_is_vendor_and_product_scoped():
 
 
 def test_output_commands_have_expected_transaction_and_register_layout():
-    assert set_report_mode() == bytes.fromhex("52120037")
+    assert set_report_mode() == bytes.fromhex("52120437")
     assert set_player_led(2) == bytes.fromhex("521120")
     assert set_rumble(True) == bytes.fromhex("521001")
     assert request_status_bytes() == bytes.fromhex("521500")
     assert read_register(0xA400FA, 6) == bytes.fromhex("521700A400FA0006")
-    assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155")
+    assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155") + bytes(15)
     assert output_report(0x10, 0) == b"\x52\x10\x00"
     assert len(initialization_reports()) >= 8
 
@@ -55,7 +55,7 @@ def test_core_buttons_and_accelerometer_decode_all_axis_lsb_bits():
 
 
 def test_nunchuk_stick_buttons_and_accelerometer_are_decoded():
-    result = parse_nunchuk(bytes((128, 128, 64, 65, 66, 0b00101110)))
+    result = parse_nunchuk(bytes((128, 128, 64, 65, 66, 0b00101101)))
     assert result is not None
     assert result["left_stick"] == (128, 128)
     assert result["buttons"] == {"nunchuk_c": True, "nunchuk_z": False}
@@ -133,7 +133,7 @@ def test_classic_and_nunchuk_states_build_compatible_generic_input_reports():
     report = build_generic_report(state)
     assert report[2:8] == bytes((200, 80, 160, 96, 40, 0))
     assert report[8] & 0x01
-    assert report[9] & 0x02
+    assert report[9] & 0x40
     assert report[12] == 0
 
 
@@ -211,3 +211,15 @@ def test_wii_remote_default_profile_maps_remote_and_extension_buttons():
     assert mapped["back"] is True
     assert mapped["lb"] is True
     assert mapped["l3"] is True
+
+
+def test_status_extension_removal_resets_cached_extension_and_restarts_core_mode():
+    parser = WiiRemoteParser()
+    parser.state.extension = "nunchuk"
+    parser.state.extension_connected = True
+    parser.state.motionplus_available = True
+    state, commands = parser.handle_report(bytes((0x20, 0, 0, 0, 0xFF)))
+    assert state.extension is None
+    assert state.motionplus_available is False
+    assert state.left_stick == (128, 128)
+    assert commands == (set_report_mode(),)
