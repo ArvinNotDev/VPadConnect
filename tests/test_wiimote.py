@@ -10,7 +10,6 @@ from core.wiimote import (
     parse_classic,
     parse_extension_id,
     parse_ir_points,
-    parse_motionplus,
     parse_nunchuk,
     parse_status_report,
     read_register,
@@ -23,7 +22,7 @@ from core.wiimote import (
 
 def test_nintendo_windows_hid_discovery_is_vendor_and_product_scoped():
     assert is_wiimote_device({"vendor_id": 0x057E, "product_id": 0x0306})
-    assert is_wiimote_device({"vendor_id": "0x057E", "product_id": "0x0330"})
+    assert not is_wiimote_device({"vendor_id": "0x057E", "product_id": "0x0330"})
     assert not is_wiimote_device({"vendor_id": 0x054C, "product_id": 0x0306})
     assert not is_wiimote_device({"vendor_id": 0x057E, "product_id": 0x9999})
 
@@ -36,7 +35,16 @@ def test_output_commands_have_expected_transaction_and_register_layout():
     assert read_register(0xA400FA, 6) == bytes.fromhex("521700A400FA0006")
     assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155") + bytes(15)
     assert output_report(0x10, 0) == b"\x52\x10\x00"
-    assert len(initialization_reports()) >= 8
+    startup = initialization_reports()
+    assert len(startup) == 10
+    assert startup[2] == output_report(0x13, 0x06)
+    assert startup[3] == output_report(0x1A, 0x06)
+    assert startup[4] == write_register(0xB00030, b"\x01")
+    assert startup[5] == write_register(0xB00000, bytes.fromhex("020000710100aa0064"))
+    assert startup[6] == write_register(0xB0001A, bytes.fromhex("6303"))
+    assert startup[7] == write_register(0xB00033, b"\x01")
+    assert startup[8] == write_register(0xB00030, b"\x08")
+    assert startup[9] == set_report_mode()
 
 
 def request_status_bytes():
@@ -79,25 +87,15 @@ def test_classic_controller_and_pro_compatible_six_byte_payload():
 def test_extension_signatures_identify_supported_devices_only():
     assert parse_extension_id(bytes.fromhex("0000a4200000")) == "nunchuk"
     assert parse_extension_id(bytes.fromhex("0000a4200101")) == "classic"
-    assert parse_extension_id(bytes.fromhex("0000a6200005")) == "motionplus"
+    assert parse_extension_id(bytes.fromhex("0000a6200005")) is None
     assert parse_extension_id(bytes.fromhex("000000000000")) is None
 
 
-def test_motionplus_gyro_frames_are_decoded_and_extension_frames_ignored():
-    report = bytes((0, 0, 0, 0x00, 0x00, 0x82))
-    result = parse_motionplus(report)
-    assert result is not None
-    assert result["raw"] == (0, 0, 8192)
-    assert result["rates_dps"][2] == 0
-    assert parse_motionplus(bytes((0, 0, 0, 0, 0, 0))) is None
-
-
 def test_ir_invalid_points_are_discarded_and_valid_points_are_kept():
-    payload = bytes((0x20, 0x30, 0x00, 0x40, 0x50, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF))
+    # Each packed pair is X1-low, Y1-low, high-bit byte, X2-low, Y2-low.
+    payload = bytes((0x23, 0x34, 0x90, 0x56, 0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF))
     points = parse_ir_points(payload)
-    assert len(points) == 2
-    assert (0x20, 0x30) in points
-    assert (0x40, 0x50) in points
+    assert points == ((0x123, 0x234), (0x056, 0x067))
 
 
 def test_status_report_reports_extension_and_battery():
@@ -153,40 +151,27 @@ def test_wiimote_parser_applies_nunchuk_center_calibration_and_deadzone():
     assert state.left_stick == (128, 128)
 
 
-def test_motion_processor_integrates_gyro_calibrates_and_recenters():
-    from core.wiimote import WiiMotionProcessor
-
-    processor = WiiMotionProcessor()
-    for _ in range(20):
-        processor.update({"rates_dps": (0.0, 0.0, 2.0)}, 0.01, deadzone_dps=0.0, smoothing=0.0)
-    assert processor.calibrate() is True
-    processor.update({"rates_dps": (0.0, 0.0, 12.0)}, 0.02, deadzone_dps=0.0, smoothing=0.0)
-    before = processor.to_stick()
-    assert before[0] > 128
-    processor.recenter()
-    assert processor.to_stick() == (128, 128)
-
-
 def test_wiimote_settings_are_per_controller_and_factory_reset_clears_them(tmp_path):
     from core.settings import SettingsManager
 
     manager = SettingsManager(tmp_path / "settings.conf")
     manager.set_controller_wiimote_settings("wiimote-a", {
-        "gyro_to_right_stick": True,
-        "gyro_sensitivity": 2.5,
+        "tilt_to_right_stick": True,
+        "player_led": 4,
         "ir_x_min": 100,
         "ir_x_max": 900,
     })
     manager.set_controller_wiimote_settings("wiimote-b", {"ir_pointer_enabled": True})
     manager.save()
 
-    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_to_right_stick"] is True
-    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_sensitivity"] == 2.5
+    assert manager.get_controller_wiimote_settings("wiimote-a")["tilt_to_right_stick"] is True
+    assert manager.get_controller_wiimote_settings("wiimote-a")["player_led"] == 4
+    assert not any(key.startswith("gyro_") for key in manager.get_controller_wiimote_settings("wiimote-a"))
     assert manager.get_controller_wiimote_settings("wiimote-b")["ir_pointer_enabled"] is True
     assert manager.get_controller_wiimote_settings("wiimote-a")["ir_pointer_enabled"] is False
 
     manager.reset_to_factory_defaults()
-    assert manager.get_controller_wiimote_settings("wiimote-a")["gyro_to_right_stick"] is False
+    assert manager.get_controller_wiimote_settings("wiimote-a")["tilt_to_right_stick"] is False
     assert not any(section.startswith("wiimote_") for section in manager.config.sections())
 
 
@@ -217,9 +202,7 @@ def test_status_extension_removal_resets_cached_extension_and_restarts_core_mode
     parser = WiiRemoteParser()
     parser.state.extension = "nunchuk"
     parser.state.extension_connected = True
-    parser.state.motionplus_available = True
     state, commands = parser.handle_report(bytes((0x20, 0, 0, 0, 0xFF)))
     assert state.extension is None
-    assert state.motionplus_available is False
     assert state.left_stick == (128, 128)
     assert commands == (set_report_mode(),)

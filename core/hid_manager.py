@@ -4,7 +4,7 @@ import queue
 import threading
 import time
 
-from core.wiimote import is_wiimote_device, initialization_reports, set_rumble
+from core.wiimote import is_wiimote_device, initialization_reports, request_status, set_rumble
 
 
 class HIDWorker(QObject):
@@ -119,9 +119,14 @@ class HIDWorker(QObject):
                 else 65
             )
             last_output_at = 0.0
+            last_status_at = time.monotonic()
             while self._running and not self._stop_event.is_set():
                 try:
-                    if is_wiimote and time.monotonic() - last_output_at >= 0.01:
+                    now = time.monotonic()
+                    if is_wiimote and now - last_status_at >= 2.0:
+                        self.controller.queue_output_report(request_status())
+                        last_status_at = now
+                    if is_wiimote and now - last_output_at >= 0.01:
                         try:
                             packet = self.controller.output_queue.get_nowait()
                         except queue.Empty:

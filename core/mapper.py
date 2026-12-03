@@ -35,7 +35,7 @@ from core.utils.controller_monitor import controllerMonitor
 from core.utils.hotkey_commander import HotkeyCommander
 from core.utils.paths import resource_path
 from core.wiimote import (
-    WiiRemoteParser, WiiMotionProcessor, build_generic_report, set_rumble,
+    WiiRemoteParser, build_generic_report, set_player_led, set_rumble,
 )
 
 logger = logging.getLogger("vpadconnect.mapper")
@@ -89,7 +89,6 @@ class Mapper:
         self.gyro_steering = None
         self.touchpad_mouse = None
         self.wiimote_parser = WiiRemoteParser() if controller_type == "WiiRemote" else None
-        self.wiimote_motion = WiiMotionProcessor() if self.wiimote_parser is not None else None
         self.wiimote_state = None
         self.wiimote_settings = {}
         self._wiimote_last_report_at = None
@@ -139,6 +138,14 @@ class Mapper:
                     if controller_type == "WiiRemote" else None
                 ),
             )
+            if controller_type == "WiiRemote":
+                self.emulator.is_wiimote = True
+                self.emulator.wiimote_state = None
+                try:
+                    player = max(1, min(4, int(self.wiimote_settings.get("player_led", 1))))
+                    self.controller.queue_output_report(set_player_led(player))
+                except (TypeError, ValueError):
+                    logger.debug("Invalid Wii Remote player LED setting", exc_info=True)
             if is_dualsense(controller.vendor_id, controller.product_id) or is_dualshock4(controller.vendor_id, controller.product_id):
                 try:
                     gyro_settings = settings.get_controller_gyro_settings(controller.stable_id)
@@ -225,8 +232,6 @@ class Mapper:
             logger.debug("Could not release mapped keyboard/mouse inputs", exc_info=True)
         if self.gyro_steering is not None:
             self.gyro_steering.reset()
-        if self.wiimote_motion is not None:
-            self.wiimote_motion.reset()
         if self.wiimote_parser is not None:
             try:
                 self.controller.queue_output_report(set_rumble(False))
@@ -305,6 +310,7 @@ class Mapper:
             return
         state, commands = parser.handle_report(data)
         self.wiimote_state = state
+        self.emulator.wiimote_state = state
         for packet in commands:
             try:
                 self.controller.queue_output_report(packet)
@@ -324,28 +330,6 @@ class Mapper:
         )
         self._wiimote_last_report_at = now
         options = self.wiimote_settings if isinstance(self.wiimote_settings, dict) else {}
-
-        if state.gyro is not None and self.wiimote_motion is not None:
-            gyro_stick = self.wiimote_motion.update(
-                state.gyro, dt,
-                sensitivity=options.get("gyro_sensitivity", 1.0),
-                deadzone_dps=options.get("gyro_deadzone_dps", 1.5),
-                smoothing=options.get("gyro_smoothing", 0.08),
-                invert_x=options.get("gyro_invert_x", False),
-                invert_y=options.get("gyro_invert_y", False),
-            )
-            if options.get("gyro_to_right_stick", False) and state.motionplus_available:
-                state.right_stick = gyro_stick
-
-            if options.get("gyro_to_mouse", False) and state.motionplus_available:
-                rates = state.gyro.get("rates_dps", (0.0, 0.0, 0.0))
-                sensitivity = max(0.05, min(8.0, float(options.get("gyro_sensitivity", 1.0))))
-                dx = int(round(float(rates[2]) * dt * sensitivity * 8.0))
-                dy = int(round(-float(rates[0]) * dt * sensitivity * 8.0))
-                try:
-                    Mouse.moveRel(dx, dy, duration=0)
-                except Exception:
-                    logger.debug("Wii Remote gyro mouse update failed", exc_info=True)
 
         if options.get("tilt_to_right_stick", False) and state.accelerometer:
             accel = state.accelerometer
@@ -417,16 +401,14 @@ class Mapper:
             return
         self.wiimote_settings = dict(settings or {})
         self.wiimote_parser.configure_settings(self.wiimote_settings)
+        try:
+            player = max(1, min(4, int(self.wiimote_settings.get("player_led", 1))))
+            self.controller.queue_output_report(set_player_led(player))
+        except (TypeError, ValueError):
+            logger.debug("Invalid Wii Remote player LED setting", exc_info=True)
 
     def calibrate_wiimote_nunchuk(self) -> tuple[int, int] | None:
         return self.wiimote_parser.calibrate_nunchuk_center() if self.wiimote_parser else None
-
-    def calibrate_wiimote_gyro(self) -> bool:
-        return bool(self.wiimote_motion and self.wiimote_motion.calibrate())
-
-    def recenter_wiimote_gyro(self) -> None:
-        if self.wiimote_motion is not None:
-            self.wiimote_motion.recenter()
 
     def handle_error(self, msg: str) -> None:
         """Handle device-level errors."""

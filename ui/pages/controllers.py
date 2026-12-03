@@ -568,6 +568,7 @@ class X360TestCard(QFrame):
         self._vibration_enabled = vibration_enabled
         self._vibration_dialog = None
         self._is_remote = self._is_remote_instance(instance)
+        self._is_wiimote = bool(getattr(instance, "is_wiimote", False))
         self._gyro = getattr(instance, "gyro_steering", None)
         self.setObjectName("xinputTestCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -725,6 +726,10 @@ class X360TestCard(QFrame):
         body.addWidget(self.right_stick, 0, 4, alignment=Qt.AlignCenter)
         layout.addLayout(body)
         root.addWidget(surface)
+        self.wiimote_sensor_label = QLabel("Wii Remote sensors: waiting for input…")
+        self.wiimote_sensor_label.setWordWrap(True)
+        self.wiimote_sensor_label.setVisible(self._is_wiimote)
+        root.addWidget(self.wiimote_sensor_label)
 
         self.set_vibration_enabled(vibration_enabled)
         self.view_timer = QTimer(self)
@@ -875,6 +880,9 @@ class X360TestCard(QFrame):
         self.battery_label.setStyleSheet(
             f"color:{'#536680' if light else '#aabbd2'};"
         )
+        self.wiimote_sensor_label.setStyleSheet(
+            f"color:{'#536680' if light else '#aabbd2'}; padding:4px 2px;"
+        )
 
     def set_name(self, name: str) -> None:
         self.controller_name = name
@@ -884,6 +892,8 @@ class X360TestCard(QFrame):
         """Replace a reconnecting emulator and its per-connection gyro state."""
         self.instance = instance
         self._is_remote = self._is_remote_instance(instance)
+        self._is_wiimote = bool(getattr(instance, "is_wiimote", False))
+        self.wiimote_sensor_label.setVisible(self._is_wiimote)
         self.battery_info.setVisible(not self._is_remote)
         self.vibration_button.setVisible(not self._is_remote)
         self._gyro = getattr(instance, "gyro_steering", None)
@@ -983,6 +993,29 @@ class X360TestCard(QFrame):
                     self.gyro_live_label.setText(status)
             except Exception:
                 pass
+
+        if self._is_wiimote:
+            state = getattr(self.instance, "wiimote_state", None)
+            if state is None:
+                sensor_text = "Wii Remote sensors: waiting for input…"
+            else:
+                accel = state.accelerometer or {}
+                accel_text = (
+                    f"Accel X {accel.get('x', '—')} · Y {accel.get('y', '—')} · Z {accel.get('z', '—')}"
+                    if accel else "Accelerometer: waiting"
+                )
+                ir_text = f"IR: {len(state.ir_points)} point(s)"
+                extension = state.extension or (
+                    "identifying" if state.extension_connected else "none"
+                )
+                battery = (
+                    f"{state.battery_percent}%" if state.battery_percent is not None else "—"
+                )
+                sensor_text = (
+                    f"{accel_text}    {ir_text}    Extension: {extension}    Battery: {battery}"
+                )
+            if self.wiimote_sensor_label.text() != sensor_text:
+                self.wiimote_sensor_label.setText(sensor_text)
 
         data = getattr(self.instance, "_last_monitor", None)
         if not data:

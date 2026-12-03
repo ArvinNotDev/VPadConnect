@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 
 class WiiRemoteSettingsDialog(QDialog):
-    """Expose only Wii Remote features backed by the active mapper."""
+    """Expose the Wii Remote's accelerometer, IR and extension controls."""
 
     def __init__(self, controller_name: str, mapper, settings: dict, parent=None):
         super().__init__(parent)
@@ -29,37 +29,14 @@ class WiiRemoteSettingsDialog(QDialog):
         self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.status_label)
 
-        motion_group = QGroupBox("Motion controls")
-        motion_form = QFormLayout(motion_group)
-        self.gyro_stick = QCheckBox("Gyro → right stick")
-        self.gyro_mouse = QCheckBox("Gyro → mouse")
+        controller_group = QGroupBox("Controller")
+        controller_form = QFormLayout(controller_group)
+        self.player_led = self._integer(1, 4, "player_led", 1)
+        controller_form.addRow("Player LED", self.player_led)
         self.tilt_stick = QCheckBox("Accelerometer tilt → right stick")
-        self.gyro_invert_x = QCheckBox("Invert gyro horizontal axis")
-        self.gyro_invert_y = QCheckBox("Invert gyro vertical axis")
-        for control, key in (
-            (self.gyro_stick, "gyro_to_right_stick"),
-            (self.gyro_mouse, "gyro_to_mouse"),
-            (self.tilt_stick, "tilt_to_right_stick"),
-            (self.gyro_invert_x, "gyro_invert_x"),
-            (self.gyro_invert_y, "gyro_invert_y"),
-        ):
-            control.setChecked(bool(self._values.get(key, False)))
-            motion_form.addRow(control)
-        self.gyro_sensitivity = self._double(0.05, 8.0, 0.05, "gyro_sensitivity", 1.0)
-        self.gyro_deadzone = self._double(0.0, 25.0, 0.5, "gyro_deadzone_dps", 1.5)
-        self.gyro_smoothing = self._double(0.0, 0.5, 0.01, "gyro_smoothing", 0.08)
-        motion_form.addRow("Sensitivity", self.gyro_sensitivity)
-        motion_form.addRow("Deadzone (°/s)", self.gyro_deadzone)
-        motion_form.addRow("Smoothing (s)", self.gyro_smoothing)
-        calibration_row = QVBoxLayout()
-        self.gyro_calibrate = QPushButton("Calibrate gyro bias (keep still)")
-        self.gyro_recenter = QPushButton("Recenter gyro")
-        self.gyro_calibrate.clicked.connect(self._calibrate_gyro)
-        self.gyro_recenter.clicked.connect(self._recenter_gyro)
-        calibration_row.addWidget(self.gyro_calibrate)
-        calibration_row.addWidget(self.gyro_recenter)
-        motion_form.addRow(calibration_row)
-        root.addWidget(motion_group)
+        self.tilt_stick.setChecked(bool(self._values.get("tilt_to_right_stick", False)))
+        controller_form.addRow(self.tilt_stick)
+        root.addWidget(controller_group)
 
         nunchuk_group = QGroupBox("Nunchuk")
         nunchuk_form = QFormLayout(nunchuk_group)
@@ -132,17 +109,6 @@ class WiiRemoteSettingsDialog(QDialog):
         layout.addWidget(second)
         return row
 
-    def _calibrate_gyro(self):
-        success = self.mapper.calibrate_wiimote_gyro()
-        self.status_label.setText(
-            "Gyro bias calibrated from recent still samples."
-            if success else "Not enough gyro samples yet. Keep the controller still and try again."
-        )
-
-    def _recenter_gyro(self):
-        self.mapper.recenter_wiimote_gyro()
-        self.status_label.setText("Gyro orientation recentered.")
-
     def _calibrate_nunchuk(self):
         center = self.mapper.calibrate_wiimote_nunchuk()
         if center is None:
@@ -157,36 +123,28 @@ class WiiRemoteSettingsDialog(QDialog):
         if state is None:
             self.status_label.setText("Waiting for Bluetooth input reports…")
             return
-        extension = state.extension or ("Connected, identifying…" if state.extension_connected else "None")
+        extension = state.extension or (
+            "Connected, identifying…" if state.extension_connected else "None"
+        )
         battery = "Unknown" if state.battery_percent is None else f"{state.battery_percent}%"
-        gyro = "Detected" if state.motionplus_available else "Not detected"
-        ir = f"{len(state.ir_points)} points"
+        ir = ", ".join(f"{x}/{y}" for x, y in state.ir_points) or "No points"
         accel = state.accelerometer or {}
-        rates = state.gyro.get("rates_dps") if state.gyro else None
+        accel_text = (
+            f"X {accel.get('x', '—')}  Y {accel.get('y', '—')}  Z {accel.get('z', '—')}"
+            if accel else "No sample"
+        )
         self.status_label.setText(
             f"Extension: {extension}    Battery: {battery}\n"
-            f"MotionPlus: {gyro}    IR tracking: {ir}\n"
-            f"Accelerometer: {accel or 'No sample'}    Gyro (°/s): {rates or 'No sample'}\n"
+            f"IR points: {ir}\n"
+            f"Accelerometer: {accel_text}\n"
             f"Buttons: {', '.join(name for name, pressed in state.buttons.items() if pressed) or 'None'}"
         )
-        enabled = bool(state.motionplus_available)
-        for control in (self.gyro_stick, self.gyro_mouse, self.gyro_invert_x,
-                        self.gyro_invert_y, self.gyro_sensitivity, self.gyro_deadzone,
-                        self.gyro_smoothing, self.gyro_calibrate, self.gyro_recenter):
-            control.setEnabled(enabled)
-        self.nunchuk_group_enabled = state.extension == "nunchuk"
-        self.nunchuk_calibrate.setEnabled(self.nunchuk_group_enabled)
+        self.nunchuk_calibrate.setEnabled(state.extension == "nunchuk")
 
     def get_settings(self) -> dict:
-        values = {
-            "gyro_to_right_stick": self.gyro_stick.isChecked(),
-            "gyro_to_mouse": self.gyro_mouse.isChecked(),
+        return {
+            "player_led": self.player_led.value(),
             "tilt_to_right_stick": self.tilt_stick.isChecked(),
-            "gyro_invert_x": self.gyro_invert_x.isChecked(),
-            "gyro_invert_y": self.gyro_invert_y.isChecked(),
-            "gyro_sensitivity": self.gyro_sensitivity.value(),
-            "gyro_deadzone_dps": self.gyro_deadzone.value(),
-            "gyro_smoothing": self.gyro_smoothing.value(),
             "nunchuk_deadzone": self.nunchuk_deadzone.value(),
             "nunchuk_stick_x_center": self.nunchuk_center_x.value(),
             "nunchuk_stick_y_center": self.nunchuk_center_y.value(),
@@ -199,4 +157,7 @@ class WiiRemoteSettingsDialog(QDialog):
             "ir_y_min": self.ir_y_min.value(),
             "ir_y_max": self.ir_y_max.value(),
         }
-        return values
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        super().closeEvent(event)

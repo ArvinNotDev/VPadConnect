@@ -981,7 +981,7 @@ class EmuListItemWidget(QWidget):
         layout.addWidget(self.btn_layout)
 
         self.btn_wiimote = QPushButton("Wii Setup")
-        self.btn_wiimote.setToolTip("View Wii Remote sensors and configure MotionPlus, Nunchuk and IR controls")
+        self.btn_wiimote.setToolTip("View live Wii Remote buttons, accelerometer, battery, Nunchuk and IR controls")
         self.btn_wiimote.clicked.connect(lambda: self.wiimote_requested.emit(self))
         layout.addWidget(self.btn_wiimote)
         self.set_device(device)
@@ -1651,11 +1651,15 @@ class ControllerEmulation(QWidget):
         widget.emulate_requested.connect(self._on_emulate_requested)
         widget.delete_requested.connect(lambda w=widget, i=item: self._on_delete_requested(w, i))
         widget.lightbar_requested.connect(self._on_lightbar_requested)
-        widget.touchpad_requested.connect(self._on_touchpad_requested)
+        touchpad_handler = getattr(self, "_on_touchpad_requested", None)
+        if callable(touchpad_handler):
+            widget.touchpad_requested.connect(touchpad_handler)
         layout_handler = getattr(self, "_on_layout_requested", None)
         if callable(layout_handler):
             widget.layout_requested.connect(layout_handler)
-        widget.wiimote_requested.connect(self._on_wiimote_requested)
+        wiimote_handler = getattr(self, "_on_wiimote_requested", None)
+        if callable(wiimote_handler):
+            widget.wiimote_requested.connect(wiimote_handler)
 
         # A newly configured, already-detected controller is immediately ready
         # for use. The same button then becomes Stop if the user wants to pause it.

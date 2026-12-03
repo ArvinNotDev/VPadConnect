@@ -11,7 +11,7 @@ import math
 from typing import Any
 
 WIIMOTE_VENDOR_ID = 0x057E
-WIIMOTE_PRODUCT_IDS = frozenset({0x0306, 0x0330})
+WIIMOTE_PRODUCT_IDS = frozenset({0x0306})
 OUTPUT_PREFIX = 0x52
 REPORT_STATUS = 0x20
 REPORT_MEMORY = 0x21
@@ -41,7 +41,6 @@ BUTTON_MASKS = {
 EXTENSION_IDS = {
     bytes.fromhex("0000a4200000"): "nunchuk",
     bytes.fromhex("0000a4200101"): "classic",
-    bytes.fromhex("0000a6200005"): "motionplus",
 }
 
 
@@ -63,7 +62,7 @@ def is_wiimote_device(device_info: dict | None) -> bool:
     if vendor == WIIMOTE_VENDOR_ID and product in WIIMOTE_PRODUCT_IDS:
         return True
     name = str(device_info.get("product_string") or device_info.get("manufacturer_string") or "")
-    return vendor == WIIMOTE_VENDOR_ID and "RVL-CNT" in name.upper()
+    return vendor == WIIMOTE_VENDOR_ID and product is None and "RVL-CNT-01" in name.upper()
 
 
 def normalize_input_report(data: bytes | bytearray | list[int] | None) -> bytes:
@@ -125,22 +124,20 @@ def read_register(address: int, size: int = 6) -> bytes:
 
 
 def initialization_reports(player: int = 1, enable_ir: bool = True) -> tuple[bytes, ...]:
-    """Return safe startup commands for buttons, battery, extension and IR."""
-    reports = [
-        set_player_led(player),
-        request_status(),
-        set_report_mode(REPORT_CORE_ACCEL_IR_EXT6),
-    ]
+    """Initialize player LED, status, IR camera and continuous reports."""
+    reports = [set_player_led(player), request_status()]
     if enable_ir:
+        # Configure the IR camera in Basic mode before enabling its data output.
         reports.extend((
-            output_report(0x13, 0x04),
+            output_report(0x13, 0x06),
+            output_report(0x1A, 0x06),
+            write_register(0xB00030, b"\x01"),
+            write_register(0xB00000, bytes.fromhex("020000710100aa0064")),
+            write_register(0xB0001A, bytes.fromhex("6303")),
+            write_register(0xB00033, b"\x01"),
             write_register(0xB00030, b"\x08"),
-            write_register(0xB00000, b"\x02"),
-            write_register(0xB0001A, b"\x63"),
-            write_register(0xB00033, b"\x03"),
         ))
-    # A Remote Plus exposes its internal MotionPlus ID at this address.
-    reports.append(read_register(0xA600FA, 6))
+    reports.append(set_report_mode(REPORT_CORE_ACCEL_IR_EXT6))
     return tuple(reports)
 
 
@@ -241,23 +238,6 @@ def parse_classic(data: bytes) -> dict | None:
     }
 
 
-def parse_motionplus(data: bytes) -> dict | None:
-    """Decode one six-byte MotionPlus gyro frame (not an extension frame)."""
-    if len(data) < 6 or not (data[5] & 0x02):
-        return None
-    raw = (
-        data[0] | ((data[3] & 0xFC) << 6),
-        data[1] | ((data[4] & 0xFC) << 6),
-        data[2] | ((data[5] & 0xFC) << 6),
-    )
-    slow = (bool(data[3] & 0x01), bool(data[4] & 0x01), bool(data[5] & 0x01))
-    rates = tuple(
-        (value - 8192) / 13.768 * (1.0 if is_slow else (2000.0 / 440.0))
-        for value, is_slow in zip(raw, slow)
-    )
-    return {"raw": raw, "slow": slow, "rates_dps": rates}
-
-
 def parse_ir_points(data: bytes) -> tuple[tuple[int, int], ...]:
     """Decode four basic-mode IR coordinates; invalid 0x3ff points are omitted."""
     if len(data) < 10:
@@ -305,11 +285,9 @@ class WiiRemoteState:
     left_trigger: int = 0
     right_trigger: int = 0
     accelerometer: dict | None = None
-    gyro: dict | None = None
     ir_points: tuple[tuple[int, int], ...] = ()
     extension: str | None = None
     extension_connected: bool = False
-    motionplus_available: bool = False
     battery_percent: int | None = None
     low_battery: bool = False
     report_id: int | None = None
@@ -317,13 +295,11 @@ class WiiRemoteState:
 
 
 class WiiRemoteParser:
-    """Stateful report decoder with extension hot-plug and MotionPlus discovery."""
+    """Stateful report decoder with Nunchuk and Classic Controller hot-plug."""
 
     def __init__(self) -> None:
         self.state = WiiRemoteState()
         self._extension_memory_pending = False
-        self._motionplus_memory_pending = False
-        self._motionplus_probe_pending = True
         self.nunchuk_calibration = {"stick_x_center": 128, "stick_y_center": 128}
         self.nunchuk_deadzone = 0.08
         self._nunchuk_samples: list[tuple[int, int]] = []
@@ -373,8 +349,6 @@ class WiiRemoteParser:
                 ))
             elif not status["extension_connected"] and self.state.extension is not None:
                 self.state.extension = None
-                self.state.gyro = None
-                self.state.motionplus_available = False
                 self.state.left_stick = (128, 128)
                 self.state.right_stick = (128, 128)
                 self.state.left_trigger = 0
@@ -385,49 +359,19 @@ class WiiRemoteParser:
             return self.state, tuple(commands)
 
         if report_id == REPORT_MEMORY:
-            # 0x21: report ID, core buttons, size/error, address, then data.
+            # 0x21: report ID, buttons, size/error, address, then register data.
             if len(report) >= 12 and (report[3] & 0x0F) == 0:
                 address = (report[4] << 8) | report[5]
                 payload = report[6:]
                 if address == 0x00FA and self._extension_memory_pending:
-                    extension = parse_extension_id(payload)
-                    self.state.extension = extension
-                    self.state.motionplus_available = extension == "motionplus" or self.state.motionplus_available
+                    self.state.extension = parse_extension_id(payload)
                     self.state.extension_changed = True
                     self._extension_memory_pending = False
                     commands.append(set_report_mode())
-                    if extension == "motionplus":
-                        self.state.motionplus_available = True
-                        self._motionplus_memory_pending = True
-                        commands.extend((
-                            write_register(0xA400F0, b"\x55"),
-                            write_register(0xA400FE, b"\x04"),
-                            read_register(0xA400FA, 6),
-                        ))
-                elif address == 0x00FA and self._motionplus_memory_pending:
-                    extension = parse_extension_id(payload)
-                    self.state.extension = extension or "motionplus"
-                    self.state.motionplus_available = True
-                    self.state.extension_changed = True
-                    self._motionplus_memory_pending = False
-                    commands.append(set_report_mode())
-                elif address == 0x00FA and self._motionplus_probe_pending:
-                    self._motionplus_probe_pending = False
-                    if parse_extension_id(payload) == "motionplus":
-                        self.state.motionplus_available = True
-                        self.state.extension = "motionplus"
-                        self.state.extension_changed = True
-                        self._motionplus_memory_pending = True
-                        commands.extend((
-                            write_register(0xA600F0, b"\x55"),
-                            write_register(0xA600FE, b"\x04"),
-                            read_register(0xA400FA, 6),
-                        ))
             return self.state, tuple(commands)
 
         buttons = parse_button_word(report)
         self.state.buttons = buttons
-        self.state.gyro = None
         self.state.ir_points = ()
 
         if report_id in (REPORT_CORE_ACCEL, REPORT_CORE_ACCEL_IR,
@@ -453,18 +397,7 @@ class WiiRemoteParser:
 
         if extension_data:
             extension = None
-            if self.state.motionplus_available:
-                self.state.gyro = parse_motionplus(extension_data[:6])
-            if self.state.gyro is None and self.state.extension in ("nunchuk", "motionplus"):
-                raw_extension = extension_data[:6]
-                if len(raw_extension) >= 2:
-                    self._nunchuk_samples.append((raw_extension[0], raw_extension[1]))
-                    if len(self._nunchuk_samples) > 120:
-                        del self._nunchuk_samples[:len(self._nunchuk_samples) - 120]
-                extension = parse_nunchuk(
-                    raw_extension, self.nunchuk_calibration, self.nunchuk_deadzone
-                )
-            elif self.state.extension == "nunchuk":
+            if self.state.extension == "nunchuk":
                 raw_extension = extension_data[:6]
                 if len(raw_extension) >= 2:
                     self._nunchuk_samples.append((raw_extension[0], raw_extension[1]))
@@ -539,88 +472,3 @@ def build_generic_report(state: WiiRemoteState) -> bytes:
     }
     report[12] = hat_values.get(frozenset(pressed), 8)
     return bytes(report)
-
-
-class WiiMotionProcessor:
-    """Small gyro integrator with stationary calibration and a recenterable origin."""
-
-    def __init__(self) -> None:
-        self.center_rates = [0.0, 0.0, 0.0]
-        self.orientation = [0.0, 0.0]
-        self._origin = [0.0, 0.0]
-        self._filtered_rates = [0.0, 0.0, 0.0]
-        self._samples: list[tuple[float, float, float]] = []
-
-    def reset(self) -> None:
-        self.orientation[:] = (0.0, 0.0)
-        self._origin[:] = (0.0, 0.0)
-        self._filtered_rates[:] = (0.0, 0.0, 0.0)
-        self._samples.clear()
-
-    def update(
-        self,
-        gyro: dict | None,
-        dt: float,
-        sensitivity: float = 1.0,
-        deadzone_dps: float = 1.5,
-        smoothing: float = 0.08,
-        invert_x: bool = False,
-        invert_y: bool = False,
-    ) -> tuple[int, int]:
-        if not isinstance(gyro, dict):
-            return self.to_stick(invert_x, invert_y)
-        rates = gyro.get("rates_dps")
-        if not isinstance(rates, (tuple, list)) or len(rates) != 3:
-            return self.to_stick(invert_x, invert_y)
-        rates = tuple(float(value) for value in rates)
-        self._samples.append(rates)
-        if len(self._samples) > 180:
-            del self._samples[:len(self._samples) - 180]
-
-        dt = max(0.0005, min(0.05, float(dt)))
-        sensitivity = max(0.05, min(8.0, float(sensitivity)))
-        deadzone = max(0.0, min(25.0, float(deadzone_dps)))
-        smoothing = max(0.0, min(0.5, float(smoothing)))
-        alpha = 1.0 if smoothing <= 0 else 1.0 - math.exp(-dt / smoothing)
-
-        for index, value in enumerate(rates):
-            value -= self.center_rates[index]
-            if abs(value) < deadzone:
-                value = 0.0
-            self._filtered_rates[index] += (value - self._filtered_rates[index]) * alpha
-
-        # With the remote held like a pointer, Z rotation steers horizontally
-        # and X rotation steers vertically. Calibration removes per-unit bias.
-        self.orientation[0] += self._filtered_rates[2] * dt * sensitivity
-        self.orientation[1] += self._filtered_rates[0] * dt * sensitivity
-        self.orientation[0] = max(-90.0, min(90.0, self.orientation[0]))
-        self.orientation[1] = max(-90.0, min(90.0, self.orientation[1]))
-        return self.to_stick(invert_x, invert_y)
-
-    def to_stick(self, invert_x: bool = False, invert_y: bool = False) -> tuple[int, int]:
-        x_angle = self.orientation[0] - self._origin[0]
-        y_angle = self.orientation[1] - self._origin[1]
-        x = max(-1.0, min(1.0, x_angle / 45.0))
-        y = max(-1.0, min(1.0, y_angle / 45.0))
-        if invert_x:
-            x = -x
-        if invert_y:
-            y = -y
-        return (
-            max(0, min(255, int(round(128 + x * 127)))),
-            max(0, min(255, int(round(128 - y * 127)))),
-        )
-
-    def calibrate(self) -> bool:
-        """Estimate gyro bias from the recent stationary sample window."""
-        if len(self._samples) < 10:
-            return False
-        self.center_rates = [
-            sum(sample[axis] for sample in self._samples) / len(self._samples)
-            for axis in range(3)
-        ]
-        self._filtered_rates[:] = (0.0, 0.0, 0.0)
-        return True
-
-    def recenter(self) -> None:
-        self._origin = list(self.orientation)

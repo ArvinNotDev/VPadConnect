@@ -415,14 +415,8 @@ class SettingsManager:
     def get_controller_wiimote_settings(self, controller_id: str) -> dict:
         section = self._wiimote_section(controller_id)
         defaults = {
-            "gyro_to_right_stick": False,
-            "gyro_to_mouse": False,
-            "gyro_sensitivity": 1.0,
-            "gyro_deadzone_dps": 1.5,
-            "gyro_smoothing": 0.08,
-            "gyro_invert_x": False,
-            "gyro_invert_y": False,
             "tilt_to_right_stick": False,
+            "player_led": 1,
             "ir_pointer_enabled": False,
             "ir_invert_y": False,
             "ir_sensitivity": 1.0,
@@ -448,12 +442,10 @@ class SettingsManager:
                     result[key] = self.config.getfloat(section, key, fallback=default)
             except (configparser.Error, ValueError):
                 result[key] = default
-        result["gyro_sensitivity"] = max(0.05, min(8.0, result["gyro_sensitivity"]))
-        result["gyro_deadzone_dps"] = max(0.0, min(25.0, result["gyro_deadzone_dps"]))
-        result["gyro_smoothing"] = max(0.0, min(0.5, result["gyro_smoothing"]))
         result["ir_sensitivity"] = max(0.25, min(2.0, result["ir_sensitivity"]))
         result["ir_smoothing"] = max(0.0, min(0.5, result["ir_smoothing"]))
         result["nunchuk_deadzone"] = max(0.0, min(0.5, result["nunchuk_deadzone"]))
+        result["player_led"] = max(1, min(4, result["player_led"]))
         for key in ("ir_x_min", "ir_x_max"):
             result[key] = max(0, min(1023, result[key]))
         for key in ("ir_y_min", "ir_y_max"):
@@ -472,18 +464,18 @@ class SettingsManager:
             self.config.add_section(section)
         values = self.get_controller_wiimote_settings(controller_id)
         values.update(settings if isinstance(settings, dict) else {})
-        bool_keys = {
-            "gyro_to_right_stick", "gyro_to_mouse", "gyro_invert_x",
-            "gyro_invert_y", "tilt_to_right_stick", "ir_pointer_enabled", "ir_invert_y",
-        }
+        for obsolete in ("gyro_to_right_stick", "gyro_to_mouse", "gyro_sensitivity",
+                         "gyro_deadzone_dps", "gyro_smoothing", "gyro_invert_x", "gyro_invert_y"):
+            self.config.remove_option(section, obsolete)
+        bool_keys = {"tilt_to_right_stick", "ir_pointer_enabled", "ir_invert_y"}
         int_limits = {
+            "player_led": (1, 4),
             "ir_x_min": (0, 1023), "ir_x_max": (0, 1023),
             "ir_y_min": (0, 767), "ir_y_max": (0, 767),
             "nunchuk_stick_x_center": (1, 254), "nunchuk_stick_y_center": (1, 254),
         }
         float_limits = {
-            "gyro_sensitivity": (0.05, 8.0), "gyro_deadzone_dps": (0.0, 25.0),
-            "gyro_smoothing": (0.0, 0.5), "ir_sensitivity": (0.25, 2.0),
+            "ir_sensitivity": (0.25, 2.0),
             "ir_smoothing": (0.0, 0.5), "nunchuk_deadzone": (0.0, 0.5),
         }
         for key in bool_keys:
