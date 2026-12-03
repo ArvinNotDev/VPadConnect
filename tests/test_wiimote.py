@@ -37,8 +37,8 @@ def test_output_commands_have_expected_transaction_and_register_layout():
     assert set_rumble(True) == bytes.fromhex("521001")
     assert request_status_bytes() == bytes.fromhex("521500")
     assert read_register(0xA400FA, 6) == bytes.fromhex("521704A400FA0006")
-    assert read_register(0x000016, 10) == bytes.fromhex("5217000016000A")
-    assert read_register(0x000020, 10) == bytes.fromhex("5217000020000A")
+    assert read_register(0x000016, 10) == bytes.fromhex("521700000016000A")
+    assert read_register(0x000020, 10) == bytes.fromhex("521700000020000A")
     assert write_register(0xA400F0, b"\x55") == bytes.fromhex("521604A400F00155") + bytes(15)
     assert output_report(0x10, 0) == b"\x52\x10\x00"
     startup = initialization_reports()
