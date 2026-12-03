@@ -1,6 +1,7 @@
 from core.wiimote import (
     WiiRemoteParser,
     WiiRemoteState,
+    WIIMOTE_STATUS_POLL_INTERVAL_SECONDS,
     accelerometer_tilt_to_stick,
     build_generic_report,
     initialization_reports,
@@ -266,3 +267,10 @@ def test_status_extension_removal_resets_cached_extension_and_restarts_core_mode
     assert state.extension is None
     assert state.left_stick == (128, 128)
     assert commands == (set_report_mode(),)
+
+
+
+def test_wiimote_status_polling_is_not_on_the_live_input_cadence():
+    # Status reports reset continuous reporting, so they are housekeeping,
+    # not a two-second part of the controller's live input path.
+    assert WIIMOTE_STATUS_POLL_INTERVAL_SECONDS == 30.0

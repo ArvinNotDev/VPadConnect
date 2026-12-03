@@ -370,7 +370,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
-  testWidgets('single-finger touchpad movement is flushed immediately', (
+  testWidgets('single-finger movement keeps click edges immediate and batches motion', (
     tester,
   ) async {
     await mountSurface(tester);
@@ -381,8 +381,15 @@ void main() {
     final framesBeforeMove = frames.length;
     gestureState.dispatchTestPointerMove(21, end);
 
-    // Pointer movement must not wait for the gamepad's 8 ms snapshot timer.
+    // Starting a drag may emit an immediate mouse-button edge, but relative
+    // movement itself must wait for the shared 8 ms input batch.
     expect(frames.length, greaterThan(framesBeforeMove));
+    expect(mouse(frames.last)['left'], 1);
+    expect(mouse(frames.last)['dx'], 0);
+
+    final framesBeforeFlush = frames.length;
+    await tester.pump(const Duration(milliseconds: 9));
+    expect(frames.length, greaterThan(framesBeforeFlush));
     expect(mouse(frames.last)['dx'], 20);
     expect(mouse(frames.last)['dy'], 10);
 
@@ -391,7 +398,7 @@ void main() {
     await input.dispose();
   });
 
-  testWidgets('two-finger touchpad scroll is flushed immediately', (
+  testWidgets('two-finger scroll accumulates before the shared input flush', (
     tester,
   ) async {
     await mountSurface(tester);
@@ -403,6 +410,8 @@ void main() {
     final framesBeforeScroll = frames.length;
     gestureState.dispatchTestPointerMove(22, first + const Offset(0, 12));
 
+    expect(frames.length, framesBeforeScroll);
+    await tester.pump(const Duration(milliseconds: 9));
     expect(frames.length, greaterThan(framesBeforeScroll));
     expect(mouse(frames.last)['scroll'], isNot(0));
 

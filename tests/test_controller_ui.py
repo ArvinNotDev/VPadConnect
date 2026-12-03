@@ -11,8 +11,8 @@ import types
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QApplication, QListWidget, QWidget
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QWidget
 from ui.notifications import StatusToast
 from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 
@@ -192,3 +192,48 @@ def test_new_controller_mapping_starts_emulation_immediately(qapp):
         assert not widget.is_running()
         assert widget.btn_emulate.text() == "Emulate"
         assert calls[-1] == ("DualSense", "Emulate Xbox", False)
+
+
+
+def test_add_controller_succeeds_with_remote_companion_row_present(qapp):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        calls = []
+
+        class _FakePage:
+            def __init__(self):
+                self.emu_list = QListWidget()
+
+            def _on_emulate_requested(self, hid, emu, widget):
+                calls.append((hid, emu, widget.is_running()))
+
+            def _on_delete_requested(self, *_args):
+                pass
+
+            def _on_lightbar_requested(self, *_args):
+                pass
+
+        page = _FakePage()
+        remote_item = QListWidgetItem()
+        remote_item.setData(
+            Qt.ItemDataRole.UserRole,
+            {"source": "remote", "session_id": "paired-phone"},
+        )
+        page.emu_list.addItem(remote_item)
+
+        assert module.ControllerEmulation.add_emulated_mapping(
+            page,
+            "DualSense",
+            "Emulate Xbox",
+            {"path": "physical-hid-path"},
+        )
+
+        assert page.emu_list.count() == 2
+        assert page.emu_list.item(0) is remote_item
+        physical_item = page.emu_list.item(1)
+        physical_data = physical_item.data(Qt.ItemDataRole.UserRole)
+        assert physical_data[1:] == ("DualSense", "Emulate Xbox")
+        assert calls == [("DualSense", "Emulate Xbox", True)]
+
+        page.emu_list.deleteLater()
+        _flush_deferred_deletes(qapp)

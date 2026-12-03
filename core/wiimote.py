@@ -24,6 +24,10 @@ REPORT_CORE_ACCEL_EXT16 = 0x35
 REPORT_CORE_IR_EXT9 = 0x36
 REPORT_CORE_ACCEL_IR_EXT6 = 0x37
 
+# Status reports reset the active continuous input-report mode. Battery and
+# extension state change slowly, so avoid interrupting live input every 2 s.
+WIIMOTE_STATUS_POLL_INTERVAL_SECONDS = 30.0
+
 BUTTON_MASKS = {
     "two": 0x0001,
     "one": 0x0002,

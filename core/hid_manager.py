@@ -6,7 +6,7 @@ import time
 
 from core.wiimote import (
     hidapi_output_payload, is_wiimote_device, initialization_reports,
-    request_status, set_rumble,
+    request_status, set_rumble, WIIMOTE_STATUS_POLL_INTERVAL_SECONDS,
 )
 
 
@@ -126,7 +126,10 @@ class HIDWorker(QObject):
             while self._running and not self._stop_event.is_set():
                 try:
                     now = time.monotonic()
-                    if is_wiimote and now - last_status_at >= 2.0:
+                    if (
+                        is_wiimote
+                        and now - last_status_at >= WIIMOTE_STATUS_POLL_INTERVAL_SECONDS
+                    ):
                         self.controller.queue_output_report(request_status())
                         last_status_at = now
                     if is_wiimote and now - last_output_at >= 0.05:

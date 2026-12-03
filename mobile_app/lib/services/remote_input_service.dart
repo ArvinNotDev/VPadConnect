@@ -374,12 +374,10 @@ class RemoteInputService {
     _mouse['dy'] = nextDy;
     if (nextDx.abs() == 2048) _fractionalDx = 0;
     if (nextDy.abs() == 2048) _fractionalDy = 0;
-    // Mouse deltas are relative, time-sensitive events. Unlike joystick
-    // snapshots, delaying them behind the 8 ms gamepad coalescing timer is
-    // directly visible as pointer latency. The deltas are already accumulated
-    // above, so flush this batch as soon as the current pointer/sensor sample
-    // has been processed.
-    _scheduleFlush(immediate: true);
+    // Coalesce high-frequency pointer and sensor samples into one bounded
+    // frame. This prevents a full JSON state snapshot for every touch event
+    // from building up in the WebSocket sink.
+    _scheduleFlush();
   }
 
   void setMouseButton(String key, bool pressed) {
@@ -398,8 +396,8 @@ class RemoteInputService {
   void scroll(int amount) {
     _mode = 'mouse';
     _mouse['scroll'] = (_mouse['scroll']! + amount).clamp(-20, 20).toInt();
-    // Discrete touchpad scroll steps should not wait behind stick coalescing.
-    _scheduleFlush(immediate: true);
+    // Scroll deltas are accumulated and flushed with the next input frame.
+    _scheduleFlush();
   }
 
   void releaseAll() {

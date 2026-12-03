@@ -1620,7 +1620,11 @@ class ControllerEmulation(QWidget):
 
         for i in range(self.emu_list.count()):
             existing_item = self.emu_list.item(i)
-            existing_data: Tuple[Optional[dict], Optional[str], Optional[str]] = existing_item.data(Qt.UserRole) or (None, None, None)
+            existing_data = existing_item.data(Qt.UserRole)
+            # Remote companion rows store a dict in UserRole; physical HID
+            # mappings store a tuple. They share the list but not this schema.
+            if not isinstance(existing_data, (tuple, list)) or len(existing_data) < 2:
+                continue
             existing_device = existing_data[0]
             existing_display = existing_data[1]
 
