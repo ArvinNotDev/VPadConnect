@@ -401,12 +401,12 @@ void main() {
     gestureState.dispatchTestPointerDown(22, first);
     gestureState.dispatchTestPointerDown(23, second);
     final framesBeforeScroll = frames.length;
-    gestureState.dispatchTestPointerMove(22, first + const Offset(0, 3));
+    gestureState.dispatchTestPointerMove(22, first + const Offset(0, 12));
 
     expect(frames.length, greaterThan(framesBeforeScroll));
     expect(mouse(frames.last)['scroll'], isNot(0));
 
-    gestureState.dispatchTestPointerUp(22, first + const Offset(0, 3));
+    gestureState.dispatchTestPointerUp(22, first + const Offset(0, 12));
     gestureState.dispatchTestPointerUp(23, second);
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
