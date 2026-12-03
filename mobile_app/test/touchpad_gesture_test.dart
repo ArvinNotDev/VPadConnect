@@ -370,4 +370,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
+  testWidgets('single-finger touchpad movement is flushed immediately', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    const start = Offset(100, 100);
+    const end = Offset(112, 106);
+
+    gestureState.dispatchTestPointerDown(21, start);
+    final framesBeforeMove = frames.length;
+    gestureState.dispatchTestPointerMove(21, end);
+
+    // Pointer movement must not wait for the gamepad's 8 ms snapshot timer.
+    expect(frames.length, greaterThan(framesBeforeMove));
+    expect(mouse(frames.last)['dx'], 20);
+    expect(mouse(frames.last)['dy'], 10);
+
+    gestureState.dispatchTestPointerUp(21, end);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
+  testWidgets('two-finger touchpad scroll is flushed immediately', (
+    tester,
+  ) async {
+    await mountSurface(tester);
+    const first = Offset(100, 100);
+    const second = Offset(128, 100);
+
+    gestureState.dispatchTestPointerDown(22, first);
+    gestureState.dispatchTestPointerDown(23, second);
+    final framesBeforeScroll = frames.length;
+    gestureState.dispatchTestPointerMove(22, first + const Offset(0, 3));
+
+    expect(frames.length, greaterThan(framesBeforeScroll));
+    expect(mouse(frames.last)['scroll'], isNot(0));
+
+    gestureState.dispatchTestPointerUp(22, first + const Offset(0, 3));
+    gestureState.dispatchTestPointerUp(23, second);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await input.dispose();
+  });
+
 }
