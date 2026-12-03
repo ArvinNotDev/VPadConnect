@@ -126,7 +126,7 @@ class HIDWorker(QObject):
                     if is_wiimote and now - last_status_at >= 2.0:
                         self.controller.queue_output_report(request_status())
                         last_status_at = now
-                    if is_wiimote and now - last_output_at >= 0.01:
+                    if is_wiimote and now - last_output_at >= 0.05:
                         try:
                             packet = self.controller.output_queue.get_nowait()
                         except queue.Empty:
