@@ -279,6 +279,39 @@ class RemoteInputService {
     _scheduleFlush(immediate: true);
   }
 
+  void startMonitor() {
+    _monitorRequested = true;
+    final socket = _socket;
+    if (connected.value &&
+        socket != null &&
+        socket.readyState == WebSocket.open) {
+      socket.add(jsonEncode({'type': 'monitor_start'}));
+    }
+  }
+
+  void stopMonitor() {
+    _monitorRequested = false;
+    final socket = _socket;
+    if (socket != null && socket.readyState == WebSocket.open) {
+      socket.add(jsonEncode({'type': 'monitor_stop'}));
+    }
+    monitorData.value = null;
+  }
+
+  void sendProtocolMessage(Map<String, Object?> message) {
+    final socket = _socket;
+    if (!connected.value ||
+        socket == null ||
+        socket.readyState != WebSocket.open) {
+      return;
+    }
+    try {
+      socket.add(jsonEncode(message));
+    } catch (_) {
+      status.value = 'Reconnecting';
+    }
+  }
+
   void setButton(String key, bool pressed) {
     if (!_buttons.containsKey(key)) return;
     final nextValue = pressed ? 1 : 0;
