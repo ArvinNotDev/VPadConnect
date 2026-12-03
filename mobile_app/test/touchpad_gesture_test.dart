@@ -370,7 +370,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
-  testWidgets('single-finger movement keeps click edges immediate and batches motion', (
+  testWidgets('single-finger pointer movement is coalesced for 8 ms', (
     tester,
   ) async {
     await mountSurface(tester);
@@ -381,15 +381,12 @@ void main() {
     final framesBeforeMove = frames.length;
     gestureState.dispatchTestPointerMove(21, end);
 
-    // Starting a drag may emit an immediate mouse-button edge, but relative
-    // movement itself must wait for the shared 8 ms input batch.
-    expect(frames.length, greaterThan(framesBeforeMove));
-    expect(mouse(frames.last)['left'], 1);
-    expect(mouse(frames.last)['dx'], 0);
+    // Pointer movement is relative data, not a digital edge: it must wait
+    // for the shared batch instead of sending a full state per sample.
+    expect(frames.length, framesBeforeMove);
 
-    final framesBeforeFlush = frames.length;
     await tester.pump(const Duration(milliseconds: 9));
-    expect(frames.length, greaterThan(framesBeforeFlush));
+    expect(frames.length, greaterThan(framesBeforeMove));
     expect(mouse(frames.last)['dx'], 20);
     expect(mouse(frames.last)['dy'], 10);
 
