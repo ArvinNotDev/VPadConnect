@@ -1,0 +1,23 @@
+{
+  "axes": {
+    "left_stick_x": {"byte": 2, "signed": false},
+    "left_stick_y": {"byte": 3, "signed": false},
+    "right_stick_x": {"byte": 4, "signed": false},
+    "right_stick_y": {"byte": 5, "signed": false},
+    "left_trigger": {"byte": 6, "signed": false},
+    "right_trigger": {"byte": 7, "signed": false}
+  },
+  "buttons": {
+    "cross": {"byte": 8, "mask": "0x01"},
+    "circle": {"byte": 8, "mask": "0x02"},
+    "square": {"byte": 8, "mask": "0x04"},
+    "triangle": {"byte": 8, "mask": "0x08"},
+    "l1": {"byte": 8, "mask": "0x10"},
+    "r1": {"byte": 8, "mask": "0x20"},
+    "share": {"byte": 8, "mask": "0x40"},
+    "option": {"byte": 8, "mask": "0x80"},
+    "l3": {"byte": 9, "mask": "0x01"},
+    "r3": {"byte": 9, "mask": "0x02"}
+  },
+  "dpad_hat": {"byte": 10, "mask": "0x0F"}
+}
