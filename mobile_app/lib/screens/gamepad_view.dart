@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -1055,7 +1056,15 @@ class _PressureTrigger extends StatefulWidget {
 
 class _PressureTriggerState extends State<_PressureTrigger> {
   int? _pointer;
-  double _wire = 0;
+  final ValueNotifier<double> _wire = ValueNotifier<double>(0);
+  final ValueNotifier<int> _percent = ValueNotifier<int>(0);
+
+  void _setWire(double value) {
+    if (_wire.value == value) return;
+    _wire.value = value;
+    final percent = (value / 255 * 100).round();
+    if (_percent.value != percent) _percent.value = percent;
+  }
 
   void _update(PointerEvent event, Size size) {
     final vertical = widget.vertical;
@@ -1070,20 +1079,21 @@ class _PressureTriggerState extends State<_PressureTrigger> {
     final raw = ((distance - inset) / (extent - inset * 2))
         .clamp(0.0, 1.0)
         .toDouble();
-    final wire = widget.onChanged(raw * 255);
-    if (_wire != wire) setState(() => _wire = wire);
+    _setWire(widget.onChanged(raw * 255));
   }
 
   void _end(PointerEvent event) {
     if (_pointer != event.pointer) return;
     _pointer = null;
     widget.onChanged(0);
-    setState(() => _wire = 0);
+    _setWire(0);
   }
 
   @override
   void dispose() {
     if (_pointer != null) widget.onChanged(0);
+    _wire.dispose();
+    _percent.dispose();
     super.dispose();
   }
 
@@ -1091,8 +1101,6 @@ class _PressureTriggerState extends State<_PressureTrigger> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final size = bounds.biggest;
-      final fill = (_wire / 255).clamp(0.0, 1.0).toDouble();
-      final percent = '${(fill * 100).round()}%';
       final label = Text(
         widget.label,
         maxLines: 1,
@@ -1103,87 +1111,116 @@ class _PressureTriggerState extends State<_PressureTrigger> {
           letterSpacing: .45,
         ),
       );
-      final readout = Text(
-        percent,
-        maxLines: 1,
-        style: TextStyle(
-          color: fill > 0 ? _green : _ink,
-          fontSize: widget.vertical ? 19 : 12,
-          fontWeight: FontWeight.w900,
+      final readout = ValueListenableBuilder<int>(
+        valueListenable: _percent,
+        builder: (context, percent, _) => Text(
+          '$percent%',
+          maxLines: 1,
+          style: TextStyle(
+            color: percent > 0 ? _green : _ink,
+            fontSize: widget.vertical ? 19 : 12,
+            fontWeight: FontWeight.w900,
+          ),
         ),
       );
-      return Semantics(
-        label: widget.semanticLabel,
-        value: percent,
-        excludeSemantics: true,
-        child: _CapturedSurface(
-          onDown: (event) {
-            if (_pointer != null) return;
-            _pointer = event.pointer;
-            _update(event, size);
-          },
-          onMove: (event) {
-            if (_pointer == event.pointer) _update(event, size);
-          },
-          onEnd: _end,
-          child: CustomPaint(
-            painter: _PressurePainter(fill, vertical: widget.vertical),
-            child: SizedBox.expand(
-              child: Padding(
-                padding: EdgeInsets.all(math.min(8.0, size.shortestSide * .12)),
-                child: widget.vertical
-                    ? Center(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: const Color(0xED0A1420),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: _edge),
+      final surface = _CapturedSurface(
+        onDown: (event) {
+          if (_pointer != null) return;
+          _pointer = event.pointer;
+          _update(event, size);
+        },
+        onMove: (event) {
+          if (_pointer == event.pointer) _update(event, size);
+        },
+        onEnd: _end,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _PressureBasePainter(vertical: widget.vertical),
+              ),
+            ),
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _PressureFillPainter(
+                  _wire,
+                  vertical: widget.vertical,
+                ),
+              ),
+            ),
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _PressureOverlayPainter(
+                  _wire,
+                  vertical: widget.vertical,
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.all(math.min(8.0, size.shortestSide * .12)),
+              child: widget.vertical
+                  ? Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0xED0A1420),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: _edge),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 5,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 5,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  label,
-                                  const SizedBox(height: 2),
-                                  readout,
-                                ],
-                              ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                label,
+                                const SizedBox(height: 2),
+                                readout,
+                              ],
                             ),
                           ),
                         ),
-                      )
-                    : Row(
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: label,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: readout,
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
-              ),
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: label,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: readout,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
-          ),
+          ],
         ),
+      );
+      return ValueListenableBuilder<int>(
+        valueListenable: _percent,
+        builder: (context, percent, child) => Semantics(
+          label: widget.semanticLabel,
+          value: '$percent%',
+          excludeSemantics: true,
+          child: child,
+        ),
+        child: surface,
       );
     },
   );
@@ -1191,10 +1228,35 @@ class _PressureTriggerState extends State<_PressureTrigger> {
 
 double _pressureInset(Size size) => math.min(4.0, size.shortestSide * .12);
 
-class _PressurePainter extends CustomPainter {
-  const _PressurePainter(this.fill, {required this.vertical});
+const _verticalPressureFillGradient = LinearGradient(
+  begin: Alignment.centerLeft,
+  end: Alignment.centerRight,
+  colors: [
+    Color(0xFF106149),
+    _green,
+    Color(0xFF299C72),
+    Color(0xFF104F3F),
+  ],
+  stops: [0, .31, .7, 1],
+);
 
-  final double fill;
+const _horizontalPressureFillGradient = LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  colors: [
+    Color(0xFF106149),
+    _green,
+    Color(0xFF299C72),
+    Color(0xFF104F3F),
+  ],
+  stops: [0, .31, .7, 1],
+);
+
+
+/// Expensive chamber artwork is static while a trigger is being dragged.
+class _PressureBasePainter extends CustomPainter {
+  const _PressureBasePainter({required this.vertical});
+
   final bool vertical;
 
   @override
@@ -1206,6 +1268,7 @@ class _PressurePainter extends CustomPainter {
         : 9.0;
     final chamber = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final shell = Path()..addRRect(chamber);
+
     canvas.drawShadow(shell, const Color(0xB8000000), 4, false);
     canvas.save();
     canvas.clipRRect(chamber);
@@ -1224,44 +1287,90 @@ class _PressurePainter extends CustomPainter {
           stops: const [0, .31, .68, 1],
         ).createShader(rect),
     );
-    if (fill > 0) {
-      final liquid = vertical
-          ? Rect.fromLTRB(
-              rect.left,
-              rect.bottom - rect.height * fill,
-              rect.right,
-              rect.bottom,
-            )
-          : Rect.fromLTRB(
-              rect.left,
-              rect.top,
-              rect.left + rect.width * fill,
-              rect.bottom,
-            );
-      canvas.drawRect(
-        liquid,
-        Paint()
-          ..shader = LinearGradient(
-            begin: vertical ? Alignment.centerLeft : Alignment.topCenter,
-            end: vertical ? Alignment.centerRight : Alignment.bottomCenter,
-            colors: const [
-              Color(0xFF106149),
-              _green,
-              Color(0xFF299C72),
-              Color(0xFF104F3F),
-            ],
-            stops: const [0, .31, .7, 1],
-          ).createShader(rect),
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PressureBasePainter oldDelegate) =>
+      vertical != oldDelegate.vertical;
+}
+
+/// The fill layer is the only substantial painting work during a trigger drag.
+class _PressureFillPainter extends CustomPainter {
+  _PressureFillPainter(this.wire, {required this.vertical})
+    : super(repaint: wire);
+
+  final ValueListenable<double> wire;
+  final bool vertical;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final fill = (wire.value / 255).clamp(0.0, 1.0).toDouble();
+    if (fill <= 0) return;
+
+    final rect = (Offset.zero & size).deflate(_pressureInset(size));
+    final radius = vertical
+        ? math.min(rect.width * .42, rect.height * .24)
+        : 9.0;
+    final chamber = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final liquid = vertical
+        ? Rect.fromLTRB(
+            rect.left,
+            rect.bottom - rect.height * fill,
+            rect.right,
+            rect.bottom,
+          )
+        : Rect.fromLTRB(
+            rect.left,
+            rect.top,
+            rect.left + rect.width * fill,
+            rect.bottom,
+          );
+
+    canvas.save();
+    canvas.clipRRect(chamber);
+    canvas.drawRect(
+      liquid,
+      Paint()
+        ..shader = (vertical
+                ? _verticalPressureFillGradient
+                : _horizontalPressureFillGradient)
+            .createShader(rect),
+    );
+    if (vertical) {
+      final cap = Rect.fromCenter(
+        center: Offset(rect.center.dx, liquid.top),
+        width: rect.width,
+        height: math.min(rect.width * .21, liquid.height * .6),
       );
-      if (vertical) {
-        final cap = Rect.fromCenter(
-          center: Offset(rect.center.dx, liquid.top),
-          width: rect.width,
-          height: math.min(rect.width * .21, liquid.height * .6),
-        );
-        canvas.drawOval(cap, Paint()..color = const Color(0xC99AFFD1));
-      }
+      canvas.drawOval(cap, Paint()..color = const Color(0xC99AFFD1));
     }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PressureFillPainter oldDelegate) =>
+      oldDelegate.wire != wire || oldDelegate.vertical != vertical;
+}
+
+/// Small static details and the horizontal readout strip stay above the fill.
+class _PressureOverlayPainter extends CustomPainter {
+  _PressureOverlayPainter(this.wire, {required this.vertical})
+    : super(repaint: wire);
+
+  final ValueListenable<double> wire;
+  final bool vertical;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = (Offset.zero & size).deflate(_pressureInset(size));
+    final radius = vertical
+        ? math.min(rect.width * .42, rect.height * .24)
+        : 9.0;
+    final chamber = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+
     if (vertical) {
       final highlight = Rect.fromLTWH(
         rect.left + rect.width * .13,
@@ -1285,16 +1394,19 @@ class _PressurePainter extends CustomPainter {
         );
       }
     } else {
-      // A dark readout strip keeps the text legible over a full green fill.
+      // Keep the text strip legible and show a fine-grained trigger meter.
       canvas.drawRect(rect, Paint()..color = const Color(0xB3091420));
       final track = Rect.fromLTWH(rect.left, rect.bottom - 4, rect.width, 4);
       canvas.drawRect(track, Paint()..color = const Color(0xFF3B506A));
-      canvas.drawRect(
-        Rect.fromLTWH(track.left, track.top, track.width * fill, track.height),
-        Paint()..color = _green,
-      );
+      final fill = (wire.value / 255).clamp(0.0, 1.0).toDouble();
+      if (fill > 0) {
+        canvas.drawRect(
+          Rect.fromLTWH(track.left, track.top, track.width * fill, track.height),
+          Paint()..color = _green,
+        );
+      }
     }
-    canvas.restore();
+
     canvas.drawRRect(
       chamber,
       Paint()
@@ -1305,8 +1417,8 @@ class _PressurePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _PressurePainter oldDelegate) =>
-      fill != oldDelegate.fill || vertical != oldDelegate.vertical;
+  bool shouldRepaint(covariant _PressureOverlayPainter oldDelegate) =>
+      oldDelegate.wire != wire || oldDelegate.vertical != vertical;
 }
 
 class _AnalogStick extends StatefulWidget {
@@ -1326,29 +1438,47 @@ class _AnalogStick extends StatefulWidget {
   State<_AnalogStick> createState() => _AnalogStickState();
 }
 
+class _StickVisualState {
+  const _StickVisualState({
+    this.position = Offset.zero,
+    this.held = false,
+  });
+
+  final Offset position;
+  final bool held;
+}
+
 class _AnalogStickState extends State<_AnalogStick> {
   int? _pointer;
-  Offset _position = Offset.zero;
+  final ValueNotifier<_StickVisualState> _visual =
+      ValueNotifier<_StickVisualState>(const _StickVisualState());
 
   void _update(PointerEvent event) {
     final center = Offset(widget.size / 2, widget.size / 2);
     var next = (event.localPosition - center) / (widget.size * .37);
     final magnitude = next.distance;
     if (magnitude > 1) next /= magnitude;
+
+    // Keep input delivery on the pointer event; only the tiny thumb layer
+    // listens for visual changes, so movement never rebuilds the control tree.
     widget.onChanged(next, true);
-    setState(() => _position = next);
+    final current = _visual.value;
+    if (current.position != next || !current.held) {
+      _visual.value = _StickVisualState(position: next, held: true);
+    }
   }
 
   void _end(PointerEvent event) {
     if (_pointer != event.pointer) return;
     _pointer = null;
     widget.onChanged(Offset.zero, false);
-    setState(() => _position = Offset.zero);
+    _visual.value = const _StickVisualState();
   }
 
   @override
   void dispose() {
     if (_pointer != null) widget.onChanged(Offset.zero, false);
+    _visual.dispose();
     super.dispose();
   }
 
@@ -1374,8 +1504,13 @@ class _AnalogStickState extends State<_AnalogStick> {
         onEnd: _end,
         child: RepaintBoundary(
           child: CustomPaint(
-            painter: _StickPainter(_position, held: _pointer != null),
-            child: const SizedBox.expand(),
+            painter: const _StickBasePainter(),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _StickThumbPainter(_visual),
+                child: const SizedBox.expand(),
+              ),
+            ),
           ),
         ),
       ),
@@ -1383,11 +1518,9 @@ class _AnalogStickState extends State<_AnalogStick> {
   );
 }
 
-class _StickPainter extends CustomPainter {
-  const _StickPainter(this.position, {required this.held});
-
-  final Offset position;
-  final bool held;
+/// Static artwork is painted once and remains cached while the thumb moves.
+class _StickBasePainter extends CustomPainter {
+  const _StickBasePainter();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1395,7 +1528,7 @@ class _StickPainter extends CustomPainter {
     if (radius <= 0) return;
     final center = size.center(Offset.zero);
     final base = Rect.fromCircle(center: center, radius: radius);
-    final outline = Paint()..style = PaintingStyle.stroke;
+
     canvas.drawCircle(
       center,
       radius * .97,
@@ -1411,10 +1544,15 @@ class _StickPainter extends CustomPainter {
       radius * .88,
       Paint()..color = const Color(0xFF0C1420),
     );
-    outline
-      ..color = held ? const Color(0xFF608AC3) : const Color(0xFF2B4058)
-      ..strokeWidth = 1.2;
-    canvas.drawCircle(center, radius * .74, outline);
+    canvas.drawCircle(
+      center,
+      radius * .74,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = const Color(0xFF2B4058),
+    );
+
     final guide = Paint()
       ..color = const Color(0xFF3A4D68)
       ..strokeWidth = 1.3;
@@ -1430,35 +1568,58 @@ class _StickPainter extends CustomPainter {
         guide,
       );
     }
-    final thumb = center + position * (radius * .59);
+  }
+
+  @override
+  bool shouldRepaint(covariant _StickBasePainter oldDelegate) => false;
+}
+
+/// Only the thumb is repainted for each pointer update. This avoids rebuilding
+/// the page and redrawing the static gradients/guides on every touch sample.
+class _StickThumbPainter extends CustomPainter {
+  _StickThumbPainter(this.visual) : super(repaint: visual);
+
+  final ValueListenable<_StickVisualState> visual;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = size.shortestSide / 2;
+    if (radius <= 0) return;
+
+    final state = visual.value;
+    final center = size.center(Offset.zero);
+    final thumb = center + state.position * (radius * .59);
     final cap = Rect.fromCircle(center: thumb, radius: radius * .31);
-    final path = Path()..addOval(cap);
-    canvas.drawShadow(path, const Color(0xE0000000), 5, false);
+
+    // A crisp offset shade replaces the per-frame canvas.drawShadow() call.
     canvas.drawOval(
-      cap,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: held
-              ? const [Color(0xFF8CACD6), Color(0xFF2E4A6A)]
-              : const [Color(0xFF647F9E), Color(0xFF26384F)],
-        ).createShader(cap),
+      cap.shift(Offset(0, radius * .035)),
+      Paint()..color = const Color(0x66000000),
     );
     canvas.drawOval(
       cap,
-      outline..color = held ? _blue : const Color(0xFF819BB9),
+      Paint()
+        ..color = state.held
+            ? const Color(0xFF789BC9)
+            : const Color(0xFF647F9E),
+    );
+    canvas.drawOval(
+      cap,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = state.held ? _blue : const Color(0xFF819BB9),
     );
     canvas.drawCircle(
       thumb,
       radius * .22,
-      outline..color = const Color(0x63303F52),
+      Paint()..color = const Color(0x63303F52),
     );
   }
 
   @override
-  bool shouldRepaint(covariant _StickPainter oldDelegate) =>
-      position != oldDelegate.position || held != oldDelegate.held;
+  bool shouldRepaint(covariant _StickThumbPainter oldDelegate) =>
+      oldDelegate.visual != visual;
 }
 
 class _LabeledControl extends StatelessWidget {
