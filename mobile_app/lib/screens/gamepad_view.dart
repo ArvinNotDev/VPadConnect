@@ -1062,7 +1062,7 @@ class _PressureTriggerState extends State<_PressureTrigger> {
   void _setWire(double value) {
     if (_wire.value == value) return;
     _wire.value = value;
-    final percent = (value / 255).round();
+    final percent = (value / 255 * 100).round();
     if (_percent.value != percent) _percent.value = percent;
   }
 
