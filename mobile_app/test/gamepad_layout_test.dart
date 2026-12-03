@@ -85,4 +85,43 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
+
+  testWidgets('unchanged gamepad states do not generate redundant frames', (
+    tester,
+  ) async {
+    final frames = <Map<String, Object>>[];
+    final input = RemoteInputService(
+      PairedSession(
+        baseUri: Uri.parse('https://127.0.0.1:8765'),
+        token: 'test-token',
+        deviceName: 'Test phone',
+        fingerprint:
+            '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+        gamepadAvailable: true,
+      ),
+      onStateFrame: frames.add,
+    );
+    addTearDown(input.dispose);
+
+    input.setStick('left', .35, -.2);
+    await tester.pump(const Duration(milliseconds: 9));
+    expect(frames, hasLength(1));
+
+    // Repeated samples that quantize to the same XInput bytes are ignored.
+    input.setStick('left', .35, -.2);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(frames, hasLength(1));
+
+    input.setStick('left', .5, -.2);
+    await tester.pump(const Duration(milliseconds: 9));
+    expect(frames, hasLength(2));
+
+    // Digital edges stay immediate, while duplicate states are not resent.
+    input.setButton('A', true);
+    expect(frames, hasLength(3));
+    input.setButton('A', true);
+    expect(frames, hasLength(3));
+    input.setButton('A', false);
+    expect(frames, hasLength(4));
+  });
 }
