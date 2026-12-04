@@ -47,11 +47,62 @@ on:
       - "ui/themes/**"
       - "tests/test_profile_manager.py"
       - "tests/test_ui_dialog_lifecycle.py"
-      - "tests/test_controller_ui.py"
+      - "name: Test Web Companion (no package build)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/mouse.py"
+      - "core/input_layout.py"
+      - "core/input_actions.py"
+      - "tests/test_controller_layout.py"
+      - "core/mapper.py"
+      - "core/wiimote.py"
+      - "profiles/WiiRemote.json"
+      - "tests/test_wiimote.py"
+      - "ui/pages/modal/wiimote_settings.py"
+      - "core/dualshock4_rumble.py"
+      - "core/hid_manager.py"
+      - "tests/test_dualshock4_features.py"
+      - "tests/test_dualshock4_rumble.py"
+      - "core/controller.py"
+      - "tests/test_controller_report_layout.py"
+      - "core/dualsense_gyro.py"
+      - "core/dualsense_lightbar.py"
+      - "tests/test_dualsense_lightbar_startup.py"
+      - "core/hid.py"
+      - "core/raw_hid.py"
+      - "tests/test_dualsense_gyro_realtime.py"
+      - "core/settings.py"
+      - "core/profile_manager.py"
+      - "core/dev_logging.py"
+      - "core/web_remote.py"
+      - "core/remote_protocol.py"
+      - "core/remote_actions.py"
+      - "core/remote_security.py"
+      - "ui/web/**"
+      - "ui/pages/web_remote.py"
+      - "ui/pages/modal/**"
+      - "ui/pages/controller_emulation.py"
+      - "ui/pages/raw_hid_terminal.py"
+      - "ui/main_window.py"
+      - "ui/icons.py"
+      - "ui/notifications.py"
+      - "ui/theme_manager.py"
+      - "ui/pages/profiles.py"
+      - "ui/pages/controllers.py"
+      - "ui/pages/hotkey.py"
+      - "ui/themes/**"
+      - "tests/test_profile_manager.py"
+      - "tests/test_ui_dialog_lifecycle.py"
+      - "tests/test_controller_ui.py tests/test_remote_mouse.py"
       - "ui/cursor_spotlight.py"
       - "ui/animations.py"
       - "ui/i18n.py"
       - "tests/test_web_remote.py"
+      - "tests/test_remote_mouse.py"
+      - "vita_client/**"
       - "tests/test_remote_protocol.py"
       - "tests/test_remote_actions.py"
       - "tests/test_remote_security.py"
@@ -111,6 +162,8 @@ on:
       - "ui/animations.py"
       - "ui/i18n.py"
       - "tests/test_web_remote.py"
+      - "tests/test_remote_mouse.py"
+      - "vita_client/**"
       - "tests/test_remote_protocol.py"
       - "tests/test_remote_actions.py"
       - "tests/test_remote_security.py"
@@ -185,7 +238,7 @@ jobs:
         run: node --test tests/test_web_frontend.cjs
 
       - name: Run web protocol, session, and security-header tests
-        run: python -m pytest -q tests/test_web_remote.py tests/test_remote_protocol.py tests/test_remote_security.py
+        run: python -m pytest -q tests/test_web_remote.py tests/test_remote_protocol.py tests/test_remote_security.py tests/test_remote_mouse.py
 
       - name: Test physical controller layouts, polarity, and keyboard/mouse routing
         env:
@@ -207,3 +260,6 @@ jobs:
 
       - name: Run permission-gated remote action tests
         run: python -m pytest -q tests/test_remote_actions.py
+
+      - name: Run PS Vita portable input logic tests
+        run: bash vita_client/tests/run_tests.sh
