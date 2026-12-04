@@ -21,6 +21,10 @@ class RemoteInputService {
   final ValueNotifier<Map<String, dynamic>?> layoutPreview =
       ValueNotifier<Map<String, dynamic>?>(null);
 
+  // Mouse motion is coalesced to the display's ~60 Hz update cadence.
+  // Gamepad snapshots keep the shorter 8 ms latency window.
+  static const Duration _mouseFlushInterval = Duration(milliseconds: 16);
+
   WebSocket? _socket;
   HttpClient? _client;
   HttpClient? _fallbackClient;
@@ -377,7 +381,7 @@ class RemoteInputService {
     // Coalesce high-frequency pointer and sensor samples into one bounded
     // frame. This prevents a full JSON state snapshot for every touch event
     // from building up in the WebSocket sink.
-    _scheduleFlush();
+    _scheduleFlush(delay: _mouseFlushInterval);
   }
 
   void setMouseButton(String key, bool pressed) {
@@ -396,8 +400,8 @@ class RemoteInputService {
   void scroll(int amount) {
     _mode = 'mouse';
     _mouse['scroll'] = (_mouse['scroll']! + amount).clamp(-20, 20).toInt();
-    // Scroll deltas are accumulated and flushed with the next input frame.
-    _scheduleFlush();
+    // Scroll deltas share the bounded mouse-motion cadence.
+    _scheduleFlush(delay: _mouseFlushInterval);
   }
 
   void releaseAll() {
@@ -424,7 +428,7 @@ class RemoteInputService {
     _dirty = true;
   }
 
-  void _scheduleFlush({bool immediate = false}) {
+  void _scheduleFlush({bool immediate = false, Duration? delay}) {
     _dirty = true;
     if (_disposed) return;
     if (immediate) {
@@ -434,7 +438,7 @@ class RemoteInputService {
       return;
     }
     if (_flushTimer != null) return;
-    _flushTimer = Timer(const Duration(milliseconds: 8), _flush);
+    _flushTimer = Timer(delay ?? const Duration(milliseconds: 8), _flush);
   }
 
   void _flush() {

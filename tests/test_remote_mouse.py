@@ -91,3 +91,37 @@ def test_phone_mouse_mapper_moves_scrolls_and_releases_buttons(monkeypatch):
     mapper.release_mouse_buttons()
     assert calls[-1] == ("up", "left")
     assert not mapper._mouse_buttons["left"]
+
+
+
+def test_redundant_remote_gamepad_snapshots_skip_virtual_output_updates():
+    from core.emulator import EmulateX360
+    from core.mapper import Phone_mapper
+
+    mapper = Phone_mapper.__new__(Phone_mapper)
+    mapper._connected = True
+    mapper.emulator = object.__new__(EmulateX360)
+    mapper._last_hid_signature = None
+    output_flags = []
+    mapper._handle_x360_input = lambda _data, *, update_emulator: output_flags.append(
+        update_emulator
+    )
+
+    state = {
+        "buttons": {"A": 1},
+        "analog": {"L2": 0, "R2": 0},
+        "joystick": {
+            "left_x": 128, "left_y": 128,
+            "right_x": 128, "right_y": 128,
+        },
+    }
+    mapper.handle_hid_data(state)
+    mapper.handle_hid_data(state)
+
+    changed = {
+        **state,
+        "buttons": {"A": 0},
+    }
+    mapper.handle_hid_data(changed)
+
+    assert output_flags == [True, False, True]

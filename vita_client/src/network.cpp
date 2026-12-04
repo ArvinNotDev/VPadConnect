@@ -5,6 +5,8 @@
 #include <openssl/rand.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -55,7 +57,15 @@ bool open_tls(Tls& t,const std::string& host,int port,const std::string& pin,std
     for(addrinfo* a=list;a;a=a->ai_next) {
         int fd=socket(a->ai_family,a->ai_socktype,a->ai_protocol); if(fd<0) continue;
         timeval tv{4,0}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv)); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
-        if(connect(fd,a->ai_addr,a->ai_addrlen)==0) { t.fd=fd; break; } close(fd);
+        if(connect(fd,a->ai_addr,a->ai_addrlen)==0) {
+            // Interactive controller packets are small; disable Nagle so TLS
+            // frames are not held waiting for an ACK before reaching the PC.
+            int no_delay = 1;
+            (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &no_delay, sizeof(no_delay));
+            t.fd=fd;
+            break;
+        }
+        close(fd);
     }
     freeaddrinfo(list); if(t.fd<0) { error="Could not connect to the PC"; return false; }
     t.ctx=SSL_CTX_new(TLS_client_method()); if(!t.ctx) { error="TLS setup failed"; close_tls(t); return false; }
@@ -403,7 +413,9 @@ void Network::run() {
                 stream_failure = "The PC heartbeat timed out";
                 break;
             }
-            if (now - last_state >= std::chrono::milliseconds(33)) {
+            // The Vita samples touch and buttons at 60 Hz; keep the network
+            // stream at the same cadence instead of dropping every other sample.
+            if (now - last_state >= std::chrono::milliseconds(16)) {
                 State snap;
                 {
                     std::lock_guard<std::mutex> g(mutex_);

@@ -928,6 +928,7 @@ class Phone_mapper:
         self._last_hotkey_time = 0.0
         self._hotkey_interval = 0.1
         self._mouse_buttons = {"left": False, "right": False, "middle": False}
+        self._last_hid_signature: tuple | None = None
 
         if emulate_to == "x360":
             self.emulator = EmulateX360(self.uuid, self.uuid, hotkey_page.hotkey)
@@ -952,7 +953,16 @@ class Phone_mapper:
             return
 
         if isinstance(self.emulator, EmulateX360):
-            self._handle_x360_input(data)
+            signature = (
+                tuple(sorted(data.get("buttons", {}).items())),
+                tuple(sorted(data.get("analog", {}).items())),
+                tuple(sorted(data.get("joystick", {}).items())),
+            )
+            update_emulator = signature != self._last_hid_signature
+            # Hotkey repeat timing still runs for every snapshot; only skip the
+            # expensive virtual-controller write when the mapped state is unchanged.
+            self._handle_x360_input(data, update_emulator=update_emulator)
+            self._last_hid_signature = signature
         else:
             self._handle_keyboard_input(data)
 
@@ -1019,6 +1029,7 @@ class Phone_mapper:
 
     def reset_gamepad(self) -> None:
         """Return the virtual gamepad to neutral before switching to mouse output."""
+        self._last_hid_signature = None
         if isinstance(self.emulator, EmulateX360):
             self.emulator.reset_output()
 
@@ -1094,7 +1105,7 @@ class Phone_mapper:
     # X360 mapping (remote-controller JSON)
     # -------------------------------------------------------------------------
 
-    def _handle_x360_input(self, data: dict) -> None:
+    def _handle_x360_input(self, data: dict, *, update_emulator: bool = True) -> None:
         """
         Decode JSON controller state and forward it to the X360 emulator.
         """
@@ -1151,13 +1162,14 @@ class Phone_mapper:
         ok, func, _ = self.hotkey.get_hotkey(binary)
         self._maybe_do_hotkey(ok, func)
 
-        self.emulator.update(
-            ljx, ljy, rjx, rjy,
-            a, x_, b, y_,
-            rb, rt, lb, lt,
-            dpu, dpd, dpr, dpl,
-            back, start, l3, r3,
-        )
+        if update_emulator:
+            self.emulator.update(
+                ljx, ljy, rjx, rjy,
+                a, x_, b, y_,
+                rb, rt, lb, lt,
+                dpu, dpd, dpr, dpl,
+                back, start, l3, r3,
+            )
 
     def shutdown(self) -> None:
         self.release_mouse_buttons()

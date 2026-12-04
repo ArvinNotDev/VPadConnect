@@ -370,7 +370,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await input.dispose();
   });
-  testWidgets('single-finger pointer movement is coalesced for 8 ms', (
+  testWidgets('single-finger pointer movement is coalesced for 16 ms', (
     tester,
   ) async {
     await mountSurface(tester);
@@ -385,7 +385,7 @@ void main() {
     // for the shared batch instead of sending a full state per sample.
     expect(frames.length, framesBeforeMove);
 
-    await tester.pump(const Duration(milliseconds: 9));
+    await tester.pump(const Duration(milliseconds: 17));
     expect(frames.length, greaterThan(framesBeforeMove));
     expect(mouse(frames.last)['dx'], 20);
     expect(mouse(frames.last)['dy'], 10);
@@ -408,7 +408,7 @@ void main() {
     gestureState.dispatchTestPointerMove(22, first + const Offset(0, 12));
 
     expect(frames.length, framesBeforeScroll);
-    await tester.pump(const Duration(milliseconds: 9));
+    await tester.pump(const Duration(milliseconds: 17));
     expect(frames.length, greaterThan(framesBeforeScroll));
     expect(mouse(frames.last)['scroll'], isNot(0));
 

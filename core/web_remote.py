@@ -785,14 +785,14 @@ class WebRemoteServer:
                     mapper.release_mouse_buttons()
                 session["mode"] = current
 
+            if current in ("mouse", "combined"):
+                mapper.handle_mouse_data(data["mouse"])
             if current in ("gamepad", "combined"):
                 mapper.handle_hid_data({
                     "buttons": data["buttons"],
                     "analog": data["analog"],
                     "joystick": data["joystick"],
                 })
-            if current in ("mouse", "combined"):
-                mapper.handle_mouse_data(data["mouse"])
         return True
 
     def _touch_stream_session(self, token: str, session: dict[str, Any]) -> bool:

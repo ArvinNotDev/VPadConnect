@@ -123,7 +123,7 @@ def test_combined_mode_applies_gamepad_and_mouse_without_disabling_either(monkey
     assert _send_browser_state(server, token, combined).status_code == 200
 
     mapper = mappers[0]
-    assert mapper.calls == ["hid", "mouse"]
+    assert mapper.calls == ["mouse", "hid"]
     assert mapper.hid_inputs[-1]["buttons"]["A"] == 1
     assert mapper.hid_inputs[-1]["analog"]["L2"] == 180
     assert mapper.hid_inputs[-1]["joystick"]["left_x"] == 12
