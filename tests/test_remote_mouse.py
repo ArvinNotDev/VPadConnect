@@ -1,6 +1,17 @@
 import os
+import sys
+from types import ModuleType
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# These tests exercise the mapper with mocked mouse calls and never create a
+# physical or virtual controller. Keep CI headless when Windows-only packages
+# are unavailable on the Linux runner.
+for _optional_module in ("vgamepad", "pyautogui"):
+    try:
+        __import__(_optional_module)
+    except ImportError:
+        sys.modules[_optional_module] = ModuleType(_optional_module)
 
 from PySide6.QtWidgets import QApplication
 
