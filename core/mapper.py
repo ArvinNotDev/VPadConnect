@@ -250,10 +250,10 @@ class Mapper:
                     logger.exception(
                         "Failed to shut down emulator for %s", self.controller.name
                     )
-            # A stopped Mapper can remain registered as a battery-only HID
-            # monitor. It must not retain the old XInput emulator or its
-            # ViGEm target while that monitor continues polling.
-            self.emulator = None
+            # Keep the lightweight emulator wrapper for existing Mapper
+            # consumers. EmulateX360.shutdown() has already dropped its
+            # v_x360 reference, so no ViGEm target remains while this Mapper
+            # continues as a battery-only HID monitor.
 
     # -------------------------------------------------------------------------
     # HID entry points
