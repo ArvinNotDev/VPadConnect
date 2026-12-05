@@ -933,24 +933,26 @@ class MainWindow(QMainWindow):
             self._tray_quit_action.setIcon(icon("power-off", palette.danger))
 
         language = self.settings.get_ui_language()
-        connected_counts = []
+        summary_counts = []
+        tooltip_counts = []
         if controller_count:
-            connected_counts.append(
-                f"{tr('Controllers', language)}: {controller_count}"
-            )
+            controller_label = tr("Controllers", language)
+            summary_counts.append(f"{controller_count} {controller_label}")
+            tooltip_counts.append(f"{controller_count} {controller_label}")
         if web_count:
-            connected_counts.append(
-                f"{tr('Web Companion', language)}: {web_count}"
+            summary_counts.append(f"{web_count} Web")
+            tooltip_counts.append(
+                f"{web_count} {tr('Web Companion', language)}"
             )
 
-        has_connections = bool(connected_counts)
-        self._tray_status_action.setText(" · ".join(connected_counts))
+        has_connections = bool(summary_counts)
+        self._tray_status_action.setText(" · ".join(summary_counts))
         self._tray_status_action.setVisible(has_connections)
         self._tray_status_separator.setVisible(has_connections)
 
         tooltip = self.WINDOW_TITLE
-        if connected_counts:
-            tooltip = f"{tooltip} — " + " · ".join(connected_counts)
+        if tooltip_counts:
+            tooltip = f"{tooltip} — " + " · ".join(tooltip_counts)
         self.tray_icon.setToolTip(tooltip)
         self._tray_hide_action.setEnabled(self.isVisible())
 
