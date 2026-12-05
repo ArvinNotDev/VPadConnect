@@ -496,6 +496,9 @@ class MainWindow(QMainWindow):
             menu.style().unpolish(menu)
             menu.style().polish(menu)
             menu.updateGeometry()
+            # Recalculate after Qt has rebuilt the tab geometries for the
+            # compact stylesheet; the current tabRect values can still be stale.
+            QTimer.singleShot(0, self._update_minimum_window_width)
 
         menu.setMinimumWidth(0)
         visible_tab_width = sum(
