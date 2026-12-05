@@ -733,8 +733,7 @@ class MainWindow(QMainWindow):
 
     def _on_menu_index_changed(self, index: int) -> None:
         if 0 <= index < len(self.NAV_PAGE_INDICES):
-            direction = 1 if index > self.menu.currentIndex() else -1
-            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index], direction=direction)
+            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
             self._refresh_nav_icons()
 
     def _sync_caption_controls(self) -> None:
