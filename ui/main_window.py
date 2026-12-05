@@ -885,7 +885,7 @@ class MainWindow(QMainWindow):
         else:
             self._sidebar_avatar.setPixmap(thumbnail)
         self._sidebar_avatar.setVisible(True)
-        available = 176
+        available = 154
         title = name or tr("Profiles", language)
         self._sidebar_profile_name.setText(self._sidebar_profile_name.fontMetrics().elidedText(
             title, Qt.TextElideMode.ElideRight, available,
