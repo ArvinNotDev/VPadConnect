@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QWidgetAction,
 )
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPainterPath, QPen, QColor, QFont, QPolygonF, QCursor
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QPainter, QPainterPath, QPen, QColor, QFont, QPolygonF, QCursor, QPixmap
 
 from ui.theme_manager import ThemeManager
 from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
@@ -102,6 +103,7 @@ class MainWindow(QMainWindow):
     IDX_CONTROLLER_EMULATION = 0
     IDX_INPUT_TEST = 1
     IDX_HOTKEY = 2
+    IDX_PROFILES = 3
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -251,11 +253,10 @@ class MainWindow(QMainWindow):
         avatar_layout.addWidget(self._profile_dropdown_chevron)
         self._profile_selector_menu = QMenu(self)
         self._profile_selector_menu.setObjectName("profile_selector_menu")
-        self._profile_selector_menu.setMinimumWidth(self._avatar_container.width())
+        self._profile_selector_menu.setFixedWidth(304)
         self._profile_selector_menu.setToolTipsVisible(True)
+        self._profile_selector_menu.setIconSize(QSize(14, 14))
         self._profile_selector_menu.aboutToShow.connect(self._refresh_profile_menu)
-        self._profile_action_group = QActionGroup(self._profile_selector_menu)
-        self._profile_action_group.setExclusive(True)
         self._avatar_container.setMenu(self._profile_selector_menu)
 
         # A floating theme control stays anchored to the app canvas rather than
@@ -823,14 +824,44 @@ class MainWindow(QMainWindow):
     # Tray
     # --------------------
 
+    @staticmethod
+    def _create_compact_tray_icon(source_icon: QIcon) -> QIcon:
+        """Build padded multi-size variants so the notification-area mark stays restrained."""
+        compact = QIcon()
+        for size in (16, 20, 24, 32, 40, 48, 64):
+            canvas = QPixmap(size, size)
+            canvas.fill(Qt.GlobalColor.transparent)
+            source = source_icon.pixmap(QSize(size, size))
+            if source.isNull():
+                continue
+            artwork_size = max(10, round(size * 0.76))
+            artwork = source.scaled(
+                artwork_size,
+                artwork_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter = QPainter(canvas)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            painter.drawPixmap(
+                (size - artwork.width()) // 2,
+                (size - artwork.height()) // 2,
+                artwork,
+            )
+            painter.end()
+            compact.addPixmap(canvas)
+        return compact if not compact.isNull() else source_icon
+
     def _init_tray_icon(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray_icon = QSystemTrayIcon(self)
-        icon = QIcon(str(resource_path("ui", "assets", "vpadconnect-icon.ico")))
-        if icon.isNull():
-            icon = QIcon.fromTheme("applications-system")
-        tray_icon.setIcon(icon)
+        app_icon = QIcon(str(resource_path("ui", "assets", "vpadconnect-icon.ico")))
+        if app_icon.isNull():
+            app_icon = QIcon.fromTheme("applications-system")
+        if app_icon.isNull():
+            app_icon = icon("gamepad", desktop_palette().muted)
+        tray_icon.setIcon(self._create_compact_tray_icon(app_icon))
         tray_icon.setToolTip(self.WINDOW_TITLE)
         self.tray_icon = tray_icon
         self._create_tray_menu()
@@ -844,32 +875,42 @@ class MainWindow(QMainWindow):
         if self.tray_icon is None:
             return
         menu = QMenu(self)
+        menu.setObjectName("tray_context_menu")
+        menu.setIconSize(QSize(14, 14))
         self._tray_menu = menu
         self._tray_status_action = QAction("Web Companion: stopped", menu)
+        self._tray_status_action.setIcon(icon("circle-info", desktop_palette().muted))
         self._tray_status_action.setEnabled(False)
         menu.addAction(self._tray_status_action)
         menu.addSeparator()
 
         self._tray_show_action = QAction("Show window", menu)
+        self._tray_show_action.setIcon(icon("window-maximize", desktop_palette().accent_text))
         self._tray_show_action.triggered.connect(self._show_from_tray)
         menu.addAction(self._tray_show_action)
         self._tray_hide_action = QAction("Hide window", menu)
+        self._tray_hide_action.setIcon(icon("window-minimize", desktop_palette().muted))
         self._tray_hide_action.triggered.connect(self.hide)
         menu.addAction(self._tray_hide_action)
         menu.addSeparator()
-        for label, index in (
-            ("Controller Emulation", self.IDX_CONTROLLER_EMULATION),
-            ("Hotkeys", self.IDX_HOTKEY),
-            ("Input Test", self.IDX_INPUT_TEST),
+        self._tray_nav_actions = []
+        for label, index, glyph in (
+            ("Controller Emulation", self.IDX_CONTROLLER_EMULATION, "gamepad"),
+            ("Hotkeys", self.IDX_HOTKEY, "keyboard"),
+            ("Input Test", self.IDX_INPUT_TEST, "chart-line"),
         ):
             action = QAction(label, menu)
+            action.setIcon(icon(glyph, desktop_palette().muted))
             action.triggered.connect(
                 lambda checked=False, target=index: self._show_page_from_tray(target)
             )
             menu.addAction(action)
+            self._tray_nav_actions.append(action)
 
         menu.addSeparator()
         quit_action = QAction("Quit", menu)
+        quit_action.setIcon(icon("power-off", desktop_palette().danger))
+        self._tray_quit_action = quit_action
         quit_action.triggered.connect(self._quit_from_tray)
         menu.addAction(quit_action)
         menu.aboutToShow.connect(self._refresh_tray_menu)
@@ -883,6 +924,19 @@ class MainWindow(QMainWindow):
         web_running = bool(web_server and web_server.running)
         web_count = int(web_server.client_count) if web_server else 0
         mapped_count = len(getattr(self.controller_emulation_page, "mappers", {}))
+        palette = desktop_palette()
+        self._tray_status_action.setIcon(
+            icon(
+                "circle-check" if web_running else "circle-pause",
+                palette.success if web_running else palette.muted,
+            )
+        )
+        self._tray_show_action.setIcon(icon("window-maximize", palette.accent_text))
+        self._tray_hide_action.setIcon(icon("window-minimize", palette.muted))
+        for action in getattr(self, "_tray_nav_actions", []):
+            action.setIcon(icon("gamepad" if action.text() == "Controller Emulation" else "keyboard" if action.text() == "Hotkeys" else "chart-line", palette.muted))
+        if hasattr(self, "_tray_quit_action"):
+            self._tray_quit_action.setIcon(icon("power-off", palette.danger))
         self._tray_status_action.setText(
             f"Web Companion: {'running' if web_running else 'stopped'} · "
             f"Browsers: {web_count} · Mapped: {mapped_count}"
@@ -972,37 +1026,138 @@ class MainWindow(QMainWindow):
         self._avatar_container.setToolTip(f"<qt>{escape(description)}</qt>")
         self._avatar_container.setAccessibleName(description)
 
+    def _add_profile_menu_widget(self, widget: QWidget) -> None:
+        action = QWidgetAction(self._profile_selector_menu)
+        action.setDefaultWidget(widget)
+        self._profile_selector_menu.addAction(action)
+
     def _refresh_profile_menu(self) -> None:
         menu = getattr(self, "_profile_selector_menu", None)
         if menu is None:
             return
-        for old_action in self._profile_action_group.actions():
-            self._profile_action_group.removeAction(old_action)
+
         menu.clear()
+        language = self.settings.get_ui_language()
         active_name = self.profile_manager.get_active_profile_name()
-        for profile in self.profile_manager.list_profiles():
-            name = profile.get("name", "")
-            if not name:
-                continue
-            display_name = menu.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, 285)
-            action = QAction(display_name.replace("&", "&&"), menu)
-            action.setToolTip(f"<qt>{escape(name)}</qt>")
-            action.setProperty("_i18n_dynamic", True)
-            action.setCheckable(True)
-            action.setChecked(name == active_name)
-            if name == active_name:
-                font = action.font()
-                font.setWeight(QFont.Weight.DemiBold)
-                action.setFont(font)
-            thumbnail = profile_thumbnail(self.profile_manager.get_profile_image_path(name), 18,
-                                          self.devicePixelRatioF())
-            if not thumbnail.isNull():
-                action.setIcon(QIcon(thumbnail))
-            action.triggered.connect(
-                lambda checked=False, selected=name: self._switch_profile(selected)
-            )
-            self._profile_action_group.addAction(action)
-            menu.addAction(action)
+        profiles = [
+            profile for profile in self.profile_manager.list_profiles()
+            if profile.get("name")
+        ]
+
+        header = QFrame(menu)
+        header.setObjectName("profileMenuHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(10, 7, 10, 9)
+        header_layout.setSpacing(3)
+        heading = QLabel(tr("Your Profiles", language), header)
+        heading.setObjectName("profileMenuHeading")
+        subtitle = QLabel(
+            tr("Manage your application settings profiles", language), header
+        )
+        subtitle.setObjectName("profileMenuSubtitle")
+        subtitle.setWordWrap(True)
+        header_layout.addWidget(heading)
+        header_layout.addWidget(subtitle)
+        self._add_profile_menu_widget(header)
+        menu.addSeparator()
+
+        if not profiles:
+            empty = QLabel(tr("No profile active", language), menu)
+            empty.setObjectName("profileMenuEmpty")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setMinimumHeight(48)
+            self._add_profile_menu_widget(empty)
+        else:
+            for profile in profiles:
+                name = str(profile["name"])
+                is_active = name == active_name
+                row = QPushButton(menu)
+                row.setObjectName("profileMenuItem")
+                row.setProperty("active", is_active)
+                row.setCursor(Qt.CursorShape.PointingHandCursor)
+                row.setFlat(True)
+                row.setMinimumHeight(54)
+                row.setAccessibleName(
+                    f"{name} — {tr('Active profile', language)}"
+                    if is_active else name
+                )
+                row.setToolTip(name)
+                row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+                row_layout = QHBoxLayout(row)
+                row_layout.setContentsMargins(8, 5, 9, 5)
+                row_layout.setSpacing(10)
+
+                avatar = _CircularProfileAvatar(row)
+                avatar.setObjectName("profileMenuAvatar")
+                avatar.setFixedSize(34, 34)
+                thumbnail = profile_thumbnail(
+                    self.profile_manager.get_profile_image_path(name),
+                    34,
+                    self.devicePixelRatioF(),
+                )
+                if thumbnail.isNull():
+                    placeholder = icon("user", desktop_palette().accent_text)
+                    avatar.setPixmap(
+                        placeholder.pixmap(QSize(18, 18), self.devicePixelRatioF())
+                    )
+                else:
+                    avatar.setPixmap(thumbnail)
+                avatar.setAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                )
+                row_layout.addWidget(avatar)
+
+                name_label = QLabel(name, row)
+                name_label.setObjectName("profileMenuName")
+                name_label.setTextFormat(Qt.TextFormat.PlainText)
+                name_label.setSizePolicy(
+                    QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+                )
+                name_label.setAttribute(
+                    Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                )
+                available_width = 155 if is_active else 215
+                name_label.setText(
+                    name_label.fontMetrics().elidedText(
+                        name, Qt.TextElideMode.ElideRight, available_width
+                    )
+                )
+                row_layout.addWidget(name_label, 1)
+
+                if is_active:
+                    badge = QLabel(tr("Active", language), row)
+                    badge.setObjectName("profileMenuBadge")
+                    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    badge.setAttribute(
+                        Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+                    )
+                    row_layout.addWidget(badge)
+
+                row.clicked.connect(
+                    lambda selected=name: self._select_profile_from_menu(selected)
+                )
+                self._add_profile_menu_widget(row)
+
+        menu.addSeparator()
+        footer = QPushButton(menu)
+        footer.setObjectName("profileMenuManage")
+        footer.setCursor(Qt.CursorShape.PointingHandCursor)
+        footer.setFlat(True)
+        footer.setMinimumHeight(38)
+        footer.setIcon(icon("id-card", desktop_palette().accent_text))
+        footer.setIconSize(QSize(14, 14))
+        footer.setText(tr("Profiles", language))
+        footer.clicked.connect(self._open_profiles_from_menu)
+        self._add_profile_menu_widget(footer)
+
+    def _select_profile_from_menu(self, name: str) -> None:
+        self._profile_selector_menu.hide()
+        self._switch_profile(name)
+
+    def _open_profiles_from_menu(self) -> None:
+        self._profile_selector_menu.hide()
+        self.menu.setCurrentIndex(self.IDX_PROFILES)
 
     def _switch_profile(self, name: str) -> None:
         """Activate a profile selected from the title-bar dropdown."""

@@ -1458,7 +1458,7 @@ class ControllerEmulation(QWidget):
 
         mobile_btn = QPushButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
-        mobile_btn.setIcon(icon("mobile-screen-button", desktop_palette().accent_text))
+        mobile_btn.setIcon(icon("mobile-screen-button", "#eaffff"))
         mobile_btn.setIconSize(ICON_SIZE)
         mobile_btn.setToolTip(
             "Connect a phone or tablet using a secure QR-code pairing session."
@@ -1533,7 +1533,8 @@ class ControllerEmulation(QWidget):
         layout_dashboard.addWidget(self.content_splitter, 1)
 
     def apply_theme(self, theme_name: str | None = None) -> None:
-        self._mobile_button.setIcon(icon("mobile-screen-button", desktop_palette(theme_name).accent_text))
+        # Keep the icon color consistent with the button's fixed teal surface.
+        self._mobile_button.setIcon(icon("mobile-screen-button", "#eaffff"))
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)
