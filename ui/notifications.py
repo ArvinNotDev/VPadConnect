@@ -42,6 +42,14 @@ class StatusToast(QFrame):
         "charging": "Charging started",
         "error": "Something went wrong",
     }
+    _FALLBACK_MESSAGES = {
+        "controller disconnected": (
+            "The controller connection was lost. Reconnect it to continue."
+        ),
+        "controller reconnected": (
+            "The controller is connected again and ready to use."
+        ),
+    }
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -106,11 +114,21 @@ class StatusToast(QFrame):
         cls, title: str | None, message: str | None, kind: str | None = "success"
     ) -> tuple[str, str, str] | None:
         """Normalize notification input and reject completely empty events."""
-        clean_title = " ".join(str(title or "").split())
-        clean_message = str(message or "").strip()
+        def clean_text(value: str | None) -> str:
+            # Remove embedded NUL/zero-width markers that can make a QLabel or
+            # native tray notification look empty despite a non-empty payload.
+            raw = str(value or "").replace("\x00", " ").replace("\u200b", "").replace("\ufeff", "")
+            return " ".join(raw.split())
+
+        clean_title = clean_text(title)
+        clean_message = clean_text(message)
         clean_kind = str(kind or "success").strip().lower()
         if clean_kind not in cls._STYLES:
             clean_kind = "success"
+        if not clean_message and clean_title:
+            clean_message = cls._FALLBACK_MESSAGES.get(
+                clean_title.casefold(), ""
+            )
         if not clean_title and not clean_message:
             return None
         if not clean_title:

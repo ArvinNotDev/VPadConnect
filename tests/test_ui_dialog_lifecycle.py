@@ -60,6 +60,32 @@ def test_status_toast_ignores_empty_notification_payload(qapp):
     parent.deleteLater()
 
 
+@pytest.mark.parametrize(
+    ("title", "kind", "expected_message"),
+    [
+        (
+            "Controller disconnected",
+            "warning",
+            "The controller connection was lost. Reconnect it to continue.",
+        ),
+        (
+            "Controller reconnected",
+            "success",
+            "The controller is connected again and ready to use.",
+        ),
+    ],
+)
+def test_controller_transition_toasts_never_have_an_empty_body(
+    qapp, title, kind, expected_message
+):
+    payload = StatusToast.normalize_payload(title, " \x00\u200b ", kind)
+
+    assert payload is not None
+    assert payload[0] == title
+    assert payload[1] == expected_message
+    assert payload[2] == kind
+
+
 def test_status_toast_elides_long_text_and_keeps_full_tooltip(qapp):
     parent = QWidget()
     parent.resize(520, 360)

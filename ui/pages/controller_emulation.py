@@ -2343,9 +2343,10 @@ class ControllerEmulation(QWidget):
         widget.set_running(should_emulate)
         widget.set_connection_state(True)
         if reconnecting:
+            controller_name = self._controller_display_name(record)
             self.notification_requested.emit(
                 "Controller reconnected",
-                f"{self._controller_display_name(record)} is connected again.",
+                f"{controller_name} is connected again and ready to use.",
                 "success",
             )
         return True
@@ -2526,9 +2527,18 @@ class ControllerEmulation(QWidget):
         record["battery_state"] = None
         record["low_battery_notified"] = False
         logger.warning("Controller device lost at %s: %s", path, message)
+        controller_name = self._controller_display_name(record)
+        disconnect_message = (
+            f"{controller_name} lost its connection. "
+            + (
+                "VPadConnect will try to reconnect automatically."
+                if should_reconnect
+                else "Reconnect it to resume emulation."
+            )
+        )
         self.notification_requested.emit(
             "Controller disconnected",
-            f"{self._controller_display_name(record)} disconnected.",
+            disconnect_message,
             "warning",
         )
         self._stop_mapping(path)
@@ -2542,12 +2552,23 @@ class ControllerEmulation(QWidget):
 
     @staticmethod
     def _controller_display_name(record: dict) -> str:
-        return str(
-            record.get("hid_choice")
-            or getattr(record.get("widget"), "hid", None)
-            or (record.get("last_device") or {}).get("product_string")
-            or "Controller"
+        """Return a visible device name, ignoring empty/whitespace-only metadata."""
+        device = record.get("last_device") or {}
+        candidates = (
+            record.get("hid_choice"),
+            getattr(record.get("widget"), "hid", None),
+            device.get("product_string"),
+            device.get("manufacturer_string"),
         )
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            name = " ".join(
+                str(candidate).replace("\x00", " ").replace("\u200b", "").split()
+            )
+            if name:
+                return name
+        return "Controller"
 
     def _ensure_reconnect_timer(self) -> None:
         if not self._reconnect_timer_active:
