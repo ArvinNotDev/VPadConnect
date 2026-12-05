@@ -468,3 +468,54 @@ QPushButton#settings_stepper_button:pressed {
 QPushButton#settings_stepper_button:disabled {
     color: @disabled@; background: @inset@; border-color: @border@;
 }
+
+
+/* Compact navigation keeps the profile selector and tabs inside snapped windows. */
+QTabBar#top_navigation[compact="true"]::tab {
+    min-width: 56px; min-height: 27px; padding: 6px 8px;
+    margin: 1px 2px; font-size: 11px;
+}
+
+/* Empty Hotkeys states should remain readable even when their lists are empty. */
+QLabel#hotkeyEmptyState {
+    font-size: 15px; font-weight: 700;
+    padding: 24px 18px; min-height: 88px;
+}
+
+/* Keep focus usable for keyboard navigation without painting an extra accent ring. */
+QListWidget#hotkeyControllerList:focus,
+QListWidget#hotkeySummaryList:focus,
+QListWidget#hotkeyEditorList:focus {
+    border-color: transparent; outline: none;
+}
+QListWidget#hotkeyControllerList::item:focus {
+    color: @text@; border-color: @border@; background: transparent;
+}
+
+/* Controller Emulation: focus must not introduce a new border or accent color. */
+QWidget#controllerEmulationPage QAbstractButton:focus {
+    border-color: @control_border@; outline: none;
+}
+QWidget#controllerEmulationPage QCheckBox:focus,
+QWidget#controllerEmulationPage QRadioButton:focus {
+    color: @text@;
+}
+QWidget#controllerEmulationPage QComboBox:focus,
+QWidget#controllerEmulationPage QAbstractSpinBox:focus,
+QWidget#controllerEmulationPage QLineEdit:focus,
+QWidget#controllerEmulationPage QTextEdit:focus,
+QWidget#controllerEmulationPage QPlainTextEdit:focus {
+    border-color: @control_border@; outline: none;
+}
+QWidget#controllerEmulationPage QAbstractItemView:focus {
+    border-color: @border@; outline: none;
+}
+QWidget#controllerEmulationPage QListWidget::item:focus {
+    border-color: transparent; outline: none;
+}
+QWidget#controllerEmulationPage QTabBar::tab:focus {
+    border-color: transparent; outline: none;
+}
+QWidget#controllerEmulationPage QSlider::handle:focus {
+    background: @primary@; border-color: @control_border@;
+}

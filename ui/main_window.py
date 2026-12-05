@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QWidgetAction,
 )
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QUrl, QSize, Signal, QTimer
 from PySide6.QtGui import QDesktopServices, QIcon, QAction, QPainter, QPainterPath, QPen, QColor, QFont, QPolygonF, QCursor, QPixmap
 
 from ui.theme_manager import ThemeManager
@@ -97,8 +97,8 @@ class MainWindow(QMainWindow):
     WINDOW_TITLE = APP_NAME
     WINDOW_WIDTH = 1180
     WINDOW_HEIGHT = 760
-    MIN_WINDOW_WIDTH = 930
-    MIN_WINDOW_HEIGHT = 540
+    MIN_WINDOW_WIDTH = 640
+    MIN_WINDOW_HEIGHT = 460
     NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
     IDX_CONTROLLER_EMULATION = 0
     IDX_INPUT_TEST = 1
@@ -166,6 +166,7 @@ class MainWindow(QMainWindow):
 
         # The caption is separate from app navigation. The unused space remains draggable.
         header = _DraggableTitleBar(self)
+        self._title_bar = header
         header.setObjectName("app_header")
         header.setMinimumHeight(56)
         caption_layout = QHBoxLayout(header)
@@ -483,16 +484,26 @@ class MainWindow(QMainWindow):
         if menu is None or profile_controls is None or layout is None:
             return
 
+        margins = layout.contentsMargins()
+        compact_navigation = self.width() < 1000
+        target_profile_width = 168 if compact_navigation else 240
+        if self._avatar_container.width() != target_profile_width:
+            self._avatar_container.setFixedWidth(target_profile_width)
+            profile_controls.setFixedWidth(target_profile_width)
+
+        if menu.property("compact") != compact_navigation:
+            menu.setProperty("compact", compact_navigation)
+            menu.style().unpolish(menu)
+            menu.style().polish(menu)
+            menu.updateGeometry()
+
+        menu.setMinimumWidth(0)
         visible_tab_width = sum(
             max(0, menu.tabRect(index).width())
             for index in range(menu.count())
         )
         tab_width = max(visible_tab_width, menu.sizeHint().width())
-        profile_width = max(
-            self._avatar_container.width(),
-            profile_controls.sizeHint().width(),
-        )
-        margins = layout.contentsMargins()
+        profile_width = self._avatar_container.width()
         required_width = (
             tab_width
             + profile_width
@@ -515,6 +526,107 @@ class MainWindow(QMainWindow):
                 self._screen_signal_connected = True
             self._on_screen_changed(handle.screen() or self.screen())
 
+    def _native_caption_hit_test(self, global_position: QPoint) -> int | None:
+        """Return Win32 hit-test codes for the custom caption and its buttons."""
+        def widget_rect(widget):
+            if widget is None:
+                return None
+            try:
+                return QRect(widget.mapToGlobal(QPoint(0, 0)), widget.size())
+            except RuntimeError:
+                return None
+
+        maximize_rect = widget_rect(getattr(self, "_window_maximize", None))
+        if maximize_rect is not None and maximize_rect.contains(global_position):
+            return 9  # HTMAXBUTTON: enable the Windows 11 Snap Layout flyout.
+
+        for widget in (
+            getattr(self, "_window_minimize", None),
+            getattr(self, "_window_close", None),
+            getattr(self, "donate_button", None),
+            getattr(self, "_avatar_container", None),
+        ):
+            rect = widget_rect(widget)
+            if rect is not None and rect.contains(global_position):
+                return 1  # HTCLIENT: keep custom child controls interactive.
+
+        title_bar_rect = widget_rect(getattr(self, "_title_bar", None))
+        if title_bar_rect is not None and title_bar_rect.contains(global_position):
+            return 2  # HTCAPTION: let Windows perform native move/snap handling.
+        return None
+
+    def nativeEvent(self, event_type, message):
+        """Expose the custom title bar to native Windows Snap and caption handling."""
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class _NativeMessage(ctypes.Structure):
+                    _fields_ = [
+                        ("hwnd", wintypes.HWND),
+                        ("message", wintypes.UINT),
+                        ("wParam", wintypes.WPARAM),
+                        ("lParam", wintypes.LPARAM),
+                        ("time", wintypes.DWORD),
+                        ("pt", wintypes.POINT),
+                    ]
+
+                native_message = ctypes.cast(
+                    int(message), ctypes.POINTER(_NativeMessage)
+                ).contents
+                if native_message.message == 0x0084:  # WM_NCHITTEST
+                    packed = int(native_message.lParam)
+                    point = QPoint(
+                        ctypes.c_short(packed & 0xFFFF).value,
+                        ctypes.c_short((packed >> 16) & 0xFFFF).value,
+                    )
+                    hit_code = self._native_caption_hit_test(point)
+                    if hit_code is not None:
+                        return True, hit_code
+            except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+                logger.debug("Native caption hit-testing is unavailable", exc_info=True)
+
+        return super().nativeEvent(event_type, message)
+
+    def _enable_windows_snap_styles(self) -> None:
+        """Keep native resize/maximize styles while retaining the frameless UI."""
+        if sys.platform != "win32":
+            return
+
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        get_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+        set_style = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        get_style.argtypes = [wintypes.HWND, ctypes.c_int]
+        get_style.restype = ctypes.c_ssize_t
+        set_style.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        set_style.restype = ctypes.c_ssize_t
+
+        hwnd = wintypes.HWND(int(self.winId()))
+        current_style = int(get_style(hwnd, -16))  # GWL_STYLE
+        required_styles = (
+            0x00040000  # WS_THICKFRAME: resizable window frame
+            | 0x00010000  # WS_MAXIMIZEBOX
+            | 0x00020000  # WS_MINIMIZEBOX
+            | 0x00080000  # WS_SYSMENU
+        )
+        updated_style = current_style | required_styles
+        if updated_style == current_style:
+            return
+
+        set_style(hwnd, -16, updated_style)
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+        if not user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags):
+            raise ctypes.WinError(ctypes.get_last_error())
+
     def _apply_native_window_chrome(self) -> None:
         """Request rounded Windows corners and a theme-matched native border."""
         if sys.platform != "win32":
@@ -523,6 +635,7 @@ class MainWindow(QMainWindow):
             import ctypes
             from ctypes import wintypes
 
+            self._enable_windows_snap_styles()
             dwmapi = ctypes.WinDLL("dwmapi")
             dwmapi.DwmSetWindowAttribute.argtypes = [
                 wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD

@@ -561,6 +561,7 @@ class HotkeyDialog(AnimatedDialog):
         self.hotkey_list = QListWidget()
         self.hotkey_list.setObjectName("hotkeyEditorList")
         self.hotkey_list.setSpacing(6)
+        self.hotkey_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         mapping_layout.addWidget(self.hotkey_list, 1)
 
         mapping_actions = QHBoxLayout()
@@ -773,13 +774,18 @@ class HotkeyPage(QWidget):
         self.empty_label.setProperty("_i18n_dynamic", True)
         self.empty_label.setWordWrap(True)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        controller_layout.addWidget(self.empty_label)
+        self.empty_label.setMaximumWidth(245)
+        self.empty_label.setMinimumHeight(112)
+        controller_layout.addWidget(
+            self.empty_label, 0, Qt.AlignmentFlag.AlignHCenter
+        )
 
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("hotkeyControllerList")
         self.list_widget.setAlternatingRowColors(False)
         self.list_widget.setIconSize(QSize(22, 22))
         self.list_widget.setSpacing(6)
+        self.list_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         controller_layout.addWidget(self.list_widget, 1)
         panels.addWidget(controller_panel, 0)
 
@@ -815,7 +821,11 @@ class HotkeyPage(QWidget):
         self.summary_empty.setObjectName("hotkeyEmptyState")
         self.summary_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.summary_empty.setWordWrap(True)
-        overview_layout.addWidget(self.summary_empty)
+        self.summary_empty.setMaximumWidth(190)
+        self.summary_empty.setMinimumHeight(92)
+        overview_layout.addWidget(
+            self.summary_empty, 0, Qt.AlignmentFlag.AlignHCenter
+        )
 
         self.summary_list = QListWidget()
         self.summary_list.setObjectName("hotkeySummaryList")

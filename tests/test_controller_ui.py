@@ -406,3 +406,26 @@ def test_controller_connection_refresh_does_not_erase_valid_battery(qapp):
 
         widget.deleteLater()
         _flush_deferred_deletes(qapp)
+
+
+def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.hotkey")
+
+        class _FakeHotkey:
+            def list_hotkeys(self):
+                return []
+
+        page = module.HotkeyPage(_FakeHotkey())
+        assert page.list_widget.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert page.summary_list.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert page.empty_label.wordWrap()
+        assert page.empty_label.maximumWidth() <= 245
+        assert page.empty_label.minimumHeight() >= 100
+        assert page.summary_empty.wordWrap()
+        assert page.summary_empty.maximumWidth() <= 190
+        assert page.summary_empty.minimumHeight() >= 90
+
+        page.refresh_timer.stop()
+        page.deleteLater()
+        _flush_deferred_deletes(qapp)
