@@ -543,3 +543,48 @@ def test_page_focus_policy_disables_focus_without_disabling_mouse_controls(qapp)
 
         container.deleteLater()
         _flush_deferred_deletes(qapp)
+
+
+
+def test_source_notification_shortcut_is_created_for_python_launch(monkeypatch, tmp_path):
+    from core import windows_app_identity
+
+    monkeypatch.setattr(windows_app_identity.sys, "platform", "win32")
+    monkeypatch.setattr(windows_app_identity.sys, "frozen", False, raising=False)
+    monkeypatch.setattr(
+        windows_app_identity.sys, "executable", str(tmp_path / "Python" / "python.exe")
+    )
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+
+    captured = {}
+    def fake_write_shell_link(**kwargs):
+        captured.update(kwargs)
+        return True
+
+    monkeypatch.setattr(windows_app_identity, "_write_shell_link", fake_write_shell_link)
+
+    assert windows_app_identity.ensure_source_notification_shortcut() is True
+    assert captured["shortcut_path"].name == "VPadConnect (Development).lnk"
+    assert captured["shortcut_path"].parent == (
+        tmp_path / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    )
+    assert captured["target_path"] == Path(tmp_path / "Python" / "python.exe")
+    assert captured["working_directory"].joinpath("main.py").is_file()
+    assert "main.py" in captured["arguments"]
+    assert captured["icon_path"] is not None
+
+
+def test_source_notification_shortcut_is_skipped_for_non_windows_or_frozen(monkeypatch):
+    from core import windows_app_identity
+
+    def unexpected_call(**_kwargs):
+        raise AssertionError("A source shortcut must not be created in this mode")
+
+    monkeypatch.setattr(windows_app_identity, "_write_shell_link", unexpected_call)
+    monkeypatch.setattr(windows_app_identity.sys, "platform", "linux")
+    monkeypatch.setattr(windows_app_identity.sys, "frozen", False, raising=False)
+    assert windows_app_identity.ensure_source_notification_shortcut() is False
+
+    monkeypatch.setattr(windows_app_identity.sys, "platform", "win32")
+    monkeypatch.setattr(windows_app_identity.sys, "frozen", True, raising=False)
+    assert windows_app_identity.ensure_source_notification_shortcut() is False

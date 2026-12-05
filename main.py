@@ -45,6 +45,9 @@ def main():
         _close_splash(splash)
         return 0
 
+    from core.windows_app_identity import ensure_source_notification_shortcut
+    ensure_source_notification_shortcut()
+
     app = QApplication(sys.argv)
     app.setOrganizationName(APP_NAME)
     app.setApplicationName(APP_NAME)

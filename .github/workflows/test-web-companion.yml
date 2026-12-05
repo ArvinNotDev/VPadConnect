@@ -40,6 +40,8 @@ on:
       - "ui/main_window.py"
       - "ui/icons.py"
       - "core/windows_notifications.py"
+      - "core/windows_app_identity.py"
+      - "main.py"
       - "installer/VPadConnect.iss"
       - "VPadConnect.spec"
       - "VPadConnect_onefile.spec"
@@ -102,6 +104,8 @@ on:
       - "ui/main_window.py"
       - "ui/icons.py"
       - "core/windows_notifications.py"
+      - "core/windows_app_identity.py"
+      - "main.py"
       - "installer/VPadConnect.iss"
       - "VPadConnect.spec"
       - "VPadConnect_onefile.spec"
@@ -159,7 +163,7 @@ jobs:
 
       - name: Compile changed Python modules
         run: |
-          python -m compileall -q core/input_layout.py core/input_actions.py core/profile_manager.py ui/pages/modal/controller_layout.py ui/pages/modal/wiimote_settings.py tests/test_controller_layout.py core/wiimote.py core/controller.py core/dualsense_gyro.py core/dualshock4_rumble.py core/hid_manager.py core/mapper.py core/emulator.py tests/test_controller_report_layout.py tests/test_dualshock4_features.py tests/test_dualshock4_rumble.py core/mouse.py core/mapper.py core/dualsense_gyro.py core/dualsense_lightbar.py tests/test_dualsense_lightbar_startup.py core/hid.py core/raw_hid.py core/settings.py core/dev_logging.py core/vigem.py tests/test_mouse_failsafe.py tests/test_dev_logging.py tests/test_settings_runtime.py tests/test_raw_hid_format.py core/web_remote.py core/remote_protocol.py ui/animations.py ui/cursor_spotlight.py ui/icons.py core/windows_notifications.py ui/pages/profiles.py ui/vigem_gate.py ui/pages/settings.py ui/pages/raw_hid_terminal.py ui/theme_manager.py ui/pages/controller_emulation.py ui/pages/controllers.py ui/pages/hotkey.py ui/pages/modal/add_controller.py ui/pages/modal/mobile_pairing.py ui/pages/web_remote.py ui/main_window.py tests/test_web_remote.py tests/test_remote_protocol.py tests/test_ui_dialog_lifecycle.py tests/test_controller_ui.py
+          python -m compileall -q core/input_layout.py core/input_actions.py core/profile_manager.py ui/pages/modal/controller_layout.py ui/pages/modal/wiimote_settings.py tests/test_controller_layout.py core/wiimote.py core/controller.py core/dualsense_gyro.py core/dualshock4_rumble.py core/hid_manager.py core/mapper.py core/emulator.py tests/test_controller_report_layout.py tests/test_dualshock4_features.py tests/test_dualshock4_rumble.py core/mouse.py core/mapper.py core/dualsense_gyro.py core/dualsense_lightbar.py tests/test_dualsense_lightbar_startup.py core/hid.py core/raw_hid.py core/settings.py core/dev_logging.py core/vigem.py tests/test_mouse_failsafe.py tests/test_dev_logging.py tests/test_settings_runtime.py tests/test_raw_hid_format.py core/web_remote.py core/remote_protocol.py ui/animations.py ui/cursor_spotlight.py ui/icons.py core/windows_notifications.py core/windows_app_identity.py main.py ui/pages/profiles.py ui/vigem_gate.py ui/pages/settings.py ui/pages/raw_hid_terminal.py ui/theme_manager.py ui/pages/controller_emulation.py ui/pages/controllers.py ui/pages/hotkey.py ui/pages/modal/add_controller.py ui/pages/modal/mobile_pairing.py ui/pages/web_remote.py ui/main_window.py tests/test_web_remote.py tests/test_remote_protocol.py tests/test_ui_dialog_lifecycle.py tests/test_controller_ui.py
 
       - name: Run Nintendo Wii Remote protocol, extension, and settings tests
         env:
@@ -204,7 +208,7 @@ jobs:
       - name: Test Windows Notification Center payloads and shortcut registration
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests/test_controller_ui.py -k "native_notification or known_status_notifications or empty_native_notification or installer_registers"
+        run: python -m pytest -q tests/test_controller_ui.py -k "native_notification or known_status_notifications or empty_native_notification or installer_registers or source_notification"
 
       - name: Test controller UI actions and light theme
         env:
