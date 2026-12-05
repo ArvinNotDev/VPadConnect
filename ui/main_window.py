@@ -255,7 +255,6 @@ class MainWindow(QMainWindow):
         self._profile_selector_menu.setObjectName("profile_selector_menu")
         self._profile_selector_menu.setFixedWidth(304)
         self._profile_selector_menu.setToolTipsVisible(True)
-        self._profile_selector_menu.setIconSize(QSize(14, 14))
         self._profile_selector_menu.aboutToShow.connect(self._refresh_profile_menu)
         self._avatar_container.setMenu(self._profile_selector_menu)
 
@@ -876,7 +875,6 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.setObjectName("tray_context_menu")
-        menu.setIconSize(QSize(14, 14))
         self._tray_menu = menu
         self._tray_status_action = QAction("Web Companion: stopped", menu)
         self._tray_status_action.setIcon(icon("circle-info", desktop_palette().muted))
