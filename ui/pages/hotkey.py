@@ -840,6 +840,7 @@ class HotkeyPage(QWidget):
         self.configure_button.setObjectName("hotkeyConfigureButton")
         self.configure_button.setProperty("uiRole", "primary")
         self.configure_button.setMinimumHeight(40)
+        self.configure_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.configure_button.setEnabled(False)
         self.configure_button.setIcon(icon("sliders", "#ffffff"))
         footer.addWidget(self.configure_button)

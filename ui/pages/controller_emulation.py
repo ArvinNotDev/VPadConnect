@@ -633,6 +633,7 @@ class HidHideCard(QFrame):
             self.devices_layout.addWidget(row)
             self._rows[key] = row
 
+        self.page._disable_page_focus()
         self.unhide_all_button.setVisible(bool(states))
         if states:
             hidden = sum(bool(state.get("hidden")) for state in states)
@@ -1573,6 +1574,17 @@ class ControllerEmulation(QWidget):
         self.content_splitter.setStretchFactor(1, 1)
         self.content_splitter.setSizes([520, 64])
         layout_dashboard.addWidget(self.content_splitter, 1)
+        self._disable_page_focus()
+
+    @staticmethod
+    def _disable_widget_focus(root: QWidget) -> None:
+        """Disable keyboard focus while preserving normal mouse interaction."""
+        root.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for child in root.findChildren(QWidget):
+            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def _disable_page_focus(self) -> None:
+        self._disable_widget_focus(self)
 
     def apply_theme(self, theme_name: str | None = None) -> None:
         # Keep the icon color consistent with the button's fixed teal surface.
@@ -1778,6 +1790,7 @@ class ControllerEmulation(QWidget):
         self.emu_list.setItemWidget(item, widget)
         self._remote_device_items[session_id] = item
         self._remote_device_widgets[session_id] = widget
+        self._disable_page_focus()
 
     def _remove_remote_device_row(self, session_id: str) -> None:
         session_id = str(session_id)
@@ -1814,9 +1827,6 @@ class ControllerEmulation(QWidget):
 
             if new_path and existing_device and existing_device.get("path") == new_path:
                 self.emu_list.setCurrentItem(existing_item)
-                existing_widget = self.emu_list.itemWidget(existing_item)
-                if existing_widget:
-                    existing_widget.setFocus()
                 QMessageBox.information(self, "Already added",
                                         f"Device '{hid_choice}' is already in the emulated devices list.")
                 return False
@@ -1835,6 +1845,7 @@ class ControllerEmulation(QWidget):
 
         self.emu_list.addItem(item)
         self.emu_list.setItemWidget(item, widget)
+        self._disable_page_focus()
 
         widget.emulate_requested.connect(self._on_emulate_requested)
         widget.delete_requested.connect(lambda w=widget, i=item: self._on_delete_requested(w, i))

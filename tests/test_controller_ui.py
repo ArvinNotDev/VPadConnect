@@ -429,3 +429,27 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
         page.refresh_timer.stop()
         page.deleteLater()
         _flush_deferred_deletes(qapp)
+
+
+def test_page_focus_policy_disables_focus_without_disabling_mouse_controls(qapp):
+    from PySide6.QtWidgets import QPushButton
+
+    container = QWidget()
+    button = QPushButton("Add Controller", container)
+    module = importlib.import_module("ui.pages.controller_emulation")
+
+    module.ControllerEmulation._disable_widget_focus(container)
+
+    assert container.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert button.isEnabled()
+
+    container.deleteLater()
+    _flush_deferred_deletes(qapp)
+
+
+def test_main_window_uses_snap_compatible_minimum_dimensions():
+    from ui.main_window import MainWindow
+
+    assert MainWindow.MIN_WINDOW_WIDTH <= 500
+    assert MainWindow.MIN_WINDOW_HEIGHT <= 330

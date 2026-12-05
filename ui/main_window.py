@@ -97,8 +97,8 @@ class MainWindow(QMainWindow):
     WINDOW_TITLE = APP_NAME
     WINDOW_WIDTH = 1180
     WINDOW_HEIGHT = 760
-    MIN_WINDOW_WIDTH = 640
-    MIN_WINDOW_HEIGHT = 460
+    MIN_WINDOW_WIDTH = 500
+    MIN_WINDOW_HEIGHT = 320
     NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
     IDX_CONTROLLER_EMULATION = 0
     IDX_INPUT_TEST = 1
@@ -477,18 +477,17 @@ class MainWindow(QMainWindow):
         self._update_minimum_window_width()
 
     def _update_minimum_window_width(self) -> None:
-        """Keep the full navigation row visible without horizontal tab scrolling."""
+        """Keep navigation responsive without blocking Windows Snap zones."""
         menu = getattr(self, "menu", None)
         profile_controls = getattr(self, "_profile_controls", None)
-        layout = getattr(self, "_main_layout", None)
-        if menu is None or profile_controls is None or layout is None:
+        avatar = getattr(self, "_avatar_container", None)
+        if menu is None or profile_controls is None or avatar is None:
             return
 
-        margins = layout.contentsMargins()
         compact_navigation = self.width() < 1000
-        target_profile_width = 168 if compact_navigation else 240
-        if self._avatar_container.width() != target_profile_width:
-            self._avatar_container.setFixedWidth(target_profile_width)
+        target_profile_width = 152 if compact_navigation else 240
+        if avatar.width() != target_profile_width:
+            avatar.setFixedWidth(target_profile_width)
             profile_controls.setFixedWidth(target_profile_width)
 
         if menu.property("compact") != compact_navigation:
@@ -501,22 +500,12 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._update_minimum_window_width)
 
         menu.setMinimumWidth(0)
-        visible_tab_width = sum(
-            max(0, menu.tabRect(index).width())
-            for index in range(menu.count())
+        menu.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        menu.setElideMode(
+            Qt.TextElideMode.ElideRight
+            if compact_navigation else Qt.TextElideMode.ElideNone
         )
-        tab_width = max(visible_tab_width, menu.sizeHint().width())
-        profile_width = self._avatar_container.width()
-        required_width = (
-            tab_width
-            + profile_width
-            + layout.spacing()
-            + margins.left()
-            + margins.right()
-            + 4
-        )
-        menu.setMinimumWidth(tab_width)
-        self.setMinimumWidth(max(self.MIN_WINDOW_WIDTH, required_width))
+        self.setMinimumSize(self.MIN_WINDOW_WIDTH, self.MIN_WINDOW_HEIGHT)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
