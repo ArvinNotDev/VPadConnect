@@ -242,6 +242,8 @@ class GlossyActionButton(QPushButton):
             self._shine_fade.stop()
             self._shine_motion.stop()
             self.set_shine_progress(0.0)
+            self._shine_motion.setStartValue(self._shine_progress)
+            self._shine_motion.setEndValue(1.0)
             self.set_shine_opacity(1.0)
             self._shine_motion.start()
         else:
@@ -305,14 +307,14 @@ class GlossyActionButton(QPushButton):
 class AnimatedStackedWidget(QStackedWidget):
     """A page stack with a brief snapshot cross-fade and low-distance slide."""
 
-    TRANSITION_MS = 320
-    SLIDE_DISTANCE = 28
+    TRANSITION_MS = 245
+    SLIDE_DISTANCE = 14
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._active_transition = None
 
-    def setCurrentIndex(self, index: int, direction: int | None = None) -> None:
+    def setCurrentIndex(self, index: int) -> None:
         if index == self.currentIndex():
             return
 
@@ -349,8 +351,7 @@ class AnimatedStackedWidget(QStackedWidget):
             return
 
         target_pos = new_page.pos()
-        if direction not in (-1, 1):
-            direction = 1 if index > old_index else -1
+        direction = 1 if index > old_index else -1
 
         # The old page is a lightweight pixmap overlay; live page widgets remain
         # normally rendered underneath it throughout the transition.
@@ -382,13 +383,13 @@ class AnimatedStackedWidget(QStackedWidget):
         outgoing.setDuration(self.TRANSITION_MS)
         outgoing.setStartValue(overlay.pos())
         outgoing.setEndValue(overlay.pos() - QPoint(direction * self.SLIDE_DISTANCE, 0))
-        outgoing.setEasingCurve(QEasingCurve.Type.InCubic)
+        outgoing.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         incoming = QPropertyAnimation(new_page, b"pos", group)
         incoming.setDuration(self.TRANSITION_MS)
         incoming.setStartValue(new_page.pos())
         incoming.setEndValue(target_pos)
-        incoming.setEasingCurve(QEasingCurve.Type.OutQuint)
+        incoming.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         transition = {
             "group": group,

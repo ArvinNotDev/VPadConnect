@@ -1350,20 +1350,9 @@ class ControllerEmulation(QWidget):
         self.vigem_gate.set_vigem_available(
             is_vigem_installed() if vigem_available is None else vigem_available
         )
-        self.content_splitter = QSplitter(Qt.Orientation.Vertical, self)
-        self.content_splitter.setObjectName("controllerContentSplitter")
-        self.content_splitter.setChildrenCollapsible(False)
-        self.content_splitter.setHandleWidth(7)
-        self.content_splitter.addWidget(self.vigem_gate)
-        # HidHide remains available without XInput and can be resized or collapsed.
-        self.content_splitter.addWidget(self.hidhide_card)
-        # Child indices do not exist until both panes have been inserted.
-        self.content_splitter.setCollapsible(0, False)
-        self.content_splitter.setCollapsible(1, False)
-        self.content_splitter.setStretchFactor(0, 5)
-        self.content_splitter.setStretchFactor(1, 1)
-        self.content_splitter.setSizes([520, 58])
-        layout_dashboard.addWidget(self.content_splitter, 1)
+        # HidHide is hosted on its own navigation page; the controller page
+        # retains ownership of its worker, manager and shutdown lifecycle.
+        layout_dashboard.addWidget(self.vigem_gate, 1)
 
     def apply_theme(self, theme_name: str | None = None) -> None:
         self._mobile_button.setIcon(icon("mobile-screen-button", desktop_palette(theme_name).accent_text))

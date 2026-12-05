@@ -20,8 +20,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTi
 from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor
 
 from ui.theme_manager import ThemeManager
-from ui.animations import AnimatedTabBar, ButtonHoverAnimations, animations_enabled
-from ui.animated_tabs import AnimatedTabWidget
+from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
 from ui.cursor_spotlight import CursorSpotlight
 from ui.desktop_palette import desktop_palette
 from ui.profile_thumbnail import profile_thumbnail
@@ -55,10 +54,11 @@ class MainWindow(QMainWindow):
     WINDOW_HEIGHT = 760
     MIN_WINDOW_WIDTH = 930
     MIN_WINDOW_HEIGHT = 540
-    NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
+    NAV_PAGE_INDICES = (0, 1, 2, 3, 4, 5)
     IDX_CONTROLLER_EMULATION = 0
-    IDX_HOTKEY = 1
+    IDX_HIDHIDE = 1
     IDX_INPUT_TEST = 2
+    IDX_HOTKEY = 3
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -270,8 +270,9 @@ class MainWindow(QMainWindow):
         self.menu.setShape(QTabBar.Shape.RoundedNorth)
         for glyph, label in (
             ("gamepad", "Controller Emulation"),
-            ("keyboard", "Hotkeys"),
+            ("shield", "HidHide"),
             ("chart-line", "Input Test"),
+            ("keyboard", "Hotkeys"),
             ("id-card", "Profiles"),
             ("sliders", "Settings"),
         ):
@@ -295,9 +296,8 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(navigation_row)
 
         # Keep the original page mapping; the profile selector remains in the navigation row.
-        self.pages = AnimatedTabWidget(animation_mode="crossfade", duration=170, distance=0)
+        self.pages = AnimatedStackedWidget()
         self.pages.setObjectName("content_stack")
-        self.pages.tabBar().hide()
 
         controllers_page = ControllersPage(
             self.settings, vigem_available=self.vigem_available
@@ -321,7 +321,27 @@ class MainWindow(QMainWindow):
         self.controllers_page.vigem_recheck_requested.connect(
             self._refresh_vigem_status
         )
-        self.pages.addTab(self.controller_emulation_page, "")
+        self.pages.addWidget(self.controller_emulation_page)
+
+        # HidHide is optional. Its existing controls are presented on a dedicated page.
+        self.hidhide_page = QWidget(self.pages)
+        hidhide_layout = QVBoxLayout(self.hidhide_page)
+        hidhide_layout.setContentsMargins(8, 8, 8, 8)
+        hidhide_layout.setSpacing(10)
+        self.hidhide_title = QLabel("HidHide (Optional)")
+        self.hidhide_title.setProperty("uiRole", "pageTitle")
+        self.hidhide_description = QLabel(
+            "HidHide is an optional Windows driver utility. It can hide a physical "
+            "controller from games while keeping it visible to VPadConnect, helping "
+            "prevent duplicate input when a virtual controller is also active. "
+            "VPadConnect works without HidHide; install it only if you need this behavior."
+        )
+        self.hidhide_description.setProperty("uiRole", "muted")
+        self.hidhide_description.setWordWrap(True)
+        hidhide_layout.addWidget(self.hidhide_title)
+        hidhide_layout.addWidget(self.hidhide_description)
+        hidhide_layout.addWidget(self.controller_emulation_page.hidhide_card, 1)
+        self.pages.addWidget(self.hidhide_page)
 
         # Keep Web Companion as an internal service owned by the main window.
         # Pairing is initiated from Controller Emulation, not a separate page.
@@ -335,13 +355,13 @@ class MainWindow(QMainWindow):
             self._refresh_vigem_status
         )
         self.controller_emulation_page.set_web_remote_service(self.web_remote_page)
-        self.pages.addTab(hotkey_page, "")
+        self.pages.addWidget(controllers_page)
+        self.pages.addWidget(hotkey_page)
 
         self.profiles_page = ProfilesPage(self.profile_manager, self.settings)
         self.profiles_page.profile_loaded.connect(self._on_profile_loaded)
         self.profiles_page.profile_changed.connect(self._refresh_profile_selector)
-        self.pages.addTab(controllers_page, "")
-        self.pages.addTab(self.profiles_page, "")
+        self.pages.addWidget(self.profiles_page)
 
         self.settings_page = SettingsPage(
             self.theme_manager, self.settings, self.profile_manager, self.hotkey
@@ -352,7 +372,7 @@ class MainWindow(QMainWindow):
         self.settings_page.raw_hid_monitor_state_changed.connect(
             self.controller_emulation_page.set_raw_hid_monitor_active
         )
-        self.pages.addTab(self.settings_page, "")
+        self.pages.addWidget(self.settings_page)
         self.settings_page.combo_lang.currentIndexChanged.connect(
             lambda _index: self._apply_language()
         )
@@ -707,14 +727,14 @@ class MainWindow(QMainWindow):
 
     def _refresh_nav_icons(self) -> None:
         colors = desktop_palette()
-        for index, glyph in enumerate(("gamepad", "keyboard", "chart-line", "id-card", "sliders")):
+        for index, glyph in enumerate(("gamepad", "shield", "chart-line", "keyboard", "id-card", "sliders")):
             tint = colors.accent_text if index == self.menu.currentIndex() else colors.muted
             self.menu.setTabIcon(index, icon(glyph, tint))
 
     def _on_menu_index_changed(self, index: int) -> None:
         if 0 <= index < len(self.NAV_PAGE_INDICES):
-            self.pages.setLayoutDirection(self.menu.layoutDirection())
-            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
+            direction = 1 if index > self.menu.currentIndex() else -1
+            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index], direction=direction)
             self._refresh_nav_icons()
 
     def _sync_caption_controls(self) -> None:
@@ -956,6 +976,23 @@ class MainWindow(QMainWindow):
         try:
             apply_translations(self, language)
             self.controller_emulation_page.hidhide_card.apply_language(language)
+            if language == "fa":
+                self.hidhide_title.setText("HidHide (اختیاری)")
+                self.hidhide_description.setText(
+                    "HidHide یک ابزار و درایور اختیاری برای ویندوز است. با آن می‌توان "
+                    "دستهٔ فیزیکی را از دید بازی‌ها مخفی کرد، در حالی که VPadConnect "
+                    "همچنان به آن دسترسی دارد؛ این کار از دریافت ورودی تکراری هنگام "
+                    "استفاده هم‌زمان از دستهٔ مجازی جلوگیری می‌کند. VPadConnect بدون "
+                    "HidHide هم کار می‌کند و فقط در صورت نیاز به این قابلیت آن را نصب کنید."
+                )
+            else:
+                self.hidhide_title.setText("HidHide (Optional)")
+                self.hidhide_description.setText(
+                    "HidHide is an optional Windows driver utility. It can hide a physical "
+                    "controller from games while keeping it visible to VPadConnect, helping "
+                    "prevent duplicate input when a virtual controller is also active. "
+                    "VPadConnect works without HidHide; install it only if you need this behavior."
+                )
             self.profiles_page.apply_language()
             self.theme_switch.set_language(language)
             self._refresh_profile_selector()
