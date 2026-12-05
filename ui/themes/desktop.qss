@@ -347,24 +347,72 @@ QWidget#hotkeyPage { background: transparent; }
 QLabel#hotkeyPageSubtitle { color: @muted@; }
 QLabel#hotkeyControllerStatus, QLabel#inputTestConnectionStatus {
     color: @muted@; background: @inset@; border: 1px solid @border@;
-    border-radius: 7px; padding: 5px 9px; font-size: 11px; font-weight: 700;
+    border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 750;
 }
 QLabel#hotkeyControllerStatus[state="active"],
 QLabel#inputTestConnectionStatus[state="active"] {
     color: @success@; background: @success_fill@; border-color: @border@;
 }
-QLabel#hotkeyEmptyState {
-    color: @muted@; background: @chrome@; border: 1px dashed @border@;
-    border-radius: 10px; padding: 22px 18px;
+QFrame#hotkeyPanel, QFrame#hotkeyEditorCard {
+    background: @chrome@; border: 1px solid @border@; border-radius: 13px;
+}
+QLabel#hotkeyPanelTitle { color: @text@; font-size: 14px; font-weight: 750; }
+QLabel#hotkeyPanelSubtitle, QLabel#hotkeyPanelHint { color: @muted@; font-size: 11px; }
+QLabel#hotkeySelectedController {
+    color: @text@; font-size: 18px; font-weight: 800; padding-top: 4px;
+}
+QLabel#hotkeyMappingCount {
+    color: @accent_text@; background: @selected@; border: 1px solid @border@;
+    border-radius: 8px; padding: 4px 9px; font-size: 10px; font-weight: 800;
+}
+QListWidget#hotkeyControllerList, QListWidget#hotkeySummaryList {
+    background: transparent; border: none; padding: 0;
 }
 QListWidget#hotkeyControllerList { min-height: 180px; }
 QListWidget#hotkeyControllerList::item {
-    border: 1px solid @border@; background: transparent;
+    color: @text@; border: 1px solid @border@; border-radius: 9px;
+    background: transparent; padding: 10px 12px; margin: 1px 0;
 }
-QListWidget#hotkeyControllerList::item:focus,
-QListWidget#hotkeyControllerList::item:selected {
-    border-color: @border@; background: transparent; color: @text@;
+QListWidget#hotkeyControllerList::item:selected,
+QListWidget#hotkeyControllerList::item:focus {
+    color: @text@; border-color: @border@; background: @selected@;
 }
-QListWidget#hotkeyControllerList::item:hover { background: @hover@; }
-QPushButton#hotkeyConfigureButton { min-width: 150px; }
+QListWidget#hotkeyControllerList::item:hover {
+    color: @text@; border-color: @border@; background: @hover@;
+}
+QListWidget#hotkeyControllerList::item:selected:hover { background: @selected@; }
+QListWidget#hotkeySummaryList::item, QListWidget#hotkeyEditorList::item {
+    border: none; background: transparent; padding: 0; margin: 0;
+}
+QFrame#hotkeyMappingRow {
+    background: @inset@; border: 1px solid @border@; border-radius: 9px;
+}
+QLabel#hotkeyMappingAction {
+    color: @text@; background: transparent; border: none;
+    font-size: 12px; font-weight: 700;
+}
+QLabel#hotkeyMappingCombo {
+    color: @accent_text@; background: @selected@; border: 1px solid @border@;
+    border-radius: 7px; padding: 5px 10px; font-size: 10px; font-weight: 800;
+}
+QLabel#hotkeyEmptyState {
+    color: @muted@; background: @inset@; border: 1px dashed @border@;
+    border-radius: 10px; padding: 22px 18px;
+}
+QPushButton#hotkeyConfigureButton { min-width: 190px; }
+QDialog#hotkeyEditorDialog { background: @chrome@; }
+QLabel#hotkeyEditorTitle { color: @text@; font-size: 21px; font-weight: 800; }
+QLabel#hotkeyEditorSubtitle { color: @muted@; font-size: 11px; }
+QListWidget#hotkeyEditorList {
+    background: @inset@; border: 1px solid @border@; border-radius: 9px; padding: 6px;
+}
+QListWidget#hotkeyEditorList:focus { border-color: @border@; }
+QPushButton#hotkeyRemoveButton, QPushButton#hotkeyClearActionButton,
+QPushButton#hotkeyDoneButton {
+    min-height: 34px; padding: 6px 12px; border-radius: 8px;
+}
+QPushButton#hotkeyRemoveButton:disabled,
+QPushButton#hotkeyClearActionButton:disabled {
+    color: @disabled@; background: @inset@; border-color: @border@;
+}
 QDialog#addControllerDialog QListWidget::item { min-height: 25px; }

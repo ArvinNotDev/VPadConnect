@@ -29,16 +29,37 @@ class ThemeManager:
     def apply_theme(self, theme_name: str):
         theme_name = "light" if theme_name == "light" else "dark"
         colors = desktop_palette(theme_name)
-        if theme_name not in self._composed:
+        accent = str(self.app.property("uiAccent") or "blue")
+        density = str(self.app.property("uiDensity") or "comfortable")
+        high_contrast = bool(self.app.property("uiHighContrast"))
+        cache_key = (theme_name, accent, density, high_contrast)
+        if cache_key not in self._composed:
             base = self._read(self.base_path / "desktop.qss")
-            self._composed[theme_name] = (
+            composed = (
                 _Stylesheet(base).substitute(
                     **asdict(colors),
                     arrow=(self.base_path / f"arrow-{theme_name}.svg").resolve().as_posix(),
                     checkbox_check=(self.base_path / "checkmark.svg").resolve().as_posix(),
                 ) if base else self._read(self.base_path / f"{theme_name}.qss")
             )
-        self.base_qss = self._composed[theme_name]
+            if density == "compact":
+                composed += """
+
+/* Compact density: reduce control heights and spacing without changing behavior. */
+QWidget { font-size: 12px; }
+QPushButton, QToolButton { min-height: 26px; padding: 4px 10px; border-radius: 7px; }
+QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox { padding: 4px 7px; border-radius: 6px; }
+QLineEdit, QAbstractSpinBox, QComboBox { min-height: 20px; }
+QCheckBox, QRadioButton { spacing: 6px; }
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; }
+QTabBar#top_navigation::tab { padding: 7px 12px; min-height: 28px; }
+QGroupBox { padding: 9px 8px 6px; }
+QMenu::item { padding: 6px 20px 6px 22px; }
+QScrollBar:vertical { width: 9px; }
+QScrollBar:horizontal { height: 9px; }
+"""
+            self._composed[cache_key] = composed
+        self.base_qss = self._composed[cache_key]
         self.current_theme = theme_name
         self.app.setProperty("vpadTheme", theme_name)
 

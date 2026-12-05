@@ -11,8 +11,17 @@ def test_reduced_motion_setting_defaults_false_and_round_trips(tmp_path):
     settings.config = configparser.ConfigParser()
 
     assert settings.get_ui_reduced_motion() is False
+    assert settings.get_ui_accent_color() == "blue"
+    assert settings.get_ui_density() == "comfortable"
+    assert settings.get_ui_high_contrast() is False
     settings.set_ui_reduced_motion(True)
+    settings.set_ui_accent_color("violet")
+    settings.set_ui_density("compact")
+    settings.set_ui_high_contrast(True)
     assert settings.get_ui_reduced_motion() is True
+    assert settings.get_ui_accent_color() == "violet"
+    assert settings.get_ui_density() == "compact"
+    assert settings.get_ui_high_contrast() is True
     settings.save()
 
     restored = SettingsManager.__new__(SettingsManager)
@@ -20,6 +29,9 @@ def test_reduced_motion_setting_defaults_false_and_round_trips(tmp_path):
     restored.config = configparser.ConfigParser()
     restored.config.read(restored.path, encoding="utf-8")
     assert restored.get_ui_reduced_motion() is True
+    assert restored.get_ui_accent_color() == "violet"
+    assert restored.get_ui_density() == "compact"
+    assert restored.get_ui_high_contrast() is True
 
 
 def test_normalize_adds_reduced_motion_to_older_settings_files(tmp_path):
@@ -33,6 +45,9 @@ def test_normalize_adds_reduced_motion_to_older_settings_files(tmp_path):
     settings.normalize()
 
     assert settings.config.getboolean("ui", "reduced_motion") is False
+    assert settings.config.get("ui", "accent_color") == "blue"
+    assert settings.config.get("ui", "density") == "comfortable"
+    assert settings.config.getboolean("ui", "high_contrast") is False
     assert settings.path.exists()
 
 
@@ -84,6 +99,9 @@ def test_full_reset_restores_factory_defaults_and_removes_controller_overrides(t
     assert settings.get_auto_start_control_server() is False
     assert settings.get_ui_theme() == "dark"
     assert settings.get_ui_reduced_motion() is False
+    assert settings.get_ui_accent_color() == "blue"
+    assert settings.get_ui_density() == "comfortable"
+    assert settings.get_ui_high_contrast() is False
     assert settings.get_developer_debug() is False
     assert settings.get_active_profile() == ""
     assert settings.get_controller_touchpad_settings(controller_id)["sensitivity"] == 0.4
@@ -97,3 +115,21 @@ def test_full_reset_restores_factory_defaults_and_removes_controller_overrides(t
     restored.config.read(restored.path, encoding="utf-8")
     assert restored.get_mouse_mode() is False
     assert restored.get_auto_start_control_server() is False
+
+
+
+def test_ui_appearance_settings_reject_unknown_values(tmp_path):
+    settings = SettingsManager.__new__(SettingsManager)
+    settings.path = tmp_path / "settings.conf"
+    settings.config = configparser.ConfigParser()
+    settings.config["ui"] = {
+        "accent_color": "neon",
+        "density": "spacious",
+        "high_contrast": "invalid",
+    }
+
+    settings.normalize()
+
+    assert settings.get_ui_accent_color() == "blue"
+    assert settings.get_ui_density() == "comfortable"
+    assert settings.get_ui_high_contrast() is False

@@ -353,40 +353,79 @@ class SettingsPage(QWidget):
         ui_description.setWordWrap(True)
         ui_layout.addWidget(ui_description)
 
-        ui_group = QGroupBox()
-        ui_form = QFormLayout()
-        ui_form.setLabelAlignment(Qt.AlignLeft)
-        ui_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        ui_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        ui_form.setHorizontalSpacing(18)
-        ui_form.setVerticalSpacing(12)
-        ui_group.setMinimumWidth(0)
+        appearance_group = QGroupBox("Appearance")
+        appearance_form = QFormLayout()
+        appearance_form.setLabelAlignment(Qt.AlignLeft)
+        appearance_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        appearance_form.setHorizontalSpacing(18)
+        appearance_form.setVerticalSpacing(12)
 
         self.combo_lang = _WheelSafeComboBox()
         for code, name in LANGUAGE_NAMES.items():
             self.combo_lang.addItem(name, code)
-        self.combo_lang.setMinimumWidth(120)
-        self.combo_lang.view().setMinimumWidth(140)
-        ui_form.addRow("Language", self.combo_lang)
+        self.combo_lang.setMinimumWidth(150)
+        self.combo_lang.view().setMinimumWidth(150)
+        appearance_form.addRow("Language", self.combo_lang)
 
         self.combo_theme = _WheelSafeComboBox()
-        self.combo_theme.setMinimumWidth(120)
-        self.combo_theme.view().setMinimumWidth(140)
-
-        theme_names = ["dark", "light"]
-        for theme_name in theme_names:
+        self.combo_theme.setMinimumWidth(150)
+        self.combo_theme.view().setMinimumWidth(150)
+        for theme_name in ("dark", "light"):
             self.combo_theme.addItem(theme_name.title(), theme_name)
-        ui_form.addRow("Theme", self.combo_theme)
+        appearance_form.addRow("Theme", self.combo_theme)
 
+        self.combo_accent = _WheelSafeComboBox()
+        self.combo_accent.setMinimumWidth(150)
+        for accent, label in (
+            ("blue", "Blue"), ("cyan", "Cyan"), ("violet", "Violet"),
+            ("emerald", "Emerald"), ("rose", "Rose"),
+        ):
+            self.combo_accent.addItem(label, accent)
+        self.combo_accent.setToolTip(
+            "Choose the accent used for active tabs, selected controls, focus states, and primary actions."
+        )
+        appearance_form.addRow("Accent color", self.combo_accent)
+        appearance_group.setLayout(appearance_form)
+
+        layout_group = QGroupBox("Layout")
+        layout_form = QFormLayout()
+        layout_form.setLabelAlignment(Qt.AlignLeft)
+        layout_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        layout_form.setHorizontalSpacing(18)
+        layout_form.setVerticalSpacing(12)
+        self.combo_density = _WheelSafeComboBox()
+        self.combo_density.setMinimumWidth(150)
+        self.combo_density.addItem("Comfortable", "comfortable")
+        self.combo_density.addItem("Compact", "compact")
+        self.combo_density.setToolTip(
+            "Comfortable keeps the current spacing. Compact reduces control heights and spacing across the desktop interface."
+        )
+        layout_form.addRow("Interface density", self.combo_density)
+        layout_group.setLayout(layout_form)
+
+        accessibility_group = QGroupBox("Accessibility")
+        accessibility_layout = QVBoxLayout()
+        accessibility_layout.setSpacing(10)
         self.chk_reduced_motion = QCheckBox("Reduce interface animations")
         self.chk_reduced_motion.setToolTip(
             "Disable decorative page transitions and animated tab indicators. "
             "Controller input and other functionality are unchanged."
         )
-        ui_form.addRow(self.chk_reduced_motion)
+        accessibility_layout.addWidget(self.chk_reduced_motion)
+        self.chk_high_contrast = QCheckBox("High contrast controls")
+        self.chk_high_contrast.setToolTip(
+            "Strengthen control borders and secondary text to make interface elements easier to distinguish."
+        )
+        accessibility_layout.addWidget(self.chk_high_contrast)
+        accessibility_group.setLayout(accessibility_layout)
 
-        ui_group.setLayout(ui_form)
-        ui_layout.addWidget(ui_group)
+        ui_cards = QGridLayout()
+        ui_cards.setHorizontalSpacing(12)
+        ui_cards.setVerticalSpacing(12)
+        ui_cards.addWidget(appearance_group, 0, 0, 1, 2)
+        ui_cards.addWidget(layout_group, 1, 0)
+        ui_cards.addWidget(accessibility_group, 1, 1)
+        ui_layout.addLayout(ui_cards)
 
         ui_buttons = QHBoxLayout()
         ui_buttons.addItem(QSpacerItem(20, 10, QSizePolicy.Expanding, QSizePolicy.Minimum))
@@ -786,7 +825,10 @@ class SettingsPage(QWidget):
             (self.chk_button_invert, "toggled"),
             (self.combo_lang, "currentTextChanged"),
             (self.combo_theme, "currentTextChanged"),
+            (self.combo_accent, "currentIndexChanged"),
+            (self.combo_density, "currentIndexChanged"),
             (self.chk_reduced_motion, "toggled"),
+            (self.chk_high_contrast, "toggled"),
             (self.chk_debug, "toggled"),
             (self.chk_raw_hid, "toggled"),
             (self.chk_log_to_file, "toggled"),
@@ -1030,7 +1072,8 @@ class SettingsPage(QWidget):
             self.mouse_deadzone_slider, self.left_slider, self.right_slider, self.chk_left_invert_x,
             self.chk_left_invert_y, self.chk_right_invert_x,
             self.chk_right_invert_y, self.chk_button_invert, self.combo_lang,
-            self.combo_theme, self.chk_reduced_motion, self.chk_debug, self.chk_raw_hid,
+            self.combo_theme, self.combo_accent, self.combo_density,
+            self.chk_reduced_motion, self.chk_high_contrast, self.chk_debug, self.chk_raw_hid,
             self.chk_log_to_file, self.edit_log_path,
         ]
         states = [widget.blockSignals(True) for widget in widgets]
@@ -1068,7 +1111,14 @@ class SettingsPage(QWidget):
             theme_index = self.combo_theme.findData(self.settings.get_ui_theme())
             if theme_index >= 0:
                 self.combo_theme.setCurrentIndex(theme_index)
+            accent_index = self.combo_accent.findData(self.settings.get_ui_accent_color())
+            if accent_index >= 0:
+                self.combo_accent.setCurrentIndex(accent_index)
+            density_index = self.combo_density.findData(self.settings.get_ui_density())
+            if density_index >= 0:
+                self.combo_density.setCurrentIndex(density_index)
             self.chk_reduced_motion.setChecked(self.settings.get_ui_reduced_motion())
+            self.chk_high_contrast.setChecked(self.settings.get_ui_high_contrast())
             self.chk_debug.setChecked(self.settings.get_developer_debug())
             self.chk_raw_hid.setChecked(self.settings.get_raw_hid_debug())
             self.chk_log_to_file.setChecked(self.settings.get_log_to_file())
@@ -1083,6 +1133,7 @@ class SettingsPage(QWidget):
             )
         self._update_profile_label()
         self._apply_reduced_motion()
+        self._apply_ui_appearance(force=True)
         log_path = configure_developer_logging(self.settings)
         self._refresh_logging_status(log_path)
         self.vibration_enabled_changed.emit(self.settings.get_vibration_enabled())
@@ -1115,6 +1166,9 @@ class SettingsPage(QWidget):
         self.settings.set_ui_language(self.combo_lang.currentData() or "eng")
         self.settings.set_ui_theme(self.combo_theme.currentData() or "dark")
         self.settings.set_ui_reduced_motion(self.chk_reduced_motion.isChecked())
+        self.settings.set_ui_accent_color(self.combo_accent.currentData() or "blue")
+        self.settings.set_ui_density(self.combo_density.currentData() or "comfortable")
+        self.settings.set_ui_high_contrast(self.chk_high_contrast.isChecked())
 
         # Developer
         self.settings.set_developer_debug(self.chk_debug.isChecked())
@@ -1191,12 +1245,7 @@ class SettingsPage(QWidget):
         self.lbl_autosave_status.setText(
             tr("✓ Auto-saved", self.settings.get_ui_language())
         )
-        selected_theme = self.combo_theme.currentData() or "dark"
-        if selected_theme != getattr(self.theme_manager, "current_theme", ""):
-            try:
-                self.theme_manager.apply_theme(selected_theme)
-            except Exception:
-                pass
+        self._apply_ui_appearance()
 
     def _on_save_to_profile(self):
         """Apply current UI values, then let the user pick or create a profile to save to."""
@@ -1362,6 +1411,13 @@ class SettingsPage(QWidget):
         if "eng" in language_codes:
             self.combo_lang.setCurrentIndex(language_codes.index("eng"))
         self.chk_reduced_motion.setChecked(False)
+        self.chk_high_contrast.setChecked(False)
+        blue_index = self.combo_accent.findData("blue")
+        if blue_index >= 0:
+            self.combo_accent.setCurrentIndex(blue_index)
+        comfortable_index = self.combo_density.findData("comfortable")
+        if comfortable_index >= 0:
+            self.combo_density.setCurrentIndex(comfortable_index)
         dark_index = self.combo_theme.findData("dark")
         if dark_index >= 0:
             self.combo_theme.setCurrentIndex(dark_index)
@@ -1388,13 +1444,12 @@ class SettingsPage(QWidget):
         theme = self.combo_theme.currentData() or "dark"
         self.settings.set_ui_theme(theme)
         self.settings.set_ui_reduced_motion(self.chk_reduced_motion.isChecked())
+        self.settings.set_ui_accent_color(self.combo_accent.currentData() or "blue")
+        self.settings.set_ui_density(self.combo_density.currentData() or "comfortable")
+        self.settings.set_ui_high_contrast(self.chk_high_contrast.isChecked())
         self.settings.save()
         self._apply_reduced_motion()
-        try:
-            if hasattr(self.theme_manager, "apply_theme"):
-                self.theme_manager.apply_theme(theme)
-        except Exception:
-            pass
+        self._apply_ui_appearance(force=True)
 
     # ==========================================================
     # DEVELOPER ACTIONS
@@ -1540,6 +1595,30 @@ class SettingsPage(QWidget):
         app = QApplication.instance()
         if app is not None:
             app.setProperty("reducedMotion", bool(self.chk_reduced_motion.isChecked()))
+
+    def _apply_ui_appearance(self, force: bool = False) -> None:
+        """Apply the persisted accent, density, contrast, and theme preferences."""
+        app = QApplication.instance()
+        if app is None:
+            return
+        accent = self.combo_accent.currentData() or "blue"
+        density = self.combo_density.currentData() or "comfortable"
+        high_contrast = self.chk_high_contrast.isChecked()
+        theme = self.combo_theme.currentData() or "dark"
+        changed = (
+            app.property("uiAccent") != accent
+            or app.property("uiDensity") != density
+            or bool(app.property("uiHighContrast")) != bool(high_contrast)
+            or getattr(self.theme_manager, "current_theme", None) != theme
+        )
+        app.setProperty("uiAccent", accent)
+        app.setProperty("uiDensity", density)
+        app.setProperty("uiHighContrast", bool(high_contrast))
+        if force or changed:
+            try:
+                self.theme_manager.apply_theme(theme)
+            except Exception:
+                pass
 
     @staticmethod
     def _make_scrollable_page(page: QWidget) -> QScrollArea:
