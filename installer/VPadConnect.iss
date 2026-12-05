@@ -1,8 +1,8 @@
 #ifndef ProductVersion
-  #define ProductVersion "0.2.1-beta.7"
+  #define ProductVersion "0.3.0"
 #endif
 #ifndef ProductFileVersion
-  #define ProductFileVersion "0.2.1.7"
+  #define ProductFileVersion "0.3.0.0"
 #endif
 
 #define AppExe "VPadConnect.exe"

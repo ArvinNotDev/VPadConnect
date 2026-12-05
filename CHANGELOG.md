@@ -3,6 +3,19 @@
 All notable user-facing changes to VPadConnect are documented
 here. Version numbers follow semantic-versioning conventions where practical.
 
+## [0.3.0] — Candidate build (unreleased)
+
+This version is prepared for local cross-platform testing. It is not a published
+release and must not be tagged or uploaded until the Android, PS Vita, and
+Windows Setup candidate builds have passed manual acceptance.
+
+### Version metadata
+
+- Desktop application and Windows Setup: `0.3.0` (Windows file version `0.3.0.0`).
+- Android companion: `0.3.0` (version code `8`).
+- PS Vita companion: displays `0.3.0`; Vita `APP_VER` metadata is `00.30`
+  because the Vita package format accepts the `XX.YY` version form.
+
 ## [0.2.1-beta.7] — 2026-12-03
 
 ### Wii Remote and Nunchuk

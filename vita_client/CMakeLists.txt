@@ -21,7 +21,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(VITA_APP_NAME "VPadConnect Vita")
 set(VITA_TITLEID "VPCV00001")
-set(VITA_VERSION "01.00")
+set(VPADCONNECT_VERSION "0.3.0")
+# Vita APP_VER is restricted to XX.YY; 00.30 represents app version 0.3.0.
+set(VITA_VERSION "00.30")
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
 add_executable(VPadConnect
   src/main.cpp
@@ -31,6 +33,7 @@ add_executable(VPadConnect
   src/pthread_runtime.cpp
 )
 target_include_directories(VPadConnect PRIVATE include)
+target_compile_definitions(VPadConnect PRIVATE "VPADCONNECT_VERSION=\"\${VPADCONNECT_VERSION}\"")
 target_compile_options(VPadConnect PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-g;-Wall;-Wextra;-Wno-unused-parameter>)
 target_link_options(VPadConnect PRIVATE -Wl,--defsym=__sce_headroom=0x1000)
 target_link_libraries(VPadConnect PRIVATE

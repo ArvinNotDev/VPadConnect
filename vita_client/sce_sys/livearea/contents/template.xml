@@ -19,12 +19,12 @@
 	<frame id="frame2">
 		<liveitem> <lang>en</lang>
 			<text valign="top" align="left" text-align="left" text-valign="top" line-space="1" ellipsis="on">
-				<str size="24" bold="on" shadow="on">VPadConnect Vita - native controller and touchpad</str>
+				<str size="24" bold="on" shadow="on">VPadConnect Vita v0.3.0 - native controller and touchpad</str>
 			</text>
 		</liveitem>
 		<liveitem> <lang>en-gb</lang>
 			<text valign="top" align="left" text-align="left" text-valign="top" line-space="1" ellipsis="on">
-				<str size="24" bold="on" shadow="on">VPadConnect Vita - native controller and touchpad</str>
+				<str size="24" bold="on" shadow="on">VPadConnect Vita v0.3.0 - native controller and touchpad</str>
 			</text>
 		</liveitem>
 

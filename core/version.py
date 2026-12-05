@@ -1,7 +1,7 @@
 """Application version metadata."""
 
 APP_NAME = "VPadConnect"
-VERSION = "0.2.1-beta.7"
+VERSION = "0.3.0"
 DEVELOPER_NAME = "آروین جعفری"
 GITHUB_URL = "https://github.com/ArvinNotDev/"
 REPOSITORY_URL = "https://github.com/ArvinNotDev/VPadConnect"

@@ -2,6 +2,10 @@
 #include "input_logic.hpp"
 #include "network.hpp"
 #include "pthread_runtime.hpp"
+
+#ifndef VPADCONNECT_VERSION
+#define VPADCONNECT_VERSION "0.3.0"
+#endif
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
 #include <psp2/kernel/processmgr.h>
@@ -104,7 +108,7 @@ const char* pair_characters(int field) {
 void draw_home(const LinkStatus& ls) {
  header("VITA EDITION");
  box(30,76,900,116,PANEL);
- text(56,116,WHITE,1.08f,"VPadConnect Vita - github.com/ArvinNotDev");
+ text(56,116,WHITE,1.08f,"VPadConnect Vita v%s",VPADCONNECT_VERSION);
  label("Native Vita controller and touch-mouse companion for Windows.",56,151,MUTED,0.73f);
  box(708,95,198,52,PANEL2);
  box(726,116,12,12,link_color(ls));
