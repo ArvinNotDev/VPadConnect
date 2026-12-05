@@ -43,15 +43,6 @@ class WindowsNotificationService:
         "web companion could not start": "The Web Companion server could not be started. Check the port and network settings.",
         "mobile companion connected": "A paired mobile companion is connected and ready to use.",
         "mobile companion disconnected": "A paired mobile companion has disconnected.",
-        "controller emulation started": "The physical controller is now mapped to a virtual Xbox controller.",
-        "controller emulation stopped": "The virtual Xbox controller has been disconnected.",
-        "controller mapping removed": "The controller mapping has been removed from VPadConnect.",
-        "controller emulation unavailable": "Could not start emulation. Check the controller connection and ViGEmBus driver.",
-        "web companion is ready": "The secure Web Companion server is running and ready for connections.",
-        "web companion stopped": "The Web Companion server has stopped accepting connections.",
-        "web companion could not start": "The Web Companion server could not be started. Check the port and network settings.",
-        "mobile companion connected": "A paired mobile companion is connected and ready to use.",
-        "mobile companion disconnected": "A paired mobile companion has disconnected.",
     }
     _GENERIC_FALLBACK_MESSAGE = "VPadConnect reported a status update."
 
