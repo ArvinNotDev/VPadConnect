@@ -52,8 +52,9 @@ class HidHidePage(QWidget):
         hero_layout.addLayout(identity)
 
         self.subtitle = QLabel(
-            "Hide supported physical controllers from games and other applications "
-            "while VPadConnect continues to receive their input."
+            "HidHide is optional, and VPadConnect works without it. When installed, "
+            "HidHide can hide supported physical controllers from games and other "
+            "applications while VPadConnect continues to receive their input."
         )
         self.subtitle.setObjectName("hidhidePageSubtitle")
         self.subtitle.setWordWrap(True)
