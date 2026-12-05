@@ -2,7 +2,7 @@
 
 from math import hypot
 
-from PySide6.QtCore import QEasingCurve, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolButton, QWidget
 
@@ -60,7 +60,7 @@ class ThemeSwitch(QToolButton):
 
         progress = (
             float(self._motion.currentValue())
-            if self._motion.state() == QVariantAnimation.State.Running
+            if self._motion.state() == QAbstractAnimation.State.Running
             else 1.0
         )
         colors = desktop_palette()
@@ -86,7 +86,7 @@ class ThemeTransitionOverlay(QWidget):
 
     finished = Signal()
 
-    def __init__(self, parent: QWidget, old_snapshot, origin, parent_object=None):
+    def __init__(self, parent: QWidget, old_snapshot, origin):
         super().__init__(parent)
         self._snapshot = old_snapshot
         self._origin = origin
