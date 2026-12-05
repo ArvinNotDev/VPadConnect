@@ -565,6 +565,8 @@ _TRANSLATIONS = {
         "This remote companion is no longer connected.": "این همراه راه دور دیگر متصل نیست.",
         "Power actions": "عملیات روشن/خاموش",
         "Gyro shortcut": "میانبر ژیروسکوپ",
+
+        "Accel X {x} · Y {y} · Z {z}": "شتاب‌سنج X {x} · Y {y} · Z {z}",
     },
     "es": {
 
@@ -1281,4 +1283,6 @@ def apply_translations(root: QWidget, language: str) -> None:
         "This remote companion is no longer connected.": "Este compañero remoto ya no está conectado.",
         "Power actions": "Acciones de energía",
         "Gyro shortcut": "Atajo del giroscopio",
+
+        "Accel X {x} · Y {y} · Z {z}": "Acelerómetro X {x} · Y {y} · Z {z}",
 

@@ -186,7 +186,7 @@ class X360MonitorDialog(AnimatedDialog):
 
             binary, rt, lt, ljx, ljy, rjx, rjy = data
 
-            self.lbl_binary.setText(f"Buttons: {binary}")
+            self.lbl_binary.setText(tr("Buttons: {binary}", current_language()).format(binary=binary))
             self.lbl_rt.setText(f"RT: {rt}")
             self.lbl_lt.setText(f"LT: {lt}")
             self.lbl_lj.setText(f"LJ: {ljx} , {ljy}")
@@ -338,7 +338,7 @@ class X360TestRow(QWidget):
         ):
             widget.setEnabled(enabled)
         if not enabled:
-            self.battery_label.setToolTip("Rumble output is available for DualSense controllers.")
+            self.battery_label.setToolTip(tr("Rumble output is available for DualSense controllers.", current_language()))
 
     def _send(self, left: int, right: int) -> None:
         try:
@@ -989,8 +989,8 @@ class X360TestCard(QFrame):
                 rate = self._gyro.sample_rate_hz
                 rate_text = f"{rate:.0f}Hz" if rate is not None else "--Hz"
                 status = (
-                    f"{state}  ·  ROLL {angle:+.1f}°  ·  "
-                    f"STEER {percent:+d}%  ·  {rate_text}"
+                    f"{state}  ·  {tr('ROLL', current_language())} {angle:+.1f}°  ·  "
+                    f"{tr('STEER', current_language())} {percent:+d}%  ·  {rate_text}"
                 )
                 if self.gyro_live_label.text() != status:
                     self.gyro_live_label.setText(status)
@@ -1004,13 +1004,20 @@ class X360TestCard(QFrame):
             else:
                 accel = state.accelerometer or {}
                 accel_text = (
-                    f"Accel X {accel.get('x', '—')} · Y {accel.get('y', '—')} · Z {accel.get('z', '—')}"
+                    tr("Accel X {x} · Y {y} · Z {z}", current_language()).format(
+                        x=accel.get("x", "—"),
+                        y=accel.get("y", "—"),
+                        z=accel.get("z", "—"),
+                    )
                     if accel else tr("Accelerometer: waiting", current_language())
                 )
                 ir_text = tr("IR: {count} point(s)", current_language()).format(count=len(state.ir_points))
                 extension = state.extension or (
-                    "identifying" if state.extension_connected else "none"
+                    tr("Connected, identifying…", current_language())
+                    if state.extension_connected else tr("None", current_language())
                 )
+                if extension == "nunchuk":
+                    extension = tr("Nunchuk", current_language())
                 battery = (
                     f"{state.battery_percent}%" if state.battery_percent is not None else "—"
                 )
@@ -1193,7 +1200,7 @@ class ControllersPage(QWidget):
             label = tr("{count} active controllers", self._language).format(count=count)
             state = "active"
 
-        self.connection_status.setText(label)
+        self.connection_status.setText(tr(label, current_language()))
         self.connection_status.setProperty("state", state)
         self.connection_status.style().unpolish(self.connection_status)
         self.connection_status.style().polish(self.connection_status)
