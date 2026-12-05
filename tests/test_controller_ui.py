@@ -423,7 +423,7 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
         assert page.empty_label.maximumWidth() <= 245
         assert page.empty_label.minimumHeight() >= 100
         assert page.summary_empty.wordWrap()
-        assert page.summary_empty.maximumWidth() <= 190
+        assert page.summary_empty.maximumWidth() <= 160
         assert page.summary_empty.minimumHeight() >= 90
 
         page.refresh_timer.stop()

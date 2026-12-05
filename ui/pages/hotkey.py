@@ -821,7 +821,7 @@ class HotkeyPage(QWidget):
         self.summary_empty.setObjectName("hotkeyEmptyState")
         self.summary_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.summary_empty.setWordWrap(True)
-        self.summary_empty.setMaximumWidth(190)
+        self.summary_empty.setMaximumWidth(160)
         self.summary_empty.setMinimumHeight(92)
         overview_layout.addWidget(
             self.summary_empty, 0, Qt.AlignmentFlag.AlignHCenter
