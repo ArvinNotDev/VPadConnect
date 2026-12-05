@@ -385,9 +385,11 @@ class MainWindow(QMainWindow):
         # Pairing is initiated from Controller Emulation, not a separate page.
         self.web_remote_page = WebRemotePage(
             self.settings, controllers_page, hotkey_page,
-            status_changed=self._refresh_tray_menu,
             vigem_available=self.vigem_available,
             parent=self,
+        )
+        self.web_remote_page.notification_requested.connect(
+            self._show_status_notification
         )
         self.web_remote_page.vigem_recheck_requested.connect(
             self._refresh_vigem_status
@@ -1002,25 +1004,23 @@ class MainWindow(QMainWindow):
             app.setQuitOnLastWindowClosed(False)
 
     def _create_tray_menu(self) -> None:
+        """Create a compact tray menu with application actions only."""
         if self.tray_icon is None:
             return
         menu = QMenu(self)
         menu.setObjectName("tray_context_menu")
         self._tray_menu = menu
-        self._tray_status_action = QAction("Web Companion: stopped", menu)
-        self._tray_status_action.setIcon(icon("circle-info", desktop_palette().muted))
-        self._tray_status_action.setEnabled(False)
-        menu.addAction(self._tray_status_action)
-        self._tray_status_separator = menu.addSeparator()
 
         self._tray_show_action = QAction("Show window", menu)
         self._tray_show_action.setIcon(icon("window-maximize", desktop_palette().accent_text))
         self._tray_show_action.triggered.connect(self._show_from_tray)
         menu.addAction(self._tray_show_action)
+
         self._tray_hide_action = QAction("Hide window", menu)
         self._tray_hide_action.setIcon(icon("window-minimize", desktop_palette().muted))
         self._tray_hide_action.triggered.connect(self.hide)
         menu.addAction(self._tray_hide_action)
+
         menu.addSeparator()
         self._tray_nav_actions = []
         for label, index, glyph in (
@@ -1042,20 +1042,17 @@ class MainWindow(QMainWindow):
         self._tray_quit_action = quit_action
         quit_action.triggered.connect(self._quit_from_tray)
         menu.addAction(quit_action)
+
         menu.aboutToShow.connect(self._refresh_tray_menu)
         self.tray_icon.setContextMenu(menu)
         self._refresh_tray_menu()
 
     def _refresh_tray_menu(self) -> None:
+        """Refresh only static application actions; never expose connected devices."""
         if self.tray_icon is None:
             return
-        web_server = getattr(getattr(self, "web_remote_page", None), "web_server", None)
-        web_count = max(0, int(web_server.client_count)) if web_server else 0
-        controller_count = len(
-            getattr(self.controller_emulation_page, "mappers", {})
-        )
+
         palette = desktop_palette()
-        self._tray_status_action.setIcon(icon("gamepad", palette.muted))
         self._tray_show_action.setIcon(icon("window-maximize", palette.accent_text))
         self._tray_hide_action.setIcon(icon("window-minimize", palette.muted))
         for action, glyph in getattr(self, "_tray_nav_actions", []):
@@ -1063,29 +1060,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_tray_quit_action"):
             self._tray_quit_action.setIcon(icon("power-off", palette.danger))
 
-        language = self.settings.get_ui_language()
-        summary_counts = []
-        tooltip_counts = []
-        if controller_count:
-            controller_label = tr("Controllers", language)
-            summary_counts.append(f"{controller_count} {controller_label}")
-            tooltip_counts.append(f"{controller_count} {controller_label}")
-        if web_count:
-            summary_counts.append(f"{web_count} Web")
-            tooltip_counts.append(
-                f"{web_count} {tr('Web Companion', language)}"
-            )
-
-        has_connections = bool(summary_counts)
-        self._tray_status_action.setText(" · ".join(summary_counts))
-        self._tray_status_action.setVisible(has_connections)
-        self._tray_status_separator.setVisible(has_connections)
-
-        tooltip = self.WINDOW_TITLE
-        if tooltip_counts:
-            tooltip = f"{tooltip} — " + " · ".join(tooltip_counts)
-        self.tray_icon.setToolTip(tooltip)
-        self._tray_hide_action.setEnabled(self.isVisible())
+        self.tray_icon.setToolTip(self.WINDOW_TITLE)
+        visible = self.isVisible()
+        self._tray_show_action.setEnabled(not visible)
+        self._tray_hide_action.setEnabled(visible)
 
     def _on_profile_loaded(self, profile_name: str) -> None:
         """Called when a profile is activated from the Profiles page."""
