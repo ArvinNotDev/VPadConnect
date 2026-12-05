@@ -30,44 +30,34 @@ QLabel#brand_title { font-size: 18px; font-weight: 750; }
 QFrame#navigation_row {
     background: transparent; border: none;
 }
-QTabWidget#content_stack {
-    background: transparent; border: none;
+QFrame#page_content_frame {
+    background: @surface@; border: 1px solid @border@; border-radius: 15px;
 }
-QTabWidget#content_stack::pane {
-    background: transparent; border: none; padding: 0;
+QStackedWidget#content_stack {
+    background: transparent; border: none; border-radius: 14px;
 }
-QTabWidget#content_stack QStackedWidget {
-    background: transparent; border: none;
+QTabBar#top_navigation {
+    background: transparent; border: none; padding: 0; margin: 0;
 }
-QTabBar::tab {
-    color: @muted@; background: transparent; border: none;
-    margin: 2px 3px 4px 3px; padding: 9px 15px; min-height: 32px;
-    border-radius: 0; font-weight: 650;
-}
-QTabBar::tab:hover { color: @text@; background: transparent; border: none; }
-QTabBar::tab:selected {
-    color: @accent_text@; background: transparent; border: none;
-}
-QTabBar::tab:focus { border: 1px solid @focus@; outline: none; }
-QTabBar::tab:disabled { color: @disabled@; }
 QTabBar#top_navigation::tab {
-    padding: 8px 13px; margin: 2px 3px 4px; min-height: 32px;
-    border: 1px solid transparent; border-radius: 8px; font-size: 12px;
+    color: @muted@; background: transparent; border: none;
+    border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 10px 16px 9px; margin: 0 4px 0 0;
+    min-width: 84px; min-height: 32px; font-size: 12px; font-weight: 650;
 }
 QTabBar#top_navigation::tab:hover {
-    color: @text@; background: transparent; border-color: transparent;
+    color: @text@; background: @hover@; border: none;
+    border-bottom: 2px solid @border@;
 }
 QTabBar#top_navigation::tab:selected {
-    color: @accent_text@; background: transparent; border-color: transparent;
+    color: @accent_text@; background: transparent; border: none;
+    border-bottom: 2px solid transparent; font-weight: 750;
 }
-QTabBar#top_navigation::tab:focus {
-    color: @accent_text@; background: transparent; border: none; outline: none;
-}
-QTabBar#top_navigation::tab:pressed {
-    background: transparent; border-color: transparent;
-}
+QTabBar#top_navigation::tab:focus,
+QTabBar#top_navigation::tab:pressed,
 QTabBar#top_navigation::tab:selected:hover {
-    background: transparent; border-color: transparent;
+    color: @accent_text@; background: transparent; border: none;
+    border-bottom: 2px solid transparent; outline: none;
 }
 QTabBar#settings_navigation::tab { margin-bottom: 2px; padding: 8px 14px; border-radius: 8px; }
 QTabBar#settings_navigation::tab:selected {
@@ -138,7 +128,7 @@ QPushButton#window_close:hover { color: white; background: #e81123; }
 QPushButton#window_close:pressed { color: white; background: #c50f1f; }
 QPushButton#profile_chip {
     color: @text@; background: @surface@; border: 1px solid @border@;
-    padding: 0 12px; text-align: left; border-radius: 11px; min-height: 46px;
+    padding: 0 10px; text-align: left; border-radius: 11px; min-height: 42px;
 }
 QPushButton#profile_chip:hover {
     background: @hover@; border-color: @focus@;
@@ -148,8 +138,8 @@ QPushButton#profile_chip:pressed, QPushButton#profile_chip:open {
     background: @pressed@; border-color: @focus@;
 }
 QLabel#profile_avatar {
-    color: @accent_text@; background: @inset@;
-    border: 1px solid @control_border@; border-radius: 15px;
+    color: @accent_text@; background: transparent;
+    border: none; border-radius: 0;
 }
 QLabel#profileAvatar {
     background: transparent; border: 1px solid @control_border@;
@@ -242,9 +232,21 @@ QLabel#profileStatus, QLabel#about_badge, QLabel#about_version {
 QLabel#profileStatus[active="true"] { color: @success@; background: @success_fill@; }
 QTextEdit#profileSettingsSummary { font-family: Consolas, monospace; }
 
-QFrame#hidhideCard { background: transparent; border: none; }
+QFrame#hidhideCard {
+    background: @chrome@; border: 1px solid @border@; border-radius: 12px;
+}
+QWidget#hidhideHeader { background: transparent; border-radius: 8px; }
+QWidget#hidhideHeader:hover, QWidget#hidhideHeader[expanded="true"] { background: @hover@; }
+QLabel#hidhideIcon {
+    background: @inset@; border: 1px solid @border@; border-radius: 10px;
+}
+QLabel#hidhideTitle, QLabel#hidhideDeviceName { color: @text@; font-weight: 750; }
+QLabel#hidhideTitle { font-size: 13px; }
+QLabel#hidhideStatus, QLabel#hidhideDetail, QLabel#hidhideDeviceMeta {
+    color: @muted@; font-size: 11px;
+}
 QLabel#hidhideInstallStatus {
-    border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 700;
+    border-radius: 9px; padding: 4px 10px; font-size: 10px; font-weight: 750;
 }
 QLabel#hidhideInstallStatus[state="unknown"] {
     color: @muted@; background: @inset@; border: 1px solid @border@;
@@ -259,10 +261,10 @@ QLabel#hidhideInstallStatus[state="enabled"] {
 QLabel#hidhideInstallStatus[state="inactive"] {
     color: @muted@; background: @inset@; border: 1px solid @border@;
 }
-QWidget#hidhideHeader { background: transparent; border-radius: 7px; }
-QWidget#hidhideHeader:hover, QWidget#hidhideHeader[expanded="true"] { background: @hover@; }
-QLabel#hidhideTitle, QLabel#hidhideDeviceName { font-weight: 700; }
-QLabel#hidhideStatus, QLabel#hidhideDetail, QLabel#hidhideDeviceMeta { color: @muted@; }
+QFrame#hidhideDivider { border: none; border-top: 1px solid @border@; background: transparent; }
+QPushButton#hidhidePrimary { border-radius: 8px; padding: 7px 14px; font-weight: 750; }
+QPushButton#hidhideSecondary { background: @surface@; border: 1px solid @control_border@; }
+QPushButton#hidhideSecondary:hover { background: @hover@; border-color: @focus@; }
 QFrame#hidhideDeviceRow { border: none; border-bottom: 1px solid @border@; background: transparent; }
 QLabel#hidhideDeviceState { font-weight: 600; padding: 3px 7px; border-radius: 5px; }
 QLabel#hidhideDeviceState[state="hidden"] { color: @success@; background: @success_fill@; }

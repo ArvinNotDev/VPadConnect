@@ -274,30 +274,44 @@ class HidHideCard(QFrame):
         self._busy = False
         self._rows: dict[str, HidHideDeviceRow] = {}
         self._states: list[dict] = []
+        self._auto_detection_started = False
 
         self.setObjectName("hidhideCard")
-        self.setFrameShape(QFrame.StyledPanel)
+        self.setFrameShape(QFrame.NoFrame)
         self.setMinimumHeight(0)
         self._expanded = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 7, 10, 7)
-        root.setSpacing(5)
+        root.setContentsMargins(13, 8, 13, 8)
+        root.setSpacing(7)
 
         header_widget = _HidHideHeader(self)
         self.header_widget = header_widget
         header_widget.setObjectName("hidhideHeader")
+        header_widget.setMinimumHeight(40)
         header_widget.setCursor(Qt.CursorShape.PointingHandCursor)
         header_widget.setProperty("expanded", False)
         header_widget.clicked.connect(self._toggle_expanded)
         header = QHBoxLayout(header_widget)
         header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(10)
+        header.setSpacing(11)
 
+        self.hidhide_icon = QLabel()
+        self.hidhide_icon.setObjectName("hidhideIcon")
+        self.hidhide_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hidhide_icon.setFixedSize(36, 36)
+        self.hidhide_icon.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        header.addWidget(self.hidhide_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        text_column = QVBoxLayout()
+        text_column.setContentsMargins(0, 0, 0, 0)
+        text_column.setSpacing(1)
         title = QLabel("HidHide controls")
         title.setObjectName("hidhideTitle")
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        header.addWidget(title)
+        text_column.addWidget(title)
 
         self.status = QLabel()
         self.status.setObjectName("hidhideStatus")
@@ -305,7 +319,20 @@ class HidHideCard(QFrame):
         self.status.setProperty("_i18n_dynamic", True)
         self.status.setWordWrap(True)
         self.status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        header.addWidget(self.status, 1)
+        text_column.addWidget(self.status)
+        header.addLayout(text_column, 1)
+
+        self.install_status = QLabel()
+        self.install_status.setObjectName("hidhideInstallStatus")
+        self.install_status.setProperty("_i18n_dynamic", True)
+        self.install_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.install_status.setWordWrap(False)
+        self.install_status.setMaximumWidth(280)
+        self.install_status.setMinimumHeight(25)
+        self.install_status.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        header.addWidget(self.install_status, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.toggle_button = _HidHideToggle()
         self.toggle_button.setObjectName("hidhideToggle")
@@ -316,19 +343,18 @@ class HidHideCard(QFrame):
         header.addWidget(self.toggle_button)
         root.addWidget(header_widget)
 
+        self._divider = QFrame(self)
+        self._divider.setObjectName("hidhideDivider")
+        self._divider.setFixedHeight(1)
+        self._divider.setVisible(False)
+        root.addWidget(self._divider)
+
         self._content = QWidget(self)
+        self._content.setObjectName("hidhideContent")
         self._content_animation: QPropertyAnimation | None = None
         content_layout = QVBoxLayout(self._content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(8)
-
-        self.install_status = QLabel()
-        self.install_status.setObjectName("hidhideInstallStatus")
-        self.install_status.setProperty("_i18n_dynamic", True)
-        self.install_status.setWordWrap(True)
-        content_layout.addWidget(
-            self.install_status, 0, Qt.AlignmentFlag.AlignLeft
-        )
+        content_layout.setContentsMargins(2, 2, 2, 1)
+        content_layout.setSpacing(10)
 
         self.detail = QLabel()
         self.detail.setObjectName("hidhideDetail")
@@ -398,6 +424,33 @@ class HidHideCard(QFrame):
         self.toggle_button.set_tint(tint)
         self.unhide_all_button.setIcon(icon("eye", tint))
         self.open_link_button.setIcon(icon("arrow-up-right-from-square", tint))
+        self._sync_status_icon(tint)
+
+    def _sync_status_icon(self, tint: str | None = None) -> None:
+        state = getattr(self, "_install_status_state", "unknown")
+        glyph = {
+            "enabled": "shield-check",
+            "inactive": "shield",
+            "missing": "shield-x",
+            "warning": "shield-alert",
+        }.get(state, "shield-question")
+        color = tint or desktop_palette().accent_text
+        self.hidhide_icon.setPixmap(
+            icon(glyph, color).pixmap(QSize(19, 19), self.devicePixelRatioF())
+        )
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._auto_detection_started:
+            return
+        self._auto_detection_started = True
+        QTimer.singleShot(350, self._run_initial_detection)
+
+    def _run_initial_detection(self) -> None:
+        if not self.isVisible():
+            self._auto_detection_started = False
+            return
+        self.start_detection()
 
     def _sync_toggle(self) -> None:
         text = tr("Collapse HidHide controls" if self._expanded else "Expand HidHide controls", self._language)
@@ -421,8 +474,16 @@ class HidHideCard(QFrame):
         self._install_status_state = state
         self.install_status.setText(tr(source, self._language))
         self.install_status.setProperty("state", state)
+        full_text = tr(source, self._language)
+        self.install_status.setText(
+            self.install_status.fontMetrics().elidedText(
+                full_text, Qt.TextElideMode.ElideRight, self.install_status.maximumWidth() - 18
+            )
+        )
+        self.install_status.setToolTip(full_text)
         self.install_status.style().unpolish(self.install_status)
         self.install_status.style().polish(self.install_status)
+        self._sync_status_icon()
 
     def set_expanded(self, expanded: bool) -> None:
         """Set the disclosure state without creating another HidHide manager."""
@@ -437,6 +498,7 @@ class HidHideCard(QFrame):
             self.toggle_button.set_expanded(expanded)
             self._sync_toggle()
             self._content.setVisible(expanded)
+            self._divider.setVisible(expanded)
             self.setMaximumHeight(
                 16777215 if expanded else self._collapsed_card_height()
             )
@@ -472,12 +534,14 @@ class HidHideCard(QFrame):
         collapsed_height = self._collapsed_card_height()
         if not animations_enabled():
             self._content.setVisible(self._expanded)
+            self._divider.setVisible(self._expanded)
             self.setMaximumHeight(16777215 if self._expanded else collapsed_height)
             self._refresh_splitter_layout()
             return
 
         current_height = max(self.height(), collapsed_height)
         self.setMaximumHeight(current_height)
+        self._divider.setVisible(self._expanded)
         if self._expanded:
             self._content.setVisible(True)
             target_height = max(current_height, self.sizeHint().height())
@@ -507,6 +571,7 @@ class HidHideCard(QFrame):
             self.setMaximumHeight(16777215)
         else:
             self._content.setVisible(False)
+            self._divider.setVisible(False)
             self.setMaximumHeight(self._collapsed_card_height())
         self._refresh_splitter_layout()
 
@@ -758,8 +823,10 @@ class HidHideCard(QFrame):
             self._set_detail(str(payload))
 
     def start_detection(self):
+        self._auto_detection_started = True
         if self._busy:
             return
+        self._set_install_status("Checking HidHide…", "unknown")
         self._set_status("Detecting HidHide…")
         self._set_detail("Checking the HidHide driver and configuration interface.")
         self._start_worker("detect")
@@ -1307,6 +1374,7 @@ class ControllerEmulation(QWidget):
     def __init__(
         self, settings, controllers_page, hotkey_page, *,
         vigem_available: bool | None = None,
+        theme_switch: QWidget | None = None,
     ):
         super().__init__()
         self.setObjectName("controllerEmulationPage")
@@ -1314,6 +1382,8 @@ class ControllerEmulation(QWidget):
         self._last_raw_hid_emit_at = 0.0
         self._raw_hid_monitor_active = False
         layout_dashboard = QVBoxLayout(self)
+        layout_dashboard.setContentsMargins(16, 14, 16, 14)
+        layout_dashboard.setSpacing(0)
         self.controllers_page = controllers_page
         hid.hid_manager = HIDManager(settings.get_poll_interval_ms() / 1000.0)
         self.hotkey_page = hotkey_page
@@ -1418,7 +1488,16 @@ class ControllerEmulation(QWidget):
             }
         """)
 
-        gamepad_layout.addWidget(lbl_dashboard)
+        page_heading = QHBoxLayout()
+        page_heading.setContentsMargins(0, 0, 0, 0)
+        page_heading.setSpacing(12)
+        page_heading.addWidget(lbl_dashboard)
+        page_heading.addStretch(1)
+        if theme_switch is not None:
+            page_heading.addWidget(
+                theme_switch, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+        gamepad_layout.addLayout(page_heading)
         gamepad_layout.addWidget(page_subtitle)
         gamepad_layout.addSpacing(8)
 
@@ -1450,7 +1529,7 @@ class ControllerEmulation(QWidget):
         self.content_splitter.setCollapsible(1, False)
         self.content_splitter.setStretchFactor(0, 5)
         self.content_splitter.setStretchFactor(1, 1)
-        self.content_splitter.setSizes([520, 58])
+        self.content_splitter.setSizes([520, 64])
         layout_dashboard.addWidget(self.content_splitter, 1)
 
     def apply_theme(self, theme_name: str | None = None) -> None:

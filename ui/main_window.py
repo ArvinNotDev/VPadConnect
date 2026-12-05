@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPainterPath, QPen, QColor, QFont, QPolygonF, QCursor
 
 from ui.theme_manager import ThemeManager
 from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
@@ -44,6 +44,50 @@ from core.vigem import is_vigem_installed
 from core.dev_logging import configure_developer_logging
 
 logger = logging.getLogger("vpadconnect.main_window")
+
+
+class _CircularProfileAvatar(QLabel):
+    """Paint profile imagery with a true circular clip and no square widget border."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        self.setScaledContents(False)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        bounds = QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8)
+        clip = QPainterPath()
+        clip.addEllipse(bounds)
+        painter.setClipPath(clip)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(desktop_palette().inset))
+        painter.drawEllipse(bounds)
+
+        pixmap = self.pixmap()
+        if pixmap is not None and not pixmap.isNull():
+            dpr = max(1.0, pixmap.devicePixelRatioF())
+            logical_width = pixmap.width() / dpr
+            logical_height = pixmap.height() / dpr
+            target_width = min(logical_width, bounds.width())
+            target_height = min(logical_height, bounds.height())
+            target = QRectF(
+                bounds.center().x() - target_width / 2,
+                bounds.center().y() - target_height / 2,
+                target_width,
+                target_height,
+            )
+            painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
+
+        painter.setClipping(False)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(desktop_palette().control_border), 1.0))
+        painter.drawEllipse(bounds)
+        painter.end()
 
 
 class MainWindow(QMainWindow):
@@ -165,12 +209,12 @@ class MainWindow(QMainWindow):
         self._avatar_container.setFlat(False)
         self._avatar_container.setCursor(Qt.CursorShape.PointingHandCursor)
         self._avatar_container.setFixedWidth(240)
-        self._avatar_container.setMinimumHeight(48)
+        self._avatar_container.setFixedHeight(46)
         avatar_layout = QHBoxLayout(self._avatar_container)
         avatar_layout.setContentsMargins(12, 6, 12, 6)
-        avatar_layout.setSpacing(9)
+        avatar_layout.setSpacing(10)
 
-        self._sidebar_avatar = QLabel()
+        self._sidebar_avatar = _CircularProfileAvatar(self._avatar_container)
         self._sidebar_avatar.setObjectName("profile_avatar")
         self._sidebar_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sidebar_avatar.setFixedSize(30, 30)
@@ -227,7 +271,7 @@ class MainWindow(QMainWindow):
         window_controls = QWidget(header)
         window_controls.setFixedHeight(56)
         caption_buttons = QHBoxLayout(window_controls)
-        caption_buttons.setContentsMargins(0, 0, 0, 0)
+        caption_buttons.setContentsMargins(0, 0, 12, 0)
         caption_buttons.setSpacing(0)
 
         self._window_minimize = _CaptionButton("minimize")
@@ -277,7 +321,7 @@ class MainWindow(QMainWindow):
             self.menu.addTab(icon(glyph, "#7787a4"), label)
         self.menu.setIconSize(ICON_SIZE)
         self._refresh_nav_icons()
-        self.menu.setMinimumHeight(44)
+        self.menu.setMinimumHeight(46)
         self.menu.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         navigation_row = QFrame()
@@ -287,20 +331,14 @@ class MainWindow(QMainWindow):
         navigation_layout.setSpacing(12)
         navigation_layout.addWidget(self.menu, 1)
 
-        # Keep profile selection and theme switching together at the top-right.
+        # Keep the active profile horizontally aligned with the navigation tabs.
         self._profile_controls = QWidget(navigation_row)
         self._profile_controls.setObjectName("profile_controls")
         self._profile_controls.setFixedWidth(self._avatar_container.width())
-        profile_controls_layout = QVBoxLayout(self._profile_controls)
+        profile_controls_layout = QHBoxLayout(self._profile_controls)
         profile_controls_layout.setContentsMargins(0, 0, 0, 0)
-        profile_controls_layout.setSpacing(5)
+        profile_controls_layout.setSpacing(0)
         profile_controls_layout.addWidget(self._avatar_container)
-
-        theme_row = QHBoxLayout()
-        theme_row.setContentsMargins(0, 0, 2, 0)
-        theme_row.addStretch(1)
-        theme_row.addWidget(self.theme_switch)
-        profile_controls_layout.addLayout(theme_row)
 
         navigation_layout.addWidget(
             self._profile_controls, 0, Qt.AlignmentFlag.AlignVCenter
@@ -324,6 +362,7 @@ class MainWindow(QMainWindow):
         self.controller_emulation_page = ControllerEmulation(
             self.settings, controllers_page, hotkey_page,
             vigem_available=self.vigem_available,
+            theme_switch=self.theme_switch,
         )
         self.controller_emulation_page.notification_requested.connect(
             self._show_status_notification
@@ -376,7 +415,13 @@ class MainWindow(QMainWindow):
             self._on_full_reset_completed
         )
 
-        main_layout.addWidget(self.pages, 1)
+        self.page_content_frame = QFrame()
+        self.page_content_frame.setObjectName("page_content_frame")
+        page_content_layout = QVBoxLayout(self.page_content_frame)
+        page_content_layout.setContentsMargins(0, 0, 0, 0)
+        page_content_layout.setSpacing(0)
+        page_content_layout.addWidget(self.pages, 1)
+        main_layout.addWidget(self.page_content_frame, 1)
 
         self._previous_navigation_index = max(0, self.menu.currentIndex())
         self.menu.currentChanged.connect(self._on_menu_index_changed)
