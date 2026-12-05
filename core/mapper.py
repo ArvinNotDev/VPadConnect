@@ -240,11 +240,20 @@ class Mapper:
             except Exception:
                 pass
 
-        if hasattr(self.emulator, "shutdown"):
-            try:
-                self.emulator.shutdown()
-            except Exception as e:
-                logger.exception("Failed to shut down emulator for %s", self.controller.name)
+        emulator = getattr(self, "emulator", None)
+        if emulator is not None:
+            shutdown = getattr(emulator, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown()
+                except Exception:
+                    logger.exception(
+                        "Failed to shut down emulator for %s", self.controller.name
+                    )
+            # A stopped Mapper can remain registered as a battery-only HID
+            # monitor. It must not retain the old XInput emulator or its
+            # ViGEm target while that monitor continues polling.
+            self.emulator = None
 
     # -------------------------------------------------------------------------
     # HID entry points
@@ -1183,8 +1192,14 @@ class Phone_mapper:
     def shutdown(self) -> None:
         self.release_mouse_buttons()
         self._connected = False
-        if hasattr(self.emulator, "shutdown"):
-            try:
-                self.emulator.shutdown()
-            except Exception as exc:
-                logger.exception("Failed to shut down Web Companion emulator for %s", self.uuid)
+        emulator = self.emulator
+        if emulator is not None:
+            shutdown = getattr(emulator, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown()
+                except Exception:
+                    logger.exception(
+                        "Failed to shut down Web Companion emulator for %s", self.uuid
+                    )
+        self.emulator = None

@@ -30,6 +30,7 @@ class EmulateX360:
                  rumble_callback=None):
         self.device_path = device_path
         self.controller_name = controller_name
+        self._shutdown = False
         self.hotkey = hotkey
         self.hotkey_commander = HotkeyCommander(media_functions, custom_commands)
         self.is_monitoring = False
@@ -79,13 +80,18 @@ class EmulateX360:
 
     @property
     def supports_rumble(self):
-        return self.rumble is not None or self._external_rumble_callback is not None
+        return (
+            not self._shutdown
+            and (self.rumble is not None or self._external_rumble_callback is not None)
+        )
 
     @property
     def vibration_enabled(self):
         return self.supports_rumble and self._vibration_enabled
 
     def set_vibration_enabled(self, enabled):
+        if self._shutdown:
+            return
         self._vibration_enabled = bool(enabled)
         if not self._vibration_enabled:
             if self.rumble is not None:
@@ -95,7 +101,7 @@ class EmulateX360:
 
     def set_xinput_vibration(self, left_motor, right_motor):
         """Forward XInput rumble to the physical device without blocking input."""
-        if not self.vibration_enabled:
+        if self._shutdown or not self.vibration_enabled:
             return
         if self._external_rumble_callback is not None:
             self._external_rumble_callback(bool(left_motor or right_motor))
@@ -104,9 +110,12 @@ class EmulateX360:
 
     def reset_output(self) -> None:
         """Release every virtual control when switching output modes."""
+        virtual = getattr(self, "v_x360", None)
+        if self._shutdown or virtual is None:
+            return
         try:
-            self.v_x360.reset()
-            self.v_x360.update()
+            virtual.reset()
+            virtual.update()
         except Exception as exc:
             print(f"[EmulateX360] Could not reset virtual controller: {exc}")
 
@@ -147,6 +156,9 @@ class EmulateX360:
                rb=False, rt=0, lb=False, lt=0, dpu=False, dpd=False, dpr=False, dpl=False,
                back=False, start=False, l3=False, r3=False):
         
+        if self._shutdown or getattr(self, "v_x360", None) is None:
+            return None
+
         if self.is_monitoring:
             data = controllerMonitor.monitor(
                 a, b, y, x,
@@ -232,34 +244,62 @@ class EmulateX360:
             self.v_x360.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT)
 
     def shutdown(self):
-        if self._external_rumble_callback is not None:
-            try:
-                self._external_rumble_callback(False)
-            except Exception:
-                pass
-        if self.rumble is not None:
-            self.rumble.stop()
+        """Release the ViGEm target immediately and make shutdown idempotent."""
+        if getattr(self, "_shutdown", False):
+            return
+        self._shutdown = True
 
-        try:
-            virtual = getattr(self, "v_x360", None)
-            if virtual is not None:
-                unregister = getattr(virtual, "unregister_notification", None)
-                if unregister is not None:
-                    unregister()
+        callback = getattr(self, "_external_rumble_callback", None)
+        if callback is not None:
+            try:
+                callback(False)
+            except Exception:
+                logger.exception(
+                    "Could not stop external controller rumble for %s",
+                    getattr(self, "controller_name", "controller"),
+                )
+
+        rumble = getattr(self, "rumble", None)
+        if rumble is not None:
+            try:
+                rumble.stop()
+            except Exception:
+                logger.exception(
+                    "Could not stop rumble output for %s",
+                    getattr(self, "controller_name", "controller"),
+                )
+
+        # vgamepad removes/frees the ViGEm target from VX360Gamepad.__del__.
+        # Merely resetting the report leaves the device connected. Drop our
+        # owning reference now, rather than waiting for the Mapper (which may
+        # remain alive as a battery-only monitor) to be garbage-collected.
+        virtual = getattr(self, "v_x360", None)
+        self.v_x360 = None
+        if virtual is not None:
+            try:
                 virtual.reset()
                 virtual.update()
-        except Exception as e:
-            print(f"[EmulateX360] Error on shutdown: {e}")
+            except Exception:
+                logger.exception(
+                    "Could not neutralize virtual controller %s before unplugging",
+                    getattr(self, "controller_name", "controller"),
+                )
+            finally:
+                # The local is intentionally released here. The vgamepad
+                # object's destructor unregisters callbacks and removes/frees
+                # the native ViGEm target synchronously in CPython.
+                del virtual
 
-        # Remove from tracking lists
-        try:
-            with ListOfAllControllers.lock:
-                idx = ListOfAllControllers.controllers_path.index(self.device_path)
-                ListOfAllControllers.controllers_path.pop(idx)
-                if idx < len(ListOfAllControllers.controllers_name):
-                    ListOfAllControllers.controllers_name.pop(idx)
-        except ValueError:
-            pass
-        
+        device_path = getattr(self, "device_path", None)
+        if device_path is not None:
+            try:
+                with ListOfAllControllers.lock:
+                    idx = ListOfAllControllers.controllers_path.index(device_path)
+                    ListOfAllControllers.controllers_path.pop(idx)
+                    if idx < len(ListOfAllControllers.controllers_name):
+                        ListOfAllControllers.controllers_name.pop(idx)
+            except ValueError:
+                pass
+
 class EmulateKeyboard:
     pass

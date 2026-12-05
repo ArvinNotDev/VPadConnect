@@ -2360,6 +2360,19 @@ class ControllerEmulation(QWidget):
             except Exception:
                 logger.exception("Could not stop mapper for %s", path)
 
+            # The emulator has already removed its ViGEm target. Reconcile
+            # both UI registries now instead of waiting for their timers.
+            for page in (self.controllers_page, self.hotkey_page):
+                refresh = getattr(page, "refresh_list", None)
+                if callable(refresh):
+                    try:
+                        refresh()
+                    except Exception:
+                        logger.exception(
+                            "Could not refresh controller registry after stopping %s",
+                            path,
+                        )
+
         if keep_polling:
             if mapper is not None:
                 self._battery_monitors[path] = mapper
