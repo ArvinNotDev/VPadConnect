@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QFrame,
 )
 
