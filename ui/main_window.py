@@ -905,7 +905,7 @@ class MainWindow(QMainWindow):
                 lambda checked=False, target=index: self._show_page_from_tray(target)
             )
             menu.addAction(action)
-            self._tray_nav_actions.append(action)
+            self._tray_nav_actions.append((action, glyph))
 
         menu.addSeparator()
         quit_action = QAction("Quit", menu)
@@ -933,8 +933,8 @@ class MainWindow(QMainWindow):
         )
         self._tray_show_action.setIcon(icon("window-maximize", palette.accent_text))
         self._tray_hide_action.setIcon(icon("window-minimize", palette.muted))
-        for action in getattr(self, "_tray_nav_actions", []):
-            action.setIcon(icon("gamepad" if action.text() == "Controller Emulation" else "keyboard" if action.text() == "Hotkeys" else "chart-line", palette.muted))
+        for action, glyph in getattr(self, "_tray_nav_actions", []):
+            action.setIcon(icon(glyph, palette.muted))
         if hasattr(self, "_tray_quit_action"):
             self._tray_quit_action.setIcon(icon("power-off", palette.danger))
         self._tray_status_action.setText(
