@@ -46,6 +46,8 @@ class ThemeSwitchButton(QWidget):
             return
 
         target = 1.0 if mode == "light" else 0.0
+        if mode == self._mode and self._animation.state() == self._animation.State.Running:
+            return
         self._mode = mode
         self._update_accessibility()
 

@@ -674,6 +674,8 @@ class MainWindow(QMainWindow):
         theme_switch = getattr(self, "_theme_switch", None)
         if theme_switch is not None:
             theme_switch.set_mode(theme_name, animate=True)
+        if self.isVisible():
+            self._apply_native_window_chrome()
 
     def _on_theme_switch_changed(self, theme_name: str) -> None:
         """Persist a theme selected from the compact header control."""
@@ -687,7 +689,6 @@ class MainWindow(QMainWindow):
             combo.setCurrentText(theme_name)
             combo.blockSignals(previous)
         self.theme_manager.apply_theme(theme_name)
-        self._apply_native_window_chrome()
 
     def _toggle_window_maximized(self) -> None:
         color = self._header_icon_color()
