@@ -106,7 +106,7 @@ class HidHideDeviceRow(QFrame):
 
         self.setObjectName("hidhideDeviceRow")
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
+        root.setContentsMargins(10, 8, 22, 8)
         root.setSpacing(10)
 
         text_box = QVBoxLayout()
@@ -1279,8 +1279,7 @@ class ControllerEmulation(QWidget):
         add_btn.clicked.connect(self.open_add_controller_dialog)
         add_btn.setStyleSheet("""
             QPushButton#addControllerAction {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #3f8fe8, stop:0.48 #286fc5, stop:1 #1d559c);
+                background: #286fc5;
                 color: #ffffff;
                 border: 1px solid #70b0ff;
                 border-radius: 12px;
@@ -1290,8 +1289,7 @@ class ControllerEmulation(QWidget):
                 text-align: left;
             }
             QPushButton#addControllerAction:hover {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #55a2f5, stop:0.48 #347fd8, stop:1 #245fae);
+                background: #347dd4;
                 border-color: #9acaff;
             }
             QPushButton#addControllerAction:pressed {
@@ -1313,8 +1311,7 @@ class ControllerEmulation(QWidget):
         self._mobile_button = mobile_btn
         mobile_btn.setStyleSheet("""
             QPushButton#mobileCompanionAction {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #25827f, stop:0.48 #176461, stop:1 #104a49);
+                background: #176461;
                 color: #eaffff;
                 border: 1px solid #50aaa8;
                 border-radius: 12px;
@@ -1324,8 +1321,7 @@ class ControllerEmulation(QWidget):
                 text-align: left;
             }
             QPushButton#mobileCompanionAction:hover {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #36a19b, stop:0.48 #1d7772, stop:1 #145650);
+                background: #20756e;
                 border-color: #7bd0ca;
             }
             QPushButton#mobileCompanionAction:pressed {

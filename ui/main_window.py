@@ -295,7 +295,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(navigation_row)
 
         # Keep the original page mapping; the profile selector remains in the navigation row.
-        self.pages = AnimatedTabWidget(animation_mode="slide_fade", duration=180, distance=18)
+        self.pages = AnimatedTabWidget(animation_mode="crossfade", duration=170, distance=0)
         self.pages.setObjectName("content_stack")
         self.pages.tabBar().hide()
 

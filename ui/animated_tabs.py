@@ -156,9 +156,9 @@ class AnimatedTabWidget(QTabWidget):
         if self._mode in {"slide_fade", "crossfade"}:
             old_effect, new_effect = effects
             self._animate(group, old_effect, b"opacity", 1.0, 0.0,
-                          QEasingCurve.Type.OutCubic)
+                          QEasingCurve.Type.InOutCubic)
             self._animate(group, new_effect, b"opacity", 0.0, 1.0,
-                          QEasingCurve.Type.OutCubic)
+                          QEasingCurve.Type.InOutCubic)
 
         transition = {"group": group, "overlays": (old_overlay, new_overlay)}
         self._transition = transition
