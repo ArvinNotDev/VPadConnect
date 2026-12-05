@@ -426,17 +426,18 @@ class HidHideCard(QFrame):
         self.open_link_button.setIcon(icon("arrow-up-right-from-square", tint))
         self._sync_status_icon(tint)
 
-    def _sync_status_icon(self, tint: str | None = None) -> None:
+    def _sync_status_icon(self, _tint: str | None = None) -> None:
+        palette = desktop_palette()
         state = getattr(self, "_install_status_state", "unknown")
-        glyph = {
-            "enabled": "shield-check",
-            "inactive": "shield",
-            "missing": "shield-x",
-            "warning": "shield-alert",
-        }.get(state, "shield-question")
-        color = tint or desktop_palette().accent_text
+        color = {
+            "enabled": palette.success,
+            "inactive": palette.muted,
+            "missing": palette.danger,
+            "warning": palette.danger,
+        }.get(state, palette.accent_text)
+        # shield-halved is part of the Font Awesome 6 solid set used by ui.icons.
         self.hidhide_icon.setPixmap(
-            icon(glyph, color).pixmap(QSize(19, 19), self.devicePixelRatioF())
+            icon("shield-halved", color).pixmap(QSize(19, 19), self.devicePixelRatioF())
         )
 
     def showEvent(self, event) -> None:
@@ -472,12 +473,11 @@ class HidHideCard(QFrame):
     def _set_install_status(self, source: str, state: str) -> None:
         self._install_status_source = source
         self._install_status_state = state
-        self.install_status.setText(tr(source, self._language))
         self.install_status.setProperty("state", state)
         full_text = tr(source, self._language)
         self.install_status.setText(
             self.install_status.fontMetrics().elidedText(
-                full_text, Qt.TextElideMode.ElideRight, self.install_status.maximumWidth() - 18
+                full_text, Qt.TextElideMode.ElideRight, self.install_status.maximumWidth() - 24
             )
         )
         self.install_status.setToolTip(full_text)
