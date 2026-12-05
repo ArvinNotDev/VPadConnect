@@ -605,7 +605,8 @@ def test_low_battery_notification_uses_twenty_percent_threshold_and_hysteresis(q
         page._on_battery_updated("battery-device", 19, False)
         assert len(notifications) == 2
 
-        page.close()
+        page.deleteLater()
+        _flush_deferred_deletes(qapp)
 
 
 def test_wii_remote_low_battery_is_reported(qapp):
