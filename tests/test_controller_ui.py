@@ -377,6 +377,7 @@ def test_controller_emulation_restores_cached_battery_when_page_is_shown(qapp):
             },
             mappers={},
             _battery_monitors={},
+            _controller_type=lambda _device: "Dualsense",
         )
 
         module.ControllerEmulation._restore_battery_indicators(page)
