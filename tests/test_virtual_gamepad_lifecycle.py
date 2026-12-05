@@ -21,7 +21,11 @@ def _load_isolated_emulator_module():
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     previous = sys.modules.get("vgamepad")
+    previous_keyboard = sys.modules.get("keyboard")
     sys.modules["vgamepad"] = fake_vgamepad
+    # The lifecycle test never emits keyboard input. Stub the optional runtime
+    # dependency so this test remains isolated on minimal CI runners.
+    sys.modules["keyboard"] = types.ModuleType("keyboard")
     try:
         spec.loader.exec_module(module)
     finally:
@@ -29,6 +33,10 @@ def _load_isolated_emulator_module():
             sys.modules.pop("vgamepad", None)
         else:
             sys.modules["vgamepad"] = previous
+        if previous_keyboard is None:
+            sys.modules.pop("keyboard", None)
+        else:
+            sys.modules["keyboard"] = previous_keyboard
     return module
 
 
