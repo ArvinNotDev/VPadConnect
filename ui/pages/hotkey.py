@@ -832,7 +832,7 @@ class HotkeyPage(QWidget):
         self.summary_empty.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
-        summary_empty_layout.addWidget(self.summary_empty)
+        summary_empty_layout.addWidget(self.summary_empty, 4)
         summary_empty_layout.addStretch(1)
         overview_layout.addWidget(summary_empty_container)
 
