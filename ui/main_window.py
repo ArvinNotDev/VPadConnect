@@ -29,7 +29,6 @@ from ui.icons import ICON_SIZE, icon
 from ui.notifications import StatusToast
 from ui.pages.controller_emulation import ControllerEmulation
 from ui.pages.controllers import ControllersPage
-from ui.pages.hidhide import HidHidePage
 from ui.pages.settings import SettingsPage
 from ui.pages.web_remote import WebRemotePage
 from ui.pages.hotkey import HotkeyPage
@@ -55,11 +54,10 @@ class MainWindow(QMainWindow):
     WINDOW_HEIGHT = 760
     MIN_WINDOW_WIDTH = 930
     MIN_WINDOW_HEIGHT = 540
-    NAV_PAGE_INDICES = (0, 1, 2, 3, 4, 5)
+    NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
     IDX_CONTROLLER_EMULATION = 0
-    IDX_HIDHIDE = 1
-    IDX_INPUT_TEST = 2
-    IDX_HOTKEY = 3
+    IDX_INPUT_TEST = 1
+    IDX_HOTKEY = 2
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -266,12 +264,11 @@ class MainWindow(QMainWindow):
         self.menu.setDrawBase(False)
         self.menu.setExpanding(False)
         self.menu.setMovable(False)
-        self.menu.setUsesScrollButtons(True)
+        self.menu.setUsesScrollButtons(False)
         self.menu.setElideMode(Qt.TextElideMode.ElideNone)
         self.menu.setShape(QTabBar.Shape.RoundedNorth)
         for glyph, label in (
             ("gamepad", "Controller Emulation"),
-            ("shield", "HidHide"),
             ("chart-line", "Input Test"),
             ("keyboard", "Hotkeys"),
             ("id-card", "Profiles"),
@@ -281,7 +278,6 @@ class MainWindow(QMainWindow):
         self.menu.setIconSize(ICON_SIZE)
         self._refresh_nav_icons()
         self.menu.setMinimumHeight(44)
-        self.menu.setMinimumWidth(0)
         self.menu.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         navigation_row = QFrame()
@@ -291,10 +287,26 @@ class MainWindow(QMainWindow):
         navigation_layout.setSpacing(12)
         navigation_layout.addWidget(self.menu, 1)
 
+        # Keep profile selection and theme switching together at the top-right.
+        self._profile_controls = QWidget(navigation_row)
+        self._profile_controls.setObjectName("profile_controls")
+        self._profile_controls.setFixedWidth(self._avatar_container.width())
+        profile_controls_layout = QVBoxLayout(self._profile_controls)
+        profile_controls_layout.setContentsMargins(0, 0, 0, 0)
+        profile_controls_layout.setSpacing(5)
+        profile_controls_layout.addWidget(self._avatar_container)
+
+        theme_row = QHBoxLayout()
+        theme_row.setContentsMargins(0, 0, 2, 0)
+        theme_row.addStretch(1)
+        theme_row.addWidget(self.theme_switch)
+        profile_controls_layout.addLayout(theme_row)
+
         navigation_layout.addWidget(
-            self._avatar_container, 0, Qt.AlignmentFlag.AlignVCenter
+            self._profile_controls, 0, Qt.AlignmentFlag.AlignVCenter
         )
         main_layout.addWidget(navigation_row)
+        self._update_minimum_window_width()
 
         # Keep the original page mapping; the profile selector remains in the navigation row.
         self.pages = AnimatedStackedWidget()
@@ -323,12 +335,6 @@ class MainWindow(QMainWindow):
             self._refresh_vigem_status
         )
         self.pages.addWidget(self.controller_emulation_page)
-
-        # Reuse the existing HidHide card and manager on a dedicated feature page.
-        self.hidhide_page = HidHidePage(
-            self.controller_emulation_page.hidhide_card, parent=self.pages
-        )
-        self.pages.addWidget(self.hidhide_page)
 
         # Keep Web Companion as an internal service owned by the main window.
         # Pairing is initiated from Controller Emulation, not a separate page.
@@ -419,23 +425,40 @@ class MainWindow(QMainWindow):
                 8 if compact else 14,
             )
             self._main_layout.setSpacing(6 if compact else 9)
-        self._position_theme_switch()
+        self._update_minimum_window_width()
 
-    def _position_theme_switch(self) -> None:
-        """Keep the floating theme switch in the lower-right corner of the canvas."""
-        switch = getattr(self, "theme_switch", None)
-        central = self.centralWidget()
-        if switch is None or central is None:
+    def _update_minimum_window_width(self) -> None:
+        """Keep the full navigation row visible without horizontal tab scrolling."""
+        menu = getattr(self, "menu", None)
+        profile_controls = getattr(self, "_profile_controls", None)
+        layout = getattr(self, "_main_layout", None)
+        if menu is None or profile_controls is None or layout is None:
             return
-        margin = 8
-        x = max(4, central.width() - switch.width() - margin)
-        y = max(4, central.height() - switch.height() - margin)
-        switch.move(x, y)
-        switch.raise_()
+
+        visible_tab_width = sum(
+            max(0, menu.tabRect(index).width())
+            for index in range(menu.count())
+        )
+        tab_width = max(visible_tab_width, menu.sizeHint().width())
+        profile_width = max(
+            self._avatar_container.width(),
+            profile_controls.sizeHint().width(),
+        )
+        margins = layout.contentsMargins()
+        required_width = (
+            tab_width
+            + profile_width
+            + layout.spacing()
+            + margins.left()
+            + margins.right()
+            + 4
+        )
+        menu.setMinimumWidth(tab_width)
+        self.setMinimumWidth(max(self.MIN_WINDOW_WIDTH, required_width))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._position_theme_switch()
+        self._update_minimum_window_width()
         self._apply_native_window_chrome()
         handle = self.windowHandle()
         if handle is not None:
@@ -572,8 +595,6 @@ class MainWindow(QMainWindow):
                     local_position = central.mapFromGlobal(global_position)
                     if central.rect().contains(local_position):
                         self._cursor_spotlight.set_target(local_position)
-                        if hasattr(self, "theme_switch"):
-                            self.theme_switch.raise_()
                     else:
                         self._cursor_spotlight.hide_spotlight()
             elif event.type() == QEvent.Type.Leave:
@@ -714,7 +735,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_nav_icons(self) -> None:
         colors = desktop_palette()
-        for index, glyph in enumerate(("gamepad", "shield", "chart-line", "keyboard", "id-card", "sliders")):
+        for index, glyph in enumerate(("gamepad", "chart-line", "keyboard", "id-card", "sliders")):
             tint = colors.accent_text if index == self.menu.currentIndex() else colors.muted
             self.menu.setTabIcon(index, icon(glyph, tint))
 
@@ -961,13 +982,16 @@ class MainWindow(QMainWindow):
             language = "eng"
         try:
             apply_translations(self, language)
-            self.hidhide_page.apply_language(language)
+            self.controller_emulation_page.hidhide_card.apply_language(language)
             self.controllers_page.apply_language(language)
             self.hotkey_page.apply_language(language)
             self.profiles_page.apply_language()
             self.theme_switch.set_language(language)
             self._refresh_profile_selector()
             self._sync_caption_controls()
+            self.menu.updateGeometry()
+            self._update_minimum_window_width()
+            QTimer.singleShot(0, self._update_minimum_window_width)
         finally:
             self._applying_language = False
 

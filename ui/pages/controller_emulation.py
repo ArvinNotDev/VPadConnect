@@ -35,7 +35,7 @@ from ui.i18n import tr
 from ui.desktop_palette import desktop_palette
 from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
-from ui.animations import animations_enabled, GlossyActionButton
+from ui.animations import animations_enabled
 from ui.animations import AnimatedDialog
 from ui.icons import ICON_SIZE, SMALL_ICON_SIZE, battery_icon_name, icon
 
@@ -1356,7 +1356,7 @@ class ControllerEmulation(QWidget):
 
         self.hidhide_card = HidHideCard(self)
 
-        add_btn = GlossyActionButton("Add Controller")
+        add_btn = QPushButton("Add Controller")
         add_btn.setObjectName("addControllerAction")
         add_btn.setIcon(icon("plus", "#ffffff"))
         add_btn.setIconSize(ICON_SIZE)
@@ -1386,7 +1386,7 @@ class ControllerEmulation(QWidget):
             }
         """)
 
-        mobile_btn = GlossyActionButton("Remote Companion")
+        mobile_btn = QPushButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
         mobile_btn.setIcon(icon("mobile-screen-button", desktop_palette().accent_text))
         mobile_btn.setIconSize(ICON_SIZE)
@@ -1439,9 +1439,19 @@ class ControllerEmulation(QWidget):
         self.vigem_gate.set_vigem_available(
             is_vigem_installed() if vigem_available is None else vigem_available
         )
-        # HidHide is hosted on its own navigation page; the controller page
-        # retains ownership of its worker, manager and shutdown lifecycle.
-        layout_dashboard.addWidget(self.vigem_gate, 1)
+        # Keep HidHide below the emulation controls in the same resizable page.
+        self.content_splitter = QSplitter(Qt.Orientation.Vertical, self)
+        self.content_splitter.setObjectName("controllerContentSplitter")
+        self.content_splitter.setChildrenCollapsible(False)
+        self.content_splitter.setHandleWidth(7)
+        self.content_splitter.addWidget(self.vigem_gate)
+        self.content_splitter.addWidget(self.hidhide_card)
+        self.content_splitter.setCollapsible(0, False)
+        self.content_splitter.setCollapsible(1, False)
+        self.content_splitter.setStretchFactor(0, 5)
+        self.content_splitter.setStretchFactor(1, 1)
+        self.content_splitter.setSizes([520, 58])
+        layout_dashboard.addWidget(self.content_splitter, 1)
 
     def apply_theme(self, theme_name: str | None = None) -> None:
         self._mobile_button.setIcon(icon("mobile-screen-button", desktop_palette(theme_name).accent_text))

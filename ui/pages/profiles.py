@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -42,6 +42,10 @@ class CircularAvatar(QLabel):
         super().__init__(parent)
         self._image_path = None
         self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setScaledContents(False)
         self.hide()
 
     def set_image(self, path: str | None) -> None:
@@ -49,6 +53,33 @@ class CircularAvatar(QLabel):
         pixmap = profile_thumbnail(path, self.width(), self.devicePixelRatioF())
         self.setPixmap(pixmap)
         self.setVisible(not pixmap.isNull())
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        """Clip the displayed profile photo to a circle, independent of source shape."""
+        pixmap = self.pixmap()
+        if pixmap is None or pixmap.isNull():
+            return
+
+        diameter = min(self.width(), self.height())
+        left = (self.width() - diameter) / 2
+        top = (self.height() - diameter) / 2
+        bounds = QRectF(left + 0.5, top + 0.5, diameter - 1, diameter - 1)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        clip = QPainterPath()
+        clip.addEllipse(bounds)
+        painter.setClipPath(clip)
+        painter.drawPixmap(bounds, pixmap, QRectF(pixmap.rect()))
+
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor(desktop_palette().control_border), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(bounds)
+        painter.end()
 
 
 class ProfilesPage(QWidget):

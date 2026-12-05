@@ -524,7 +524,12 @@ class ButtonHoverAnimations(QObject):
             return
         if object_name in {
             "window_minimize", "window_maximize", "window_close",
+            "addControllerAction", "mobileCompanionAction",
         }:
+            record = self._active.pop(button, None)
+            if record is not None:
+                self._stop_group(record)
+                self._remove_effect(button, record["effect"])
             return
 
         record = self._active.get(button)
