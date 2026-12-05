@@ -1103,7 +1103,7 @@ class _CaptionButton(QPushButton):
         high_contrast = self.glyph == "close" and (self.underMouse() or self.isDown())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.2))
+        painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.35))
         painter.translate(self.width() / 2, self.height() / 2)
         if self.glyph == "minimize":
             painter.drawLine(QPointF(-6, 2), QPointF(6, 2))
@@ -1114,7 +1114,7 @@ class _CaptionButton(QPushButton):
             painter.drawPolyline(QPolygonF([QPointF(-2.5, -3), QPointF(-2.5, -5.5),
                                              QPointF(5.5, -5.5), QPointF(5.5, 2.5), QPointF(3, 2.5)]))
         else:
-            painter.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5))
-            painter.drawLine(QPointF(4.5, -4.5), QPointF(-4.5, 4.5))
+            painter.drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5))
+            painter.drawLine(QPointF(5.5, -5.5), QPointF(-5.5, 5.5))
         painter.end()
 

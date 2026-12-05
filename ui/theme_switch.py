@@ -27,7 +27,7 @@ class ThemeSwitch(QToolButton):
         self._motion.setDuration(320)
         self._motion.setStartValue(0.0)
         self._motion.setEndValue(1.0)
-        self._motion.setEasingCurve(QEasingCurve.Type.OutBack)
+        self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._motion.valueChanged.connect(lambda _value: self.update())
         self.set_language(language)
 
