@@ -240,13 +240,6 @@ class Mapper:
             except Exception:
                 pass
 
-        clear_battery = getattr(self.controllers_page, "clear_battery", None)
-        if clear_battery is not None:
-            try:
-                clear_battery(self.controller.device_path)
-            except Exception:
-                pass
-
         if hasattr(self.emulator, "shutdown"):
             try:
                 self.emulator.shutdown()
@@ -259,6 +252,12 @@ class Mapper:
 
     def handle_hid_data(self, data: bytes) -> None:
         """Dispatch raw HID report to the appropriate handler."""
+        if self.wiimote_parser is None:
+            self._handle_battery_report(data)
+        elif not self._connected or self.emulator is None:
+            self._handle_wiimote_battery_report(data)
+            return
+
         if not self._connected or self.emulator is None:
             return
 
@@ -304,6 +303,50 @@ class Mapper:
             self._handle_x360_input(data)
         else:
             self._handle_keyboard_input(data)
+
+    def _handle_wiimote_battery_report(self, data: bytes) -> None:
+        """Keep Wii Remote status/battery polling active while XInput is paused."""
+        parser = self.wiimote_parser
+        if parser is None:
+            return
+        state, commands = parser.handle_report(data)
+        for packet in commands:
+            try:
+                self.controller.queue_output_report(packet)
+            except Exception:
+                logger.debug("Could not queue Wii Remote status response", exc_info=True)
+        if state.battery_percent is not None:
+            self._publish_battery(state.battery_percent, False)
+
+    def _handle_battery_report(self, data: bytes) -> None:
+        """Decode battery telemetry independently from virtual controller output."""
+        report = list(data)
+        if len(report) < 10:
+            return
+        battery_cfg = self.controller_config.get("battery_status", {})
+        percent_cfg = battery_cfg.get("percent", {})
+        if percent_cfg.get("byte") is None:
+            return
+        battery_index = self._battery_report_index(
+            percent_cfg.get("byte"), report=report
+        )
+        battery_available = (
+            self.controller_type != "Dualshock4"
+            or battery_index is None
+            or battery_index < len(report)
+        )
+        if not battery_available or battery_index is None:
+            return
+
+        raw_battery = self._read_byte_safe(report, battery_index)
+        percent, charging = self._interpret_battery(raw_battery)
+        if percent is None:
+            return
+        self._publish_battery(percent, charging)
+        state = (int(percent), bool(charging))
+        if state != self._battery_state:
+            self._battery_state = state
+            self._apply_lightbar()
 
     def _handle_wiimote_input(self, data: bytes) -> None:
         """Decode Wii Remote reports and feed the established XInput mapper."""
@@ -683,28 +726,6 @@ class Mapper:
         raw_rjy = self._read_byte_safe(report, self._input_report_index(axes_cfg.get("right_stick_y", {}).get("byte"), report))
         raw_lt = self._read_byte_safe(report, self._input_report_index(axes_cfg.get("left_trigger", {}).get("byte"), report))
         raw_rt = self._read_byte_safe(report, self._input_report_index(axes_cfg.get("right_trigger", {}).get("byte"), report))
-        battery_percent = None
-        is_charging = False
-        battery_percent_cfg = battery_cfg.get("percent", {})
-        if battery_percent_cfg.get("byte") is not None:
-            battery_index = self._battery_report_index(battery_percent_cfg.get("byte"), report=report)
-            # The 10-byte DS4 Bluetooth minimal report has no battery field.
-            battery_available = (
-                self.controller_type != "Dualshock4"
-                or battery_index is None
-                or battery_index < len(report)
-            )
-            if battery_available and battery_index is not None:
-                raw_battery = self._read_byte_safe(report, battery_index)
-                battery_percent, is_charging = self._interpret_battery(raw_battery)
-                if battery_percent is not None:
-                    self._publish_battery(battery_percent, is_charging)
-                    state = (int(battery_percent), bool(is_charging))
-                    if state != self._battery_state:
-                        self._battery_state = state
-                        self._apply_lightbar()
-
-
         left_deadzone, right_deadzone = self.settings.get_deadzones()
         axis_layout = dict(self.controller_layout.get("axes", {}))
         try:

@@ -186,6 +186,7 @@ def test_new_controller_mapping_starts_emulation_immediately(qapp):
         widget = page.emu_list.itemWidget(item)
         assert widget.is_running()
         assert widget.btn_emulate.text() == "Stop"
+        assert not widget.device_icon.pixmap().isNull()
         assert calls == [("DualSense", "Emulate Xbox", True)]
 
         widget.btn_emulate.click()
@@ -237,3 +238,117 @@ def test_add_controller_succeeds_with_remote_companion_row_present(qapp):
 
         page.emu_list.deleteLater()
         _flush_deferred_deletes(qapp)
+
+
+
+def test_mapper_publishes_battery_while_virtual_emulation_is_stopped():
+    from types import SimpleNamespace
+
+    from core.mapper import Mapper
+
+    class _Signal:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, *args):
+            self.events.append(args)
+
+    mapper = Mapper.__new__(Mapper)
+    mapper.wiimote_parser = None
+    mapper._connected = False
+    mapper.emulator = None
+    mapper.controller_type = "Generic"
+    mapper.controller = SimpleNamespace(
+        device_path="idle-hid-device",
+        transport="USB",
+    )
+    mapper.controller_config = {
+        "battery_status": {"percent": {"byte": 5}}
+    }
+    mapper._last_battery = None
+    mapper._battery_state = None
+    mapper.lightbar_output = None
+    mapper.controllers_page = SimpleNamespace(battery_updated=_Signal())
+    mapper._battery_report_index = lambda configured, report=None: configured
+
+    report = bytes([0, 0, 0, 0, 0, 0x22, 0, 0, 0, 0])
+    mapper.handle_hid_data(report)
+
+    assert mapper.controllers_page.battery_updated.events == [
+        ("idle-hid-device", 20, True)
+    ]
+
+
+def test_mapper_publishes_wii_remote_battery_while_emulation_is_stopped():
+    from types import SimpleNamespace
+
+    from core.mapper import Mapper
+
+    class _Signal:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, *args):
+            self.events.append(args)
+
+    class _Parser:
+        def handle_report(self, _data):
+            return SimpleNamespace(battery_percent=72), []
+
+    mapper = Mapper.__new__(Mapper)
+    mapper.wiimote_parser = _Parser()
+    mapper._connected = False
+    mapper.emulator = None
+    mapper.controller = SimpleNamespace(
+        device_path="idle-wiimote",
+        queue_output_report=lambda _packet: None,
+    )
+    mapper._last_battery = None
+    mapper.controllers_page = SimpleNamespace(battery_updated=_Signal())
+
+    mapper.handle_hid_data(b"status")
+
+    assert mapper.controllers_page.battery_updated.events == [
+        ("idle-wiimote", 72, False)
+    ]
+
+
+def test_remote_companion_row_uses_a_handheld_icon_for_ps_vita(qapp):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        vita = module.RemoteDeviceRow({
+            "session_id": "vita-session",
+            "name": "PlayStation Vita",
+            "platform": "PlayStation Vita",
+        })
+        phone = module.RemoteDeviceRow({
+            "session_id": "phone-session",
+            "name": "Android phone",
+            "platform": "Android",
+        })
+
+        assert vita._is_vita is True
+        assert phone._is_vita is False
+        assert not vita.device_icon.pixmap().isNull()
+        assert not phone.device_icon.pixmap().isNull()
+
+        vita.deleteLater()
+        phone.deleteLater()
+        _flush_deferred_deletes(qapp)
+
+
+def test_custom_hotkey_commands_hide_console_windows(monkeypatch):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("core.utils.hotkey_commander")
+        completed = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch.object(module.subprocess, "run", return_value=completed) as run:
+            commander = module.HotkeyCommander(
+                media_functions={},
+                custom_commands={"diagnostic": "echo ready"},
+            )
+            ok, _message = commander.do("diagnostic", is_custom_command=True)
+
+        assert ok is True
+        assert run.call_args.kwargs["creationflags"] == getattr(
+            module.subprocess, "CREATE_NO_WINDOW", 0
+        )

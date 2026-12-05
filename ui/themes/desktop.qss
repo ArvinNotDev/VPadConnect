@@ -169,6 +169,42 @@ QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox {
     selection-color: @text@; selection-background-color: @selected@;
 }
 QLineEdit, QAbstractSpinBox, QComboBox { min-height: 23px; }
+QAbstractSpinBox { padding-right: 43px; }
+QAbstractSpinBox[customStepper="true"] { padding-right: 8px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button,
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    subcontrol-origin: border; width: 20px; border: none;
+    border-left: 1px solid @border@; background: @surface@;
+}
+QAbstractSpinBox::up-button, QSpinBox::up-button, QDoubleSpinBox::up-button {
+    subcontrol-position: top right; border-bottom: 1px solid @border@;
+    border-top-right-radius: 6px;
+}
+QAbstractSpinBox::down-button, QSpinBox::down-button, QDoubleSpinBox::down-button {
+    subcontrol-position: bottom right; border-bottom-right-radius: 6px;
+}
+QAbstractSpinBox::up-arrow, QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
+    image: url("@spin_plus@"); width: 10px; height: 10px;
+}
+QAbstractSpinBox::down-arrow, QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+    image: url("@spin_minus@"); width: 10px; height: 10px;
+}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover,
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+    background: @hover@;
+}
+QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed,
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
+QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {
+    background: @selected@;
+}
+QAbstractSpinBox::up-button:disabled, QAbstractSpinBox::down-button:disabled,
+QSpinBox::up-button:disabled, QSpinBox::down-button:disabled,
+QDoubleSpinBox::up-button:disabled, QDoubleSpinBox::down-button:disabled {
+    background: @inset@;
+}
 QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QAbstractSpinBox:hover, QComboBox:hover { border-color: @scroll@; }
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: @focus@; }
 QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {
@@ -416,3 +452,19 @@ QPushButton#hotkeyClearActionButton:disabled {
     color: @disabled@; background: @inset@; border-color: @border@;
 }
 QDialog#addControllerDialog QListWidget::item { min-height: 25px; }
+
+
+/* Shared custom plus/minus buttons used by numeric settings steppers. */
+QPushButton#settings_stepper_button {
+    color: @accent_text@; background: @surface@; border: 1px solid @control_border@;
+    border-radius: 9px; min-width: 0; min-height: 0; padding: 0;
+}
+QPushButton#settings_stepper_button:hover {
+    color: @accent_text@; background: @selected@; border-color: @focus@;
+}
+QPushButton#settings_stepper_button:pressed {
+    background: @pressed@; border-color: @focus@;
+}
+QPushButton#settings_stepper_button:disabled {
+    color: @disabled@; background: @inset@; border-color: @border@;
+}

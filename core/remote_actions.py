@@ -309,7 +309,11 @@ def _power_action(command: str) -> None:
     args = {"logoff": ["/l"], "restart": ["/r", "/t", "0"], "shutdown": ["/s", "/t", "0"]}
     if command not in args:
         raise ValueError("Unsupported power action")
-    subprocess.Popen(["shutdown.exe", *args[command]], shell=False)
+    subprocess.Popen(
+        ["shutdown.exe", *args[command]],
+        shell=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
 
 def _pc_status(permissions: dict[str, bool]) -> dict[str, Any]:

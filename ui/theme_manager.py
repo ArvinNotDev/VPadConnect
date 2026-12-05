@@ -40,6 +40,8 @@ class ThemeManager:
                     **asdict(colors),
                     arrow=(self.base_path / f"arrow-{theme_name}.svg").resolve().as_posix(),
                     checkbox_check=(self.base_path / "checkmark.svg").resolve().as_posix(),
+                    spin_plus=(self.base_path / "stepper-plus.svg").resolve().as_posix(),
+                    spin_minus=(self.base_path / "stepper-minus.svg").resolve().as_posix(),
                 ) if base else self._read(self.base_path / f"{theme_name}.qss")
             )
             if density == "compact":

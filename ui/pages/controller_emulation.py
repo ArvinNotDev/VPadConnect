@@ -1079,6 +1079,11 @@ class EmuListItemWidget(QWidget):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
 
+        self.device_icon = QLabel()
+        self.device_icon.setFixedSize(QSize(26, 26))
+        self.device_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.device_icon)
+
         self.lbl_text = QLabel(f"{hid} → {emu}")
         self.lbl_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         layout.addWidget(self.lbl_text)
@@ -1176,7 +1181,16 @@ class EmuListItemWidget(QWidget):
             }}
         """)
         self.lbl_battery.setStyleSheet(f"color: {muted};")
+        self._update_device_icon()
         self._update_status_style(self._running)
+
+    def _update_device_icon(self) -> None:
+        device_name = (
+            self.hid or (self.device or {}).get("product_string") or ""
+        ).lower()
+        glyph = "gamepad"
+        tint = "#8bdcff" if getattr(self, "_theme", "dark") != "light" else "#246fae"
+        self.device_icon.setPixmap(icon(glyph, tint).pixmap(QSize(26, 26)))
 
     def _update_status_style(self, running: bool):
         if running:
@@ -1203,6 +1217,7 @@ class EmuListItemWidget(QWidget):
         self.btn_lightbar.setVisible(supported)
         self.btn_touchpad.setVisible(supported)
         self.btn_wiimote.setVisible(bool(device and is_wiimote_device(device)))
+        self._update_device_icon()
 
     def set_battery(self, percent: int | None, charging: bool = False):
         if percent is None:
@@ -1265,9 +1280,22 @@ class RemoteDeviceRow(QWidget):
         name_row = QHBoxLayout()
         name_row.setSpacing(7)
         self.device_icon = QLabel()
-        self.device_icon.setFixedSize(SMALL_ICON_SIZE)
+        self.device_icon.setFixedSize(QSize(24, 24))
+        identity_text = " ".join(
+            str(value)
+            for value in (
+                session.get("name", ""),
+                session.get("platform", ""),
+                session.get("device_type", ""),
+                *(session.get("capabilities") or []),
+            )
+        ).lower()
+        self._is_vita = "vita" in identity_text
         self.device_icon.setPixmap(
-            icon("mobile-screen-button", "#a9cfff").pixmap(SMALL_ICON_SIZE)
+            icon(
+                "gamepad" if self._is_vita else "mobile-screen-button",
+                "#8bdcff",
+            ).pixmap(QSize(24, 24))
         )
         name_row.addWidget(self.device_icon)
         self.name_label = QLabel(str(session.get("name") or "Mobile Device"))
@@ -1392,6 +1420,7 @@ class ControllerEmulation(QWidget):
         hid.hid_manager = HIDManager(settings.get_poll_interval_ms() / 1000.0)
         self.hotkey_page = hotkey_page
         self.mappers: dict = {}
+        self._battery_monitors: dict[object, Mapper] = {}
         self._mapping_records: dict[int, dict] = {}
         self._path_records: dict[object, int] = {}
         self._lightbar_outputs: dict[object, DualSenseLightbar] = {}
@@ -1403,6 +1432,10 @@ class ControllerEmulation(QWidget):
         self._reconnect_timer.setInterval(1000)
         self._reconnect_timer.timeout.connect(self._try_reconnect)
         self._reconnect_timer_active = False
+        self._mapping_state_timer = QTimer(self)
+        self._mapping_state_timer.setInterval(750)
+        self._mapping_state_timer.timeout.connect(self._sync_mapping_states)
+        self._mapping_state_timer.start()
         self.controllers_page.battery_updated.connect(self._on_battery_updated)
         hid.hid_manager.device_error.connect(self._on_device_error)
         gamepad_content = QWidget(self)
@@ -2167,6 +2200,8 @@ class ControllerEmulation(QWidget):
             return False
 
         reconnecting = bool(record and record.get("waiting"))
+        previous_monitor = self._battery_monitors.get(path)
+        worker_was_running = path in getattr(hid.hid_manager, "_workers", {})
 
         try:
             controller = hid.hid_manager.start_polling(
@@ -2190,10 +2225,13 @@ class ControllerEmulation(QWidget):
             )
         except Exception as exc:
             logger.exception("Failed to start controller mapping")
-            try:
-                hid.hid_manager.stop_polling(path)
-            except Exception:
-                pass
+            if previous_monitor is None or not worker_was_running:
+                try:
+                    hid.hid_manager.stop_polling(path)
+                except Exception:
+                    pass
+            if not worker_was_running:
+                self._battery_monitors.pop(path, None)
             return False
 
         key = id(item)
@@ -2205,12 +2243,15 @@ class ControllerEmulation(QWidget):
             "last_device": device,
             "path": path,
             "waiting": False,
+            "emulating": True,
             "battery_state": None,
             "low_battery_notified": False,
         }
+        should_emulate = bool(record.get("emulating", True))
         record["last_device"] = device
         record["path"] = path
         record["waiting"] = False
+        record["emulating"] = should_emulate
         record["battery_state"] = None
         record["low_battery_notified"] = False
         self._mapping_records[key] = record
@@ -2225,8 +2266,18 @@ class ControllerEmulation(QWidget):
         wtuple = getattr(hid.hid_manager, "_workers", {}).get(path)
         if wtuple:
             _, worker, _ = wtuple
+            if previous_monitor is not None and not worker_was_running:
+                self._battery_monitors.pop(path, None)
+                previous_monitor = None
             try:
+                if previous_monitor is not None:
+                    try:
+                        worker.data_received.disconnect(previous_monitor.handle_hid_data)
+                    except (RuntimeError, TypeError):
+                        pass
                 worker.data_received.connect(mapper.handle_hid_data)
+                if previous_monitor is not None:
+                    self._battery_monitors.pop(path, None)
                 if mapper.gyro_steering is not None:
                     worker.sensor_calibration.connect(mapper.set_gyro_factory_calibration)
                     calibration = getattr(controller, "sensor_calibration", None)
@@ -2236,8 +2287,10 @@ class ControllerEmulation(QWidget):
                 logger.warning("HID worker for %s was deleted before connecting signals", path)
 
         mapper.start()
+        if not should_emulate:
+            self._stop_mapping(path, keep_polling=True)
+        widget.set_running(should_emulate)
         widget.set_connection_state(True)
-        widget.set_battery(None)
         if reconnecting:
             self.notification_requested.emit(
                 "Controller reconnected",
@@ -2246,18 +2299,39 @@ class ControllerEmulation(QWidget):
             )
         return True
 
-    def _stop_mapping(self, path: str) -> None:
+    def _stop_mapping(self, path: str, *, keep_polling: bool = False) -> None:
+        """Stop virtual output, optionally retaining HID polling for battery telemetry."""
         mapper = self.mappers.pop(path, None)
-        self._path_records.pop(path, None)
         if mapper is not None:
             try:
                 mapper.stop()
             except Exception:
+                logger.exception("Could not stop mapper for %s", path)
+
+        if keep_polling:
+            if mapper is not None:
+                self._battery_monitors[path] = mapper
+            return
+
+        self._path_records.pop(path, None)
+        monitor = self._battery_monitors.pop(path, None)
+        worker_tuple = getattr(hid.hid_manager, "_workers", {}).get(path)
+        if monitor is not None and worker_tuple is not None:
+            try:
+                worker_tuple[1].data_received.disconnect(monitor.handle_hid_data)
+            except (RuntimeError, TypeError):
                 pass
         try:
             hid.hid_manager.stop_polling(path)
         except Exception:
-            pass
+            logger.exception("Could not stop HID polling for %s", path)
+
+        clear_battery = getattr(self.controllers_page, "clear_battery", None)
+        if callable(clear_battery):
+            try:
+                clear_battery(path)
+            except Exception:
+                logger.debug("Could not clear battery state for %s", path, exc_info=True)
 
     def _on_emulate_requested(self, hid_choice: str, emu: str, widget: EmuListItemWidget):
         item = self._find_item_by_widget(widget)
@@ -2281,24 +2355,62 @@ class ControllerEmulation(QWidget):
         key = id(item)
 
         if running:
-            if key in self._mapping_records and self._mapping_records[key].get("waiting"):
+            record = self._mapping_records.get(key)
+            if record is not None and record.get("waiting"):
+                record["emulating"] = True
                 self._ensure_reconnect_timer()
                 return
+            if record is not None:
+                record["emulating"] = True
             if path in self.mappers:
+                # The mapper registry is authoritative. Repair stale button text
+                # instead of allowing a duplicate start/stop request.
+                widget.set_running(True)
+                widget.set_connection_state(True)
                 return
-            if self._start_mapping(item, widget, device):
+            if self._start_mapping(item, widget, device, record=record):
+                widget.set_running(True)
+                widget.set_connection_state(True)
                 self._ensure_reconnect_timer()
             else:
                 widget.set_running(False)
 
         else:
-            record = self._mapping_records.pop(key, None)
+            record = self._mapping_records.get(key)
             actual_path = record.get("path") if record else path
-            if actual_path:
-                self._stop_mapping(actual_path)
-            widget.set_battery(None)
-            widget.set_connection_state(True)
+            if record is not None and actual_path and not record.get("waiting"):
+                # Keep the physical HID reader alive. The stopped Mapper now
+                # decodes only battery reports until emulation is started again.
+                self._stop_mapping(actual_path, keep_polling=True)
+                record["emulating"] = False
+                record["battery_state"] = None
+                widget.set_running(False)
+                widget.set_connection_state(True)
+            else:
+                self._mapping_records.pop(key, None)
+                if actual_path:
+                    self._stop_mapping(actual_path)
+                widget.set_running(False)
+                widget.set_connection_state(False)
             self._maybe_stop_reconnect_timer()
+
+    def _sync_mapping_states(self) -> None:
+        """Keep each row synchronized with the actual mapper and HID worker state."""
+        workers = getattr(hid.hid_manager, "_workers", {})
+        for record in list(self._mapping_records.values()):
+            widget = record.get("widget")
+            if widget is None:
+                continue
+            if record.get("waiting"):
+                widget.set_running(bool(record.get("emulating", True)))
+                widget.set_connection_state(False)
+                continue
+
+            path = record.get("path")
+            active_mapper = bool(path and path in self.mappers)
+            connected_reader = bool(path and path in workers)
+            widget.set_running(active_mapper)
+            widget.set_connection_state(connected_reader)
 
     def _on_battery_updated(self, path, percent: int, charging: bool) -> None:
         key = self._path_records.get(path)
@@ -2354,7 +2466,12 @@ class ControllerEmulation(QWidget):
 
         # Mark the transition first so duplicate worker errors cannot enqueue
         # multiple disconnect notifications while cleanup is in progress.
-        record["waiting"] = True
+        should_reconnect = self._auto_reconnect_enabled()
+        should_emulate = bool(
+            record.get("emulating", record["widget"].is_running())
+        )
+        record["waiting"] = should_reconnect
+        record["emulating"] = should_emulate
         record["battery_state"] = None
         record["low_battery_notified"] = False
         logger.warning("Controller device lost at %s: %s", path, message)
@@ -2366,9 +2483,10 @@ class ControllerEmulation(QWidget):
         self._stop_mapping(path)
         self._stop_lightbar_output(path)
         record["path"] = None
+        record["widget"].set_running(bool(record.get("emulating")))
         record["widget"].set_connection_state(False)
         record["widget"].set_battery(None)
-        if self._auto_reconnect_enabled():
+        if should_reconnect:
             self._ensure_reconnect_timer()
 
     @staticmethod
@@ -2405,7 +2523,7 @@ class ControllerEmulation(QWidget):
     def _try_reconnect(self) -> None:
         waiting = [
             record for record in self._mapping_records.values()
-            if record.get("waiting") and record["widget"].is_running()
+            if record.get("waiting")
         ]
         if not waiting:
             self._maybe_stop_reconnect_timer()
@@ -2461,8 +2579,12 @@ class ControllerEmulation(QWidget):
         self._maybe_stop_reconnect_timer()
 
     def shutdown(self) -> None:
+        self._mapping_state_timer.stop()
         for path in list(self.mappers):
             self._stop_mapping(path)
+        for path in list(self._battery_monitors):
+            self._stop_mapping(path)
+        self._battery_monitors.clear()
         for path in list(self._lightbar_outputs):
             self._stop_lightbar_output(path)
         self._mapping_records.clear()

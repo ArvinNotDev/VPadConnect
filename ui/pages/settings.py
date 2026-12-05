@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer, Signal, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from ui.i18n import LANGUAGE_NAMES, tr
 from ui.animations import AnimatedStackedWidget, AnimatedTabBar
+from ui.desktop_palette import desktop_palette
 from ui.icons import SMALL_ICON_SIZE, icon
 from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 from core.dev_logging import configure_developer_logging, resolve_log_path, clear_log_file as clear_developer_log_file
@@ -55,6 +56,7 @@ class _WheelSafeSlider(QSlider):
 def _numeric_stepper(control: QAbstractSpinBox) -> QHBoxLayout:
     """Build a compact custom decrement/increment control for a numeric setting."""
     control.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+    control.setProperty("customStepper", True)
     control.setFixedWidth(112)
     control.setFixedHeight(36)
 
@@ -69,7 +71,8 @@ def _numeric_stepper(control: QAbstractSpinBox) -> QHBoxLayout:
     ):
         button = QPushButton()
         button.setObjectName("settings_stepper_button")
-        button.setIcon(icon(glyph))
+        button.setProperty("stepGlyph", glyph)
+        button.setIcon(icon(glyph, desktop_palette().accent_text))
         button.setIconSize(SMALL_ICON_SIZE)
         button.setFixedSize(32, 32)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -877,13 +880,14 @@ class SettingsPage(QWidget):
             app.property("vpadTheme") if app is not None else "dark"
         )
         light = theme == "light"
-        muted = "#64758b" if light else "#91a2bc"
-        border = "#d1dbe9" if light else "#344762"
-        stepper_bg = "rgba(63, 112, 176, 14%)" if light else "rgba(79, 120, 180, 22%)"
-        stepper_text = "#31577f" if light else "#dceaff"
-        stepper_border = "rgba(77, 125, 185, 45%)" if light else "rgba(133, 193, 255, 34%)"
-        stepper_hover = "rgba(65, 129, 203, 23%)" if light else "rgba(79, 145, 220, 42%)"
-        stepper_pressed = "rgba(55, 110, 185, 32%)" if light else "rgba(55, 110, 185, 55%)"
+        palette = desktop_palette(theme)
+        muted = palette.muted
+        border = palette.border
+        stepper_bg = palette.surface
+        stepper_text = palette.accent_text
+        stepper_border = palette.control_border
+        stepper_hover = palette.selected
+        stepper_pressed = palette.pressed
         self.setStyleSheet(f"""
             QWidget#settingsPage {{ background:transparent; }}
             QTabBar#settings_navigation {{ background:transparent; border:none; }}
@@ -928,6 +932,9 @@ class SettingsPage(QWidget):
             f"font-size:12px; color:{muted};"
         )
         self.lbl_autosave_status.setStyleSheet(f"color:{muted};")
+        for stepper_button in self.findChildren(QPushButton, "settings_stepper_button"):
+            glyph = str(stepper_button.property("stepGlyph") or "plus")
+            stepper_button.setIcon(icon(glyph, palette.accent_text))
         if hasattr(self, "_settings_separator"):
             self._settings_separator.setStyleSheet(
                 f"QFrame {{ color:{border}; margin:4px 0; }}"
