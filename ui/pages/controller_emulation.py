@@ -1048,6 +1048,7 @@ class EmuListItemWidget(QWidget):
         self.device = device
 
         self.setObjectName("physicalControllerRow")
+        self.setMinimumHeight(62)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet("""
             QWidget#physicalControllerRow {
@@ -1075,7 +1076,7 @@ class EmuListItemWidget(QWidget):
             }
         """)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
 
         self.lbl_text = QLabel(f"{hid} → {emu}")
@@ -1256,7 +1257,7 @@ class RemoteDeviceRow(QWidget):
         self.session_id = str(session.get("session_id") or "")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(10)
 
         identity = QVBoxLayout()
@@ -1308,6 +1309,7 @@ class RemoteDeviceRow(QWidget):
         layout.addWidget(self.delete_button)
 
         self.setObjectName("remoteDeviceRow")
+        self.setMinimumHeight(62)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.apply_theme()
 

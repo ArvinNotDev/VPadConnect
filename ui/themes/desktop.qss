@@ -281,10 +281,10 @@ QPushButton#profileMenuManage:hover {
 }
 QMenu#tray_context_menu {
     color: @text@; background: @chrome@; border: 1px solid @border@;
-    border-radius: 12px; padding: 6px; min-width: 210px;
+    border-radius: 12px; padding: 5px; min-width: 176px;
 }
 QMenu#tray_context_menu::item {
-    padding: 7px 24px 7px 10px; margin: 1px 2px; border-radius: 8px;
+    padding: 6px 16px 6px 8px; margin: 1px 2px; border-radius: 8px;
 }
 QMenu#tray_context_menu::item:selected { color: @text@; background: @hover@; }
 QMenu#tray_context_menu::item:disabled { color: @muted@; background: transparent; }
@@ -358,5 +358,13 @@ QLabel#hotkeyEmptyState {
     border-radius: 10px; padding: 22px 18px;
 }
 QListWidget#hotkeyControllerList { min-height: 180px; }
+QListWidget#hotkeyControllerList::item {
+    border: 1px solid @border@; background: transparent;
+}
+QListWidget#hotkeyControllerList::item:focus,
+QListWidget#hotkeyControllerList::item:selected {
+    border-color: @border@; background: transparent; color: @text@;
+}
+QListWidget#hotkeyControllerList::item:hover { background: @hover@; }
 QPushButton#hotkeyConfigureButton { min-width: 150px; }
 QDialog#addControllerDialog QListWidget::item { min-height: 25px; }

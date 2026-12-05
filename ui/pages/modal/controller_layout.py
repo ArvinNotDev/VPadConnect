@@ -27,6 +27,13 @@ from core.input_layout import (
 from ui.i18n import tr
 
 
+class _ScrollOnlyComboBox(QComboBox):
+    """Let the parent scroll area handle wheel input instead of changing the selection."""
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
 _SOURCE_LABELS = {
     "cross": "Cross / A",
     "circle": "Circle / B",
@@ -227,7 +234,7 @@ class ControllerLayoutDialog(QDialog):
             source_label.setMinimumWidth(130)
             grid.addWidget(source_label, row_index, 0)
 
-            output_combo = QComboBox()
+            output_combo = _ScrollOnlyComboBox()
             for label, target in _OUTPUT_OPTIONS:
                 output_combo.addItem(tr(label, language), target)
             selected_output = output_combo.findData(config["target"])
@@ -241,7 +248,7 @@ class ControllerLayoutDialog(QDialog):
             key_edit.setEnabled(config["target"] == "keyboard")
             grid.addWidget(key_edit, row_index, 2)
 
-            polarity_combo = QComboBox()
+            polarity_combo = _ScrollOnlyComboBox()
             polarity_combo.addItem(
                 tr("Normally Open (1 = pressed)", language), "open"
             )

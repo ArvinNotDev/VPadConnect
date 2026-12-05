@@ -880,7 +880,7 @@ class MainWindow(QMainWindow):
         self._tray_status_action.setIcon(icon("circle-info", desktop_palette().muted))
         self._tray_status_action.setEnabled(False)
         menu.addAction(self._tray_status_action)
-        menu.addSeparator()
+        self._tray_status_separator = menu.addSeparator()
 
         self._tray_show_action = QAction("Show window", menu)
         self._tray_show_action.setIcon(icon("window-maximize", desktop_palette().accent_text))
@@ -893,7 +893,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         self._tray_nav_actions = []
         for label, index, glyph in (
-            ("Controller Emulation", self.IDX_CONTROLLER_EMULATION, "gamepad"),
+            ("Controllers", self.IDX_CONTROLLER_EMULATION, "gamepad"),
             ("Hotkeys", self.IDX_HOTKEY, "keyboard"),
             ("Input Test", self.IDX_INPUT_TEST, "chart-line"),
         ):
@@ -919,30 +919,39 @@ class MainWindow(QMainWindow):
         if self.tray_icon is None:
             return
         web_server = getattr(getattr(self, "web_remote_page", None), "web_server", None)
-        web_running = bool(web_server and web_server.running)
-        web_count = int(web_server.client_count) if web_server else 0
-        mapped_count = len(getattr(self.controller_emulation_page, "mappers", {}))
-        palette = desktop_palette()
-        self._tray_status_action.setIcon(
-            icon(
-                "circle-check" if web_running else "circle-pause",
-                palette.success if web_running else palette.muted,
-            )
+        web_count = max(0, int(web_server.client_count)) if web_server else 0
+        controller_count = len(
+            getattr(self.controller_emulation_page, "mappers", {})
         )
+        palette = desktop_palette()
+        self._tray_status_action.setIcon(icon("gamepad", palette.muted))
         self._tray_show_action.setIcon(icon("window-maximize", palette.accent_text))
         self._tray_hide_action.setIcon(icon("window-minimize", palette.muted))
         for action, glyph in getattr(self, "_tray_nav_actions", []):
             action.setIcon(icon(glyph, palette.muted))
         if hasattr(self, "_tray_quit_action"):
             self._tray_quit_action.setIcon(icon("power-off", palette.danger))
-        self._tray_status_action.setText(
-            f"Web Companion: {'running' if web_running else 'stopped'} · "
-            f"Browsers: {web_count} · Mapped: {mapped_count}"
-        )
-        self.tray_icon.setToolTip(
-            f"{self.WINDOW_TITLE} — Web Companion "
-            f"{'running' if web_running else 'stopped'}"
-        )
+
+        language = self.settings.get_ui_language()
+        connected_counts = []
+        if controller_count:
+            connected_counts.append(
+                f"{tr('Controllers', language)}: {controller_count}"
+            )
+        if web_count:
+            connected_counts.append(
+                f"{tr('Web Companion', language)}: {web_count}"
+            )
+
+        has_connections = bool(connected_counts)
+        self._tray_status_action.setText(" · ".join(connected_counts))
+        self._tray_status_action.setVisible(has_connections)
+        self._tray_status_separator.setVisible(has_connections)
+
+        tooltip = self.WINDOW_TITLE
+        if connected_counts:
+            tooltip = f"{tooltip} — " + " · ".join(connected_counts)
+        self.tray_icon.setToolTip(tooltip)
         self._tray_hide_action.setEnabled(self.isVisible())
 
     def _on_profile_loaded(self, profile_name: str) -> None:
