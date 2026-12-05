@@ -747,8 +747,8 @@ class HotkeyPage(QWidget):
 
         controller_panel = QFrame()
         controller_panel.setObjectName("hotkeyPanel")
-        controller_panel.setMinimumWidth(245)
-        controller_panel.setMaximumWidth(340)
+        controller_panel.setMinimumWidth(280)
+        controller_panel.setMaximumWidth(360)
         controller_layout = QVBoxLayout(controller_panel)
         controller_layout.setContentsMargins(14, 14, 14, 14)
         controller_layout.setSpacing(9)
@@ -774,11 +774,12 @@ class HotkeyPage(QWidget):
         self.empty_label.setProperty("_i18n_dynamic", True)
         self.empty_label.setWordWrap(True)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setMaximumWidth(245)
-        self.empty_label.setMinimumHeight(112)
-        controller_layout.addWidget(
-            self.empty_label, 0, Qt.AlignmentFlag.AlignHCenter
+        self.empty_label.setMaximumWidth(320)
+        self.empty_label.setMinimumHeight(104)
+        self.empty_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
+        controller_layout.addWidget(self.empty_label)
 
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("hotkeyControllerList")
@@ -817,15 +818,23 @@ class HotkeyPage(QWidget):
         shared_hint.setWordWrap(True)
         overview_layout.addWidget(shared_hint)
 
+        summary_empty_container = QWidget()
+        summary_empty_layout = QHBoxLayout(summary_empty_container)
+        summary_empty_layout.setContentsMargins(0, 0, 0, 0)
+        summary_empty_layout.addStretch(1)
+
         self.summary_empty = QLabel("No shortcuts assigned yet.")
         self.summary_empty.setObjectName("hotkeyEmptyState")
         self.summary_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.summary_empty.setWordWrap(True)
-        self.summary_empty.setMaximumWidth(160)
-        self.summary_empty.setMinimumHeight(92)
-        overview_layout.addWidget(
-            self.summary_empty, 0, Qt.AlignmentFlag.AlignHCenter
+        self.summary_empty.setMaximumWidth(420)
+        self.summary_empty.setMinimumHeight(104)
+        self.summary_empty.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
+        summary_empty_layout.addWidget(self.summary_empty)
+        summary_empty_layout.addStretch(1)
+        overview_layout.addWidget(summary_empty_container)
 
         self.summary_list = QListWidget()
         self.summary_list.setObjectName("hotkeySummaryList")

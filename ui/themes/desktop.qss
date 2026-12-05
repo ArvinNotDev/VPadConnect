@@ -46,8 +46,16 @@ QTabBar#top_navigation::tab {
     min-width: 84px; min-height: 32px; font-size: 12px; font-weight: 650;
 }
 QTabBar#top_navigation::tab:hover {
-    color: @text@; background: @hover@;
-    border: 1px solid transparent; border-radius: 10px;
+    color: @accent_text@;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+QTabBar#top_navigation::tab:focus {
+    color: @accent_text@;
+    background: transparent;
+    border: 1px solid transparent;
+    outline: none;
 }
 QTabBar#top_navigation::tab:selected,
 QTabBar#top_navigation::tab:selected:hover,
@@ -478,8 +486,14 @@ QTabBar#top_navigation[compact="true"]::tab {
 
 /* Empty Hotkeys states should remain readable even when their lists are empty. */
 QLabel#hotkeyEmptyState {
-    font-size: 15px; font-weight: 700;
-    padding: 24px 18px; min-height: 88px;
+    color: @text@;
+    background: @inset@;
+    border: 1px solid @border@;
+    border-radius: 11px;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 18px 22px;
+    min-height: 88px;
 }
 
 /* Keep focus usable for keyboard navigation without painting an extra accent ring. */

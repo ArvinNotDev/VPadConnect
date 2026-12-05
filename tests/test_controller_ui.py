@@ -420,11 +420,13 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
         assert page.list_widget.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.summary_list.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.empty_label.wordWrap()
-        assert page.empty_label.maximumWidth() <= 245
+        assert page.empty_label.maximumWidth() >= 300
+        assert page.empty_label.sizePolicy().horizontalPolicy().name == "Expanding"
         assert page.empty_label.minimumHeight() >= 100
         assert page.summary_empty.wordWrap()
-        assert page.summary_empty.maximumWidth() <= 160
-        assert page.summary_empty.minimumHeight() >= 90
+        assert page.summary_empty.maximumWidth() >= 400
+        assert page.summary_empty.sizePolicy().horizontalPolicy().name == "Expanding"
+        assert page.summary_empty.minimumHeight() >= 100
 
         page.refresh_timer.stop()
         page.deleteLater()
