@@ -241,7 +241,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q tests/test_windows_app_identity.py tests/test_tray_presentation.py
 
-      - name: Test Web Companion and mobile session notifications
+      - name: Verify routine Web Companion events stay quiet
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q tests/test_web_remote_notifications.py

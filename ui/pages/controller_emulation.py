@@ -1405,6 +1405,9 @@ class RemoteDeviceRow(QWidget):
 
 
 class ControllerEmulation(QWidget):
+    LOW_BATTERY_WARNING_THRESHOLD = 20
+    LOW_BATTERY_RESET_THRESHOLD = 25
+
     vigem_recheck_requested = Signal()
     raw_hid_report = Signal(str, bytes)
     notification_requested = Signal(str, str, str)
@@ -2028,11 +2031,6 @@ class ControllerEmulation(QWidget):
         mapper = self.mappers.get(device.get("path"))
         if mapper is not None:
             mapper.configure_touchpad(updated)
-        self.notification_requested.emit(
-            "Touchpad settings saved",
-            f"Touchpad mouse settings for {widget.hid} have been saved.",
-            "success",
-        )
 
     def reload_controller_layouts(self) -> None:
         """Re-apply per-controller layout and device settings to active mappers."""
@@ -2169,18 +2167,6 @@ class ControllerEmulation(QWidget):
                 "saved to the active profile.",
             )
 
-        if profile_saved:
-            self.notification_requested.emit(
-                "Controller layout saved",
-                f"The input layout for {widget.hid} has been saved to the active profile.",
-                "success",
-            )
-        else:
-            self.notification_requested.emit(
-                "Layout saved to settings",
-                f"The input layout for {widget.hid} was saved to application settings only.",
-                "warning",
-            )
 
     def _on_wiimote_requested(self, widget: EmuListItemWidget) -> None:
         """Open live Wii Remote diagnostics and persist this device's options."""
@@ -2437,21 +2423,8 @@ class ControllerEmulation(QWidget):
                 widget.set_running(True)
                 widget.set_connection_state(True)
                 self._ensure_reconnect_timer()
-                active_record = self._mapping_records.get(key) or record or {}
-                controller_name = self._controller_display_name(active_record)
-                self.notification_requested.emit(
-                    "Controller emulation started",
-                    f"{controller_name} is now mapped to a virtual Xbox controller.",
-                    "success",
-                )
             else:
                 widget.set_running(False)
-                self.notification_requested.emit(
-                    "Controller emulation unavailable",
-                    "Could not start emulation. Check that the controller is connected "
-                    "and the ViGEmBus driver is available.",
-                    "error",
-                )
 
         else:
             record = self._mapping_records.get(key)
@@ -2459,35 +2432,17 @@ class ControllerEmulation(QWidget):
             if record is not None and actual_path and not record.get("waiting"):
                 # Keep the physical HID reader alive. The stopped Mapper now
                 # decodes only battery reports until emulation is started again.
-                controller_name = self._controller_display_name(record)
                 self._stop_mapping(actual_path, keep_polling=True)
                 record["emulating"] = False
                 record["battery_state"] = None
                 widget.set_running(False)
                 widget.set_connection_state(True)
-                self.notification_requested.emit(
-                    "Controller emulation stopped",
-                    f"{controller_name} is no longer mapped to a virtual Xbox controller.",
-                    "info",
-                )
             else:
-                was_emulating = bool(actual_path and actual_path in self.mappers)
-                controller_name = (
-                    self._controller_display_name(record)
-                    if record is not None
-                    else str(display_name or "Controller")
-                )
                 self._mapping_records.pop(key, None)
                 if actual_path:
                     self._stop_mapping(actual_path)
                 widget.set_running(False)
                 widget.set_connection_state(False)
-                if was_emulating:
-                    self.notification_requested.emit(
-                        "Controller emulation stopped",
-                        f"{controller_name} is no longer mapped to a virtual Xbox controller.",
-                        "info",
-                    )
             self._maybe_stop_reconnect_timer()
 
     def _sync_mapping_states(self) -> None:
@@ -2519,32 +2474,29 @@ class ControllerEmulation(QWidget):
         level = int(percent)
         controller_type = self._controller_type(record.get("last_device") or {})
         if controller_type in {"Dualsense", "Dualshock4"} and not 1 <= level <= 100:
-            # Unknown Sony battery states can decode to zero. Do not present
-            # them as a real 0% reading or let them affect transition alerts.
+            # Sony reports can encode an unknown battery state as zero.
             record["widget"].set_battery(None)
             record["battery_state"] = None
             return
 
         record["widget"].set_battery(level, charging)
-        if controller_type not in {"Dualsense", "Dualshock4"}:
+        if controller_type not in {"Dualsense", "Dualshock4", "WiiRemote"}:
             return
 
-        previous = record.get("battery_state")
-        if level <= 5 and not record.get("low_battery_notified", False):
+        # Notify once when the battery enters the low range. Re-arm only after
+        # it has recovered above 25% (or charging begins) to avoid threshold
+        # jitter creating repeated desktop notifications.
+        if charging or level >= self.LOW_BATTERY_RESET_THRESHOLD:
+            record["low_battery_notified"] = False
+        elif (
+            level <= self.LOW_BATTERY_WARNING_THRESHOLD
+            and not record.get("low_battery_notified", False)
+        ):
             record["low_battery_notified"] = True
             self.notification_requested.emit(
                 "Low controller battery",
-                f"{self._controller_display_name(record)} is at {level}% battery.",
+                f"{self._controller_display_name(record)} has only {level}% battery remaining. Connect it to a charger.",
                 "battery",
-            )
-        elif level > 5:
-            record["low_battery_notified"] = False
-
-        if previous is not None and not previous[1] and bool(charging):
-            self.notification_requested.emit(
-                "Charging started",
-                f"{self._controller_display_name(record)} is charging.",
-                "charging",
             )
 
         record["battery_state"] = (level, bool(charging))
@@ -2681,23 +2633,12 @@ class ControllerEmulation(QWidget):
 
         key = id(item)
         record = self._mapping_records.pop(key, None)
-        was_emulating = bool(
-            record and record.get("emulating", False) and not record.get("waiting")
-        )
-        controller_name = self._controller_display_name(record) if record else "Controller"
         stored = item.data(Qt.UserRole) or (None, None, None)
         device = stored[0] or (record or {}).get("last_device")
         path = (record or {}).get("path") or (device or {}).get("path")
         if path:
             self._stop_mapping(path)
             self._stop_lightbar_output(path)
-
-        if was_emulating:
-            self.notification_requested.emit(
-                "Controller mapping removed",
-                f"The mapping for {controller_name} has been removed from VPadConnect.",
-                "info",
-            )
 
         for i in range(self.emu_list.count()):
             if self.emu_list.item(i) is item:

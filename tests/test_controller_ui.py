@@ -54,19 +54,8 @@ def test_native_notification_payloads_have_non_empty_controller_messages():
 def test_known_status_notifications_have_fallback_body_text():
     for title, kind in (
         ("Low controller battery", "battery"),
-        ("Charging started", "charging"),
-        ("Touchpad settings saved", "success"),
-        ("Controller layout saved", "success"),
-        ("Layout saved to settings", "warning"),
-        ("Controller emulation started", "success"),
-        ("Controller emulation stopped", "info"),
-        ("Controller mapping removed", "info"),
-        ("Controller emulation unavailable", "error"),
-        ("Web Companion is ready", "success"),
-        ("Web Companion stopped", "info"),
-        ("Web Companion could not start", "error"),
-        ("Mobile companion connected", "success"),
-        ("Mobile companion disconnected", "info"),
+        ("Controller disconnected", "warning"),
+        ("Controller reconnected", "success"),
     ):
         payload = WindowsNotificationService.normalize_payload(title, None, kind)
         assert payload is not None and payload[0] == title and payload[1]
@@ -552,3 +541,97 @@ def test_page_focus_policy_disables_focus_without_disabling_mouse_controls(qapp)
 
         container.deleteLater()
         _flush_deferred_deletes(qapp)
+
+
+def test_notification_service_rejects_routine_status_messages(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    service = WindowsNotificationService()
+    for title in (
+        "Charging started",
+        "Touchpad settings saved",
+        "Controller layout saved",
+        "Controller emulation started",
+        "Controller emulation stopped",
+        "Web Companion is ready",
+        "Mobile companion connected",
+        "VPadConnect is still running",
+    ):
+        assert not service.notify(title, "Routine status update.", "info")
+    assert service._worker is None
+    service.shutdown()
+
+
+def test_low_battery_notification_uses_twenty_percent_threshold_and_hysteresis(qapp):
+    from types import SimpleNamespace
+
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        page = module.ControllerEmulation.__new__(module.ControllerEmulation)
+        QWidget.__init__(page)
+        notifications = []
+        record = {
+            "waiting": False,
+            "last_device": {"vendor_id": 0x054C, "product_id": 0x0CE6},
+            "widget": SimpleNamespace(set_battery=lambda *_args: None),
+            "hid_choice": "DualSense",
+            "battery_state": None,
+            "low_battery_notified": False,
+        }
+        page._path_records = {"battery-device": 1}
+        page._mapping_records = {1: record}
+        page._controller_type = lambda _device: "Dualsense"
+        page.notification_requested.connect(
+            lambda *payload: notifications.append(payload)
+        )
+
+        page._on_battery_updated("battery-device", 21, False)
+        assert notifications == []
+        page._on_battery_updated("battery-device", 20, False)
+        assert len(notifications) == 1
+        assert notifications[0][0] == "Low controller battery"
+        assert "20% battery remaining" in notifications[0][1]
+        page._on_battery_updated("battery-device", 15, False)
+        assert len(notifications) == 1
+
+        # Charging clears the active warning; it does not create its own toast.
+        page._on_battery_updated("battery-device", 15, True)
+        assert len(notifications) == 1
+        assert record["low_battery_notified"] is False
+
+        # Re-arm only after recovering to at least 25%.
+        page._on_battery_updated("battery-device", 24, False)
+        assert record["low_battery_notified"] is False
+        page._on_battery_updated("battery-device", 25, False)
+        page._on_battery_updated("battery-device", 19, False)
+        assert len(notifications) == 2
+
+        page.close()
+
+
+def test_wii_remote_low_battery_is_reported(qapp):
+    from types import SimpleNamespace
+
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        page = module.ControllerEmulation.__new__(module.ControllerEmulation)
+        QWidget.__init__(page)
+        record = {
+            "waiting": False,
+            "last_device": {"product_string": "Nintendo Wii Remote"},
+            "widget": SimpleNamespace(set_battery=lambda *_args: None),
+            "hid_choice": "Wii Remote",
+            "battery_state": None,
+            "low_battery_notified": False,
+        }
+        notifications = []
+        page._path_records = {"wii-battery": 1}
+        page._mapping_records = {1: record}
+        page._controller_type = lambda _device: "WiiRemote"
+        page.notification_requested.connect(
+            lambda *payload: notifications.append(payload)
+        )
+
+        page._on_battery_updated("wii-battery", 18, False)
+        assert len(notifications) == 1
+        assert notifications[0][0] == "Low controller battery"
+        page.close()

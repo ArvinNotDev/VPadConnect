@@ -26,23 +26,15 @@ class WindowsNotificationService:
         "error": "Something went wrong",
         "info": "VPadConnect",
     }
+    _ALLOWED_TITLES = frozenset({
+        "controller disconnected",
+        "controller reconnected",
+        "low controller battery",
+    })
     _FALLBACK_MESSAGES = {
         "controller disconnected": "The controller connection was lost. Reconnect it to continue.",
         "controller reconnected": "The controller is connected again and ready to use.",
-        "low controller battery": "A connected controller has reached a critically low battery level.",
-        "charging started": "A connected controller is now charging.",
-        "touchpad settings saved": "The touchpad settings have been saved.",
-        "controller layout saved": "The controller input layout has been saved.",
-        "layout saved to settings": "The controller layout was saved to application settings.",
-        "controller emulation started": "The physical controller is now mapped to a virtual Xbox controller.",
-        "controller emulation stopped": "The virtual Xbox controller has been disconnected.",
-        "controller mapping removed": "The controller mapping has been removed from VPadConnect.",
-        "controller emulation unavailable": "Could not start emulation. Check the controller connection and ViGEmBus driver.",
-        "web companion is ready": "The secure Web Companion server is running and ready for connections.",
-        "web companion stopped": "The Web Companion server has stopped accepting connections.",
-        "web companion could not start": "The Web Companion server could not be started. Check the port and network settings.",
-        "mobile companion connected": "A paired mobile companion is connected and ready to use.",
-        "mobile companion disconnected": "A paired mobile companion has disconnected.",
+        "low controller battery": "A connected controller has reached a low battery level. Connect it to a charger.",
     }
     _GENERIC_FALLBACK_MESSAGE = "VPadConnect reported a status update."
 
@@ -116,7 +108,11 @@ class WindowsNotificationService:
     def notify(self, title: str | None, message: str | None, kind: str = "success") -> bool:
         """Queue a Windows notification. No in-app or tray-balloon fallback is used."""
         payload = self.normalize_payload(title, message, kind)
-        if payload is None or not sys.platform.startswith("win"):
+        if (
+            payload is None
+            or payload[0].casefold() not in self._ALLOWED_TITLES
+            or not sys.platform.startswith("win")
+        ):
             return False
         with self._lock:
             if self._closing or self._initialization_failed:

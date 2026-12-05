@@ -153,7 +153,6 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon)
         app.setWindowIcon(app_icon)
 
-        self._shown_tray_hint = False
         for screen in app.screens():
             self._track_screen(screen)
         app.screenAdded.connect(self._track_screen)
@@ -387,9 +386,6 @@ class MainWindow(QMainWindow):
             self.settings, controllers_page, hotkey_page,
             vigem_available=self.vigem_available,
             parent=self,
-        )
-        self.web_remote_page.notification_requested.connect(
-            self._show_status_notification
         )
         self.web_remote_page.vigem_recheck_requested.connect(
             self._refresh_vigem_status
@@ -1383,15 +1379,6 @@ class MainWindow(QMainWindow):
         if self.tray_icon is not None:
 
             self.hide()
-
-            if not self._shown_tray_hint:
-                self._show_status_notification(
-                    "VPadConnect is still running",
-                    "Use the tray icon to restore or quit the application.",
-                    "info",
-                )
-
-                self._shown_tray_hint = True
 
             event.ignore()
         else:
