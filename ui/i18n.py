@@ -1273,16 +1273,3 @@ def apply_translations(root: QWidget, language: str) -> None:
             app.installEventFilter(_translation_event_filter)
         _translation_event_filter.language = language
     _apply_translation_tree(root, language)
-        "Gyro shortcut unavailable": "Atajo de giroscopio no disponible",
-        "{shortcut} · no DualSense selected": "{shortcut} · no hay un DualSense seleccionado",
-        "{shortcut} · {controller}: {state}": "{shortcut} · {controller}: {state}",
-        "Revoke mobile device": "Revocar dispositivo móvil",
-        "Revoke trust for {device}? Any active session will be disconnected.": "¿Revocar la confianza de {device}? Se desconectará cualquier sesión activa.",
-        "Could not revoke device": "No se pudo revocar el dispositivo",
-        "Device disconnected": "Dispositivo desconectado",
-        "This remote companion is no longer connected.": "Este compañero remoto ya no está conectado.",
-        "Power actions": "Acciones de energía",
-        "Gyro shortcut": "Atajo del giroscopio",
-
-        "Accel X {x} · Y {y} · Z {z}": "Acelerómetro X {x} · Y {y} · Z {z}",
-
