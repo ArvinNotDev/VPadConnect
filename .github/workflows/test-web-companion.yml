@@ -201,6 +201,11 @@ jobs:
       - name: Test profile management operations
         run: python -m pytest -q tests/test_profile_manager.py
 
+      - name: Test Windows Notification Center payloads and shortcut registration
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests/test_controller_ui.py -k "native_notification or known_status_notifications or empty_native_notification or installer_registers"
+
       - name: Test controller UI actions and light theme
         env:
           QT_QPA_PLATFORM: offscreen
