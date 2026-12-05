@@ -505,8 +505,6 @@ class MainWindow(QMainWindow):
             Qt.TextElideMode.ElideRight
             if compact_navigation else Qt.TextElideMode.ElideNone
         )
-        self.setMinimumSize(self.MIN_WINDOW_WIDTH, self.MIN_WINDOW_HEIGHT)
-
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._update_minimum_window_width()
