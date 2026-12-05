@@ -218,12 +218,12 @@ class HidHideCard(QFrame):
         self._states: list[dict] = []
 
         self.setObjectName("hidhideCard")
-        self.setFrameShape(QFrame.StyledPanel)
+        self.setFrameShape(QFrame.NoFrame)
         self.setMinimumHeight(0)
         self._expanded = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 7, 10, 7)
+        root.setContentsMargins(0, 4, 0, 4)
         root.setSpacing(5)
 
         header_widget = _HidHideHeader(self)
@@ -344,9 +344,9 @@ class HidHideCard(QFrame):
 
         self.setStyleSheet(f"""
             QFrame#hidhideCard {{
-                background: {card_bg};
-                border: 1px solid {card_border};
-                border-radius: 12px;
+                background: transparent;
+                border: none;
+                border-radius: 0;
             }}
             QLabel#hidhideTitle {{
                 color: {primary_text};
@@ -384,11 +384,11 @@ class HidHideCard(QFrame):
                 color: {visible_text}; background: {visible_bg};
             }}
             QPushButton#hidhideToggle {{
-                background: {toggle_bg}; color: {toggle_text};
-                border: 1px solid {toggle_border}; border-radius: 8px;
-                font-size: 16px; font-weight: 800; padding: 0;
+                background: transparent; color: {toggle_text};
+                border: none; border-radius: 15px;
+                font-size: 16px; font-weight: 700; padding: 0;
             }}
-            QPushButton#hidhideToggle:hover {{ background: {header_expanded}; }}
+            QPushButton#hidhideToggle:hover {{ background: {header_hover}; }}
             QPushButton#hidhidePrimary {{
                 background: #3478d4; color: white; border: 0;
                 border-radius: 8px; padding: 7px 18px; font-weight: 700;

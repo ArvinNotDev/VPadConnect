@@ -144,6 +144,19 @@ def validate_web_controller_state(candidate: Any) -> dict[str, Any] | None:
             "joystick": full_sticks, "mouse": mouse}
 
 
+def _hidden_subprocess_options() -> dict:
+    """Return Windows flags that prevent background helpers flashing a console."""
+    if os.name != "nt":
+        return {}
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = subprocess.SW_HIDE
+    return {
+        "startupinfo": startupinfo,
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    }
+
+
 def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> None:
     """Request a narrowly scoped private-network rule when Windows Firewall lacks one."""
     if os.name != "nt":
@@ -153,6 +166,7 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
         check = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
             capture_output=True, text=True, timeout=5, check=False,
+            **_hidden_subprocess_options(),
         )
         details = (check.stdout + check.stderr).lower()
         if rule_name.lower() in details and "no rules match" not in details:
@@ -170,6 +184,7 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
                  f"name={rule_name}", "dir=in", "action=allow", "protocol=TCP",
                  f"localport={port}", "profile=private", "enable=yes"],
                 capture_output=True, text=True, timeout=10, check=False,
+                **_hidden_subprocess_options(),
             )
         else:
             # Windows displays the standard UAC prompt; no elevation is requested without consent.
@@ -182,6 +197,7 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
             subprocess.run(
                 ["powershell.exe", "-NoProfile", "-Command", command],
                 capture_output=True, text=True, timeout=60, check=False,
+                **_hidden_subprocess_options(),
             )
     except (OSError, subprocess.SubprocessError, AttributeError):
         # The listener can still be used locally if the optional firewall change is unavailable.
