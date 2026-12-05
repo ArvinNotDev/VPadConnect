@@ -86,6 +86,7 @@ class HotkeyCommander:
                     cwd=self.default_working_dir,
                     capture_output=True,
                     text=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
 
                 if completed.returncode == 0:

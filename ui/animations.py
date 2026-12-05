@@ -15,11 +15,12 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QRect,
+    QRectF,
     Qt,
     QObject,
     Property,
 )
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -192,12 +193,115 @@ class AnimatedTabBar(QTabBar):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         gradient = QLinearGradient(rect.topLeft(), rect.topRight())
-        gradient.setColorAt(0.0, QColor("#6572ff"))
-        gradient.setColorAt(0.55, QColor("#8270ff"))
-        gradient.setColorAt(1.0, QColor("#38cde1"))
+        gradient.setColorAt(0.0, QColor("#2788eb"))
+        gradient.setColorAt(0.55, QColor("#36b6e5"))
+        gradient.setColorAt(1.0, QColor("#43d5c2"))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(gradient)
         painter.drawRoundedRect(rect, 1.5, 1.5)
+
+
+class GlossyActionButton(QPushButton):
+    """Minimal one-shot gloss sweep for the two primary dashboard actions."""
+
+    SHINE_DURATION_MS = 360
+    FADE_DURATION_MS = 90
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(text, parent)
+        self._shine_progress = 1.0
+        self._shine_opacity = 0.0
+        self._shine_motion = QPropertyAnimation(self, b"shineProgress", self)
+        self._shine_motion.setDuration(self.SHINE_DURATION_MS)
+        self._shine_motion.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._shine_motion.finished.connect(self._finish_shine)
+        self._shine_fade = QPropertyAnimation(self, b"shineOpacity", self)
+        self._shine_fade.setDuration(self.FADE_DURATION_MS)
+        self._shine_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def get_shine_progress(self) -> float:
+        return self._shine_progress
+
+    def set_shine_progress(self, value: float) -> None:
+        self._shine_progress = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    shineProgress = Property(float, get_shine_progress, set_shine_progress)
+
+    def get_shine_opacity(self) -> float:
+        return self._shine_opacity
+
+    def set_shine_opacity(self, value: float) -> None:
+        self._shine_opacity = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    shineOpacity = Property(float, get_shine_opacity, set_shine_opacity)
+
+    def enterEvent(self, event) -> None:
+        if animations_enabled():
+            self._shine_fade.stop()
+            self._shine_motion.stop()
+            self.set_shine_progress(0.0)
+            self._shine_motion.setStartValue(self._shine_progress)
+            self._shine_motion.setEndValue(1.0)
+            self.set_shine_opacity(1.0)
+            self._shine_motion.start()
+        else:
+            self.set_shine_opacity(0.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._shine_motion.stop()
+        if animations_enabled() and self._shine_opacity > 0.0:
+            self._shine_fade.stop()
+            self._shine_fade.setStartValue(self._shine_opacity)
+            self._shine_fade.setEndValue(0.0)
+            self._shine_fade.start()
+        else:
+            self.set_shine_opacity(0.0)
+        super().leaveEvent(event)
+
+    def _finish_shine(self) -> None:
+        self.set_shine_opacity(0.0)
+        self.set_shine_progress(1.0)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        opacity = self._shine_opacity
+        if opacity <= 0.01:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        clip = QPainterPath()
+        clip.addRoundedRect(
+            QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0), 11.0, 11.0
+        )
+        painter.setClipPath(clip)
+
+        band_width = 34.0
+        center_x = (
+            -band_width
+            + self._shine_progress * (self.width() + band_width * 2.0)
+        )
+        painter.save()
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(-10.0)
+        painter.translate(-self.width() / 2.0, -self.height() / 2.0)
+
+        shine = QLinearGradient(
+            center_x - band_width / 2.0, 0,
+            center_x + band_width / 2.0, 0,
+        )
+        shine.setColorAt(0.0, QColor(255, 255, 255, 0))
+        shine.setColorAt(0.34, QColor(255, 255, 255, round(24 * opacity)))
+        shine.setColorAt(0.50, QColor(255, 255, 255, round(42 * opacity)))
+        shine.setColorAt(0.66, QColor(255, 255, 255, round(24 * opacity)))
+        shine.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.fillRect(QRectF(center_x - band_width / 2.0, -self.height(),
+                                band_width, self.height() * 3.0), shine)
+        painter.restore()
+        painter.end()
 
 
 class AnimatedStackedWidget(QStackedWidget):
@@ -420,7 +524,12 @@ class ButtonHoverAnimations(QObject):
             return
         if object_name in {
             "window_minimize", "window_maximize", "window_close",
+            "addControllerAction", "mobileCompanionAction",
         }:
+            record = self._active.pop(button, None)
+            if record is not None:
+                self._stop_group(record)
+                self._remove_effect(button, record["effect"])
             return
 
         record = self._active.get(button)
@@ -439,7 +548,7 @@ class ButtonHoverAnimations(QObject):
                 effect = QGraphicsDropShadowEffect(button)
                 effect.setOffset(0, 2)
                 effect.setBlurRadius(0)
-                effect.setColor(QColor(99, 91, 255, 0))
+                effect.setColor(QColor(56, 189, 248, 0))
                 button.setGraphicsEffect(effect)
             except RuntimeError:
                 return
@@ -469,7 +578,7 @@ class ButtonHoverAnimations(QObject):
             color = QPropertyAnimation(effect, b"color", group)
             color.setDuration(175)
             color.setStartValue(effect.color())
-            color.setEndValue(QColor(99, 91, 255, 85 if hovered else 0))
+            color.setEndValue(QColor(56, 189, 248, 92 if hovered else 0))
             color.setEasingCurve(QEasingCurve.Type.OutCubic)
         except RuntimeError:
             self._active.pop(button, None)

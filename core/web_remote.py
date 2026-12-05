@@ -149,10 +149,14 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
     if os.name != "nt":
         return
     rule_name = "VPadConnect Web Companion"
+    # Hide the console host, not the UAC prompt. The PowerShell launch below
+    # also hides its elevated netsh child independently of this flag.
+    no_console = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         check = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
             capture_output=True, text=True, timeout=5, check=False,
+            creationflags=no_console,
         )
         details = (check.stdout + check.stderr).lower()
         if rule_name.lower() in details and "no rules match" not in details:
@@ -170,6 +174,7 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
                  f"name={rule_name}", "dir=in", "action=allow", "protocol=TCP",
                  f"localport={port}", "profile=private", "enable=yes"],
                 capture_output=True, text=True, timeout=10, check=False,
+                creationflags=no_console,
             )
         else:
             # Windows displays the standard UAC prompt; no elevation is requested without consent.
@@ -182,6 +187,7 @@ def _ensure_windows_firewall_rule(port: int, *, allow_prompt: bool = False) -> N
             subprocess.run(
                 ["powershell.exe", "-NoProfile", "-Command", command],
                 capture_output=True, text=True, timeout=60, check=False,
+                creationflags=no_console,
             )
     except (OSError, subprocess.SubprocessError, AttributeError):
         # The listener can still be used locally if the optional firewall change is unavailable.

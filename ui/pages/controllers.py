@@ -11,6 +11,7 @@ from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
 from ui.icons import SMALL_ICON_SIZE, battery_icon_name, icon
 from ui.animations import AnimatedDialog
+from ui.i18n import current_language, tr
 
 BATTERY_ICON_SIZE = QSize(22, 22)
 
@@ -19,7 +20,7 @@ class X360MonitorDialog(AnimatedDialog):
     def __init__(self, instance, name):
         super().__init__()
         self.instance = instance
-        self.setWindowTitle(f"Monitoring: {name}")
+        self.setWindowTitle(tr("Monitoring: {name}", current_language()).format(name=name))
         self.resize(500, 400)
 
         # ====== Global style for the dialog ======
@@ -38,7 +39,7 @@ class X360MonitorDialog(AnimatedDialog):
         main_layout.setSpacing(8)
 
         # ====== Title ======
-        title = QLabel(f"Xbox 360 Controller Monitor - {name}")
+        title = QLabel(tr("Xbox 360 Controller Monitor - {name}", current_language()).format(name=name))
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-weight: bold; font-size: 13px;")
         main_layout.addWidget(title)
@@ -185,7 +186,7 @@ class X360MonitorDialog(AnimatedDialog):
 
             binary, rt, lt, ljx, ljy, rjx, rjy = data
 
-            self.lbl_binary.setText(f"Buttons: {binary}")
+            self.lbl_binary.setText(tr("Buttons: {binary}", current_language()).format(binary=binary))
             self.lbl_rt.setText(f"RT: {rt}")
             self.lbl_lt.setText(f"LT: {lt}")
             self.lbl_lj.setText(f"LJ: {ljx} , {ljy}")
@@ -319,10 +320,12 @@ class X360TestRow(QWidget):
             icon(battery_icon_name(percent, charging), tint).pixmap(BATTERY_ICON_SIZE)
         )
         if percent is None:
-            self.battery_label.setText("Battery: —")
+            self.battery_label.setText(tr("Battery: —", current_language()))
             return
-        suffix = " · Charging" if charging else ""
-        self.battery_label.setText(f"Battery: {percent}%{suffix}")
+        self.battery_label.setText(
+            tr("Battery: {percent}% · Charging", current_language()).format(percent=percent)
+            if charging else tr("Battery: {percent}%", current_language()).format(percent=percent)
+        )
 
     def set_rumble_enabled(self, enabled: bool) -> None:
         for widget in (
@@ -335,7 +338,7 @@ class X360TestRow(QWidget):
         ):
             widget.setEnabled(enabled)
         if not enabled:
-            self.battery_label.setToolTip("Rumble output is available for DualSense controllers.")
+            self.battery_label.setToolTip(tr("Rumble output is available for DualSense controllers.", current_language()))
 
     def _send(self, left: int, right: int) -> None:
         try:
@@ -541,14 +544,14 @@ class VibrationTestDialog(AnimatedDialog):
         for widget in (self.left_slider, self.left_spin, self.right_slider, self.right_spin,
                        self.left_button, self.right_button, self.both_button, self.stop_button):
             widget.setEnabled(enabled)
-        self.status.setText("Vibration is ready." if enabled else "Vibration is disabled in Settings.")
+        self.status.setText(tr("Vibration is ready." if enabled else "Vibration is disabled in Settings.", current_language()))
 
     def _send(self, left: int, right: int) -> None:
         try:
             self.instance.set_xinput_vibration(left, right)
             self.status.setText(f"Left: {left}   Right: {right}")
         except Exception as exc:
-            self.status.setText(f"Could not send vibration: {exc}")
+            self.status.setText(tr("Could not send vibration: {error}", current_language()).format(error=exc))
 
     def closeEvent(self, event):
         self._send(0, 0)
@@ -775,11 +778,11 @@ class X360TestCard(QFrame):
         center = self._gyro.calibrate_center()
         if center is not None:
             self._save_gyro_settings()
-            self.gyro_calibrate_button.setText("Center Calibrated")
-            QTimer.singleShot(1600, lambda: self.gyro_calibrate_button.setText("Calibrate Center"))
+            self.gyro_calibrate_button.setText(tr("Center Calibrated", current_language()))
+            QTimer.singleShot(1600, lambda: self.gyro_calibrate_button.setText(tr("Calibrate Center", current_language())))
         else:
-            self.gyro_calibrate_button.setText("Waiting for Sensor")
-            QTimer.singleShot(1600, lambda: self.gyro_calibrate_button.setText("Calibrate Center"))
+            self.gyro_calibrate_button.setText(tr("Waiting for Sensor", current_language()))
+            QTimer.singleShot(1600, lambda: self.gyro_calibrate_button.setText(tr("Calibrate Center", current_language())))
 
     def _save_gyro_settings(self) -> None:
         if self._gyro is None or self._settings is None:
@@ -926,7 +929,7 @@ class X360TestCard(QFrame):
             icon(battery_icon_name(percent, charging), tint).pixmap(BATTERY_ICON_SIZE)
         )
         if percent is None:
-            self.battery_label.setText("Battery: —")
+            self.battery_label.setText(tr("Battery: —", current_language()))
             self.battery_label.setStyleSheet(
                 f"color:{'#536680' if self._theme == 'light' else '#aabbd2'};"
             )
@@ -934,19 +937,19 @@ class X360TestCard(QFrame):
 
         percent = max(0, min(100, int(percent)))
         if charging:
-            self.battery_label.setText(f"Battery: {percent}% · Charging")
+            self.battery_label.setText(tr("Battery: {percent}% · Charging", current_language()).format(percent=percent))
             self.battery_label.setStyleSheet(
                 "color:#16835d; font-weight:700;" if self._theme == "light"
                 else "color:#4ade80; font-weight:700;"
             )
         elif percent >= 100:
-            self.battery_label.setText("Battery: 100% · Fully charged")
+            self.battery_label.setText(tr("Battery: 100% · Fully charged", current_language()))
             self.battery_label.setStyleSheet(
                 "color:#16835d; font-weight:700;" if self._theme == "light"
                 else "color:#75e0ad; font-weight:700;"
             )
         else:
-            self.battery_label.setText(f"Battery: {percent}%")
+            self.battery_label.setText(tr("Battery: {percent}%", current_language()).format(percent=percent))
             self.battery_label.setStyleSheet(
                 f"color:{'#536680' if self._theme == 'light' else '#aabbd2'};"
             )
@@ -981,13 +984,13 @@ class X360TestCard(QFrame):
             try:
                 angle = self._gyro.current_angle_degrees
                 output = self._gyro.steering_value
-                state = "ON" if self._gyro.enabled else "OFF"
+                state = tr("ON" if self._gyro.enabled else "OFF", current_language())
                 percent = int(round(output * 100.0 / 32767.0))
                 rate = self._gyro.sample_rate_hz
                 rate_text = f"{rate:.0f}Hz" if rate is not None else "--Hz"
                 status = (
-                    f"{state}  ·  ROLL {angle:+.1f}°  ·  "
-                    f"STEER {percent:+d}%  ·  {rate_text}"
+                    f"{state}  ·  {tr('ROLL', current_language())} {angle:+.1f}°  ·  "
+                    f"{tr('STEER', current_language())} {percent:+d}%  ·  {rate_text}"
                 )
                 if self.gyro_live_label.text() != status:
                     self.gyro_live_label.setText(status)
@@ -997,22 +1000,31 @@ class X360TestCard(QFrame):
         if self._is_wiimote:
             state = getattr(self.instance, "wiimote_state", None)
             if state is None:
-                sensor_text = "Wii Remote sensors: waiting for input…"
+                sensor_text = tr("Wii Remote sensors: waiting for input…", current_language())
             else:
                 accel = state.accelerometer or {}
                 accel_text = (
-                    f"Accel X {accel.get('x', '—')} · Y {accel.get('y', '—')} · Z {accel.get('z', '—')}"
-                    if accel else "Accelerometer: waiting"
+                    tr("Accel X {x} · Y {y} · Z {z}", current_language()).format(
+                        x=accel.get("x", "—"),
+                        y=accel.get("y", "—"),
+                        z=accel.get("z", "—"),
+                    )
+                    if accel else tr("Accelerometer: waiting", current_language())
                 )
-                ir_text = f"IR: {len(state.ir_points)} point(s)"
+                ir_text = tr("IR: {count} point(s)", current_language()).format(count=len(state.ir_points))
                 extension = state.extension or (
-                    "identifying" if state.extension_connected else "none"
+                    tr("Connected, identifying…", current_language())
+                    if state.extension_connected else tr("None", current_language())
                 )
+                if extension == "nunchuk":
+                    extension = tr("Nunchuk", current_language())
                 battery = (
                     f"{state.battery_percent}%" if state.battery_percent is not None else "—"
                 )
                 sensor_text = (
-                    f"{accel_text}    {ir_text}    Extension: {extension}    Battery: {battery}"
+                    f"{accel_text}    {ir_text}    "
+                    f"{tr('Extension', current_language())}: {extension}    "
+                    f"{tr('Battery', current_language())}: {battery}"
                 )
             if self.wiimote_sensor_label.text() != sensor_text:
                 self.wiimote_sensor_label.setText(sensor_text)
@@ -1048,6 +1060,11 @@ class ControllersPage(QWidget):
             self._vibration_enabled = bool(settings.get_vibration_enabled())
         except Exception:
             self._vibration_enabled = True
+        try:
+            language = settings.get_ui_language() if settings is not None else "eng"
+            self._language = language if language in ("eng", "fa", "es") else "eng"
+        except Exception:
+            self._language = "eng"
 
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(0, 0, 0, 0)
@@ -1058,10 +1075,22 @@ class ControllersPage(QWidget):
 
         title = QLabel("XInput Controller Test")
         title.setObjectName("inputTestTitle")
+        title.setProperty("uiRole", "pageTitle")
+        self.connection_status = QLabel()
+        self.connection_status.setObjectName("inputTestConnectionStatus")
+        self.connection_status.setProperty("_i18n_dynamic", True)
+        self.connection_status.setProperty("state", "idle")
+        self.connection_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_row = QHBoxLayout()
+        header_row.addWidget(title)
+        header_row.addStretch(1)
+        header_row.addWidget(self.connection_status)
+
         subtitle = QLabel(
             "Live controller state is visualized without interrupting normal input forwarding."
         )
         subtitle.setObjectName("inputTestSubtitle")
+        subtitle.setProperty("uiRole", "muted")
 
         self.scroll = QScrollArea()
         self.scroll.setObjectName("inputTestScroll")
@@ -1077,7 +1106,7 @@ class ControllersPage(QWidget):
         self.cards_layout.addStretch(1)
         self.scroll.setWidget(self.cards_container)
 
-        layout.addWidget(title)
+        layout.addLayout(header_row)
         layout.addWidget(subtitle)
         shortcut_row = QHBoxLayout()
         shortcut_row.addWidget(QLabel("Gyro shortcut target"))
@@ -1113,6 +1142,7 @@ class ControllersPage(QWidget):
         self._cards = {}
         self.battery_updated.connect(self._store_battery)
         self._gyro_shortcut_available = False
+        self._update_connection_status()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_list)
@@ -1153,6 +1183,27 @@ class ControllersPage(QWidget):
         )
         for card in self._cards.values():
             card.apply_theme(theme)
+
+    def apply_language(self, language: str) -> None:
+        self._language = language if language in ("eng", "fa", "es") else "eng"
+        self._update_connection_status()
+
+    def _update_connection_status(self) -> None:
+        count = len(self._cards)
+        if count == 0:
+            label = tr("No active controllers", self._language)
+            state = "idle"
+        elif count == 1:
+            label = tr("1 active controller", self._language)
+            state = "active"
+        else:
+            label = tr("{count} active controllers", self._language).format(count=count)
+            state = "active"
+
+        self.connection_status.setText(tr(label, current_language()))
+        self.connection_status.setProperty("state", state)
+        self.connection_status.style().unpolish(self.connection_status)
+        self.connection_status.style().polish(self.connection_status)
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)
@@ -1237,6 +1288,7 @@ class ControllersPage(QWidget):
                 card.set_battery(*battery)
 
         self.empty_label.setVisible(not self._cards)
+        self._update_connection_status()
         self._refresh_gyro_targets(active)
 
     def _refresh_gyro_targets(self, active: dict) -> None:
@@ -1263,12 +1315,21 @@ class ControllersPage(QWidget):
     def _update_gyro_shortcut_status(self, _index: int = -1) -> None:
         path = self.gyro_target_combo.currentData()
         card = self._cards.get(path)
-        shortcut = "Ctrl+Shift+G" if self._gyro_shortcut_available else "Gyro shortcut unavailable"
+        shortcut = (
+            "Ctrl+Shift+G" if self._gyro_shortcut_available
+            else tr("Gyro shortcut unavailable", current_language())
+        )
         if card is None or card._gyro is None:
-            self.gyro_shortcut_status.setText(f"{shortcut} · no DualSense selected")
+            self.gyro_shortcut_status.setText(
+                tr("{shortcut} · no DualSense selected", current_language()).format(shortcut=shortcut)
+            )
             return
-        state = "ON" if card._gyro.enabled else "OFF"
-        self.gyro_shortcut_status.setText(f"{shortcut} · {card.controller_name}: {state}")
+        state = tr("ON" if card._gyro.enabled else "OFF", current_language())
+        self.gyro_shortcut_status.setText(
+            tr("{shortcut} · {controller}: {state}", current_language()).format(
+                shortcut=shortcut, controller=card.controller_name, state=state
+            )
+        )
 
     def set_gyro_shortcut_available(self, available: bool) -> None:
         self._gyro_shortcut_available = bool(available)

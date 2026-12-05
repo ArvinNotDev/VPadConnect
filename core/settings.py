@@ -31,6 +31,9 @@ FACTORY_DEFAULTS = {
         "language": "eng",
         "theme": "dark",
         "reduced_motion": "false",
+        "accent_color": "blue",
+        "density": "comfortable",
+        "high_contrast": "false",
     },
     "developer": {
         "debug": "false",
@@ -512,6 +515,38 @@ class SettingsManager:
             self.config.add_section("ui")
         self.config.set("ui", "reduced_motion", "true" if enabled else "false")
 
+    def get_ui_accent_color(self) -> str:
+        value = self.config.get("ui", "accent_color", fallback="blue").strip().lower()
+        return value if value in {"blue", "cyan", "violet", "emerald", "rose"} else "blue"
+
+    def set_ui_accent_color(self, accent: str) -> None:
+        if not self.config.has_section("ui"):
+            self.config.add_section("ui")
+        value = str(accent).strip().lower()
+        if value not in {"blue", "cyan", "violet", "emerald", "rose"}:
+            value = "blue"
+        self.config.set("ui", "accent_color", value)
+
+    def get_ui_density(self) -> str:
+        value = self.config.get("ui", "density", fallback="comfortable").strip().lower()
+        return value if value in {"comfortable", "compact"} else "comfortable"
+
+    def set_ui_density(self, density: str) -> None:
+        if not self.config.has_section("ui"):
+            self.config.add_section("ui")
+        value = str(density).strip().lower()
+        if value not in {"comfortable", "compact"}:
+            value = "comfortable"
+        self.config.set("ui", "density", value)
+
+    def get_ui_high_contrast(self) -> bool:
+        return self.config.getboolean("ui", "high_contrast", fallback=False)
+
+    def set_ui_high_contrast(self, enabled: bool) -> None:
+        if not self.config.has_section("ui"):
+            self.config.add_section("ui")
+        self.config.set("ui", "high_contrast", "true" if enabled else "false")
+
     # -------- developer --------
     def get_developer_debug(self):
         return self.config.getboolean("developer", "debug", fallback=False)
@@ -671,6 +706,18 @@ class SettingsManager:
             self.set_ui_reduced_motion(self.get_ui_reduced_motion())
         except Exception:
             self.set_ui_reduced_motion(False)
+        try:
+            self.set_ui_accent_color(self.get_ui_accent_color())
+        except Exception:
+            self.set_ui_accent_color("blue")
+        try:
+            self.set_ui_density(self.get_ui_density())
+        except Exception:
+            self.set_ui_density("comfortable")
+        try:
+            self.set_ui_high_contrast(self.get_ui_high_contrast())
+        except Exception:
+            self.set_ui_high_contrast(False)
 
         # Developer defaults
         if not self.config.has_section("developer"):

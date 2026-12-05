@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, Signal, Slot, QTimer, QThread, QObject, QUrl, QEasingCurve, QSize,
-    QPropertyAnimation,
+    QPropertyAnimation, QVariantAnimation,
 )
-from PySide6.QtGui import QDesktopServices, QColor
+from PySide6.QtGui import QDesktopServices, QColor, QPainter
 
 from ui.pages.modal.add_controller import AddControllerDialog
 from ui.pages.modal.controller_layout import ControllerLayoutDialog
@@ -31,7 +31,8 @@ from core.dualsense_lightbar import (
     is_dualsense_device,
     resolve_lightbar_color,
 )
-from ui.i18n import tr
+from ui.i18n import current_language, tr
+from ui.desktop_palette import desktop_palette
 from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
 from ui.animations import animations_enabled
@@ -68,6 +69,7 @@ class HidHideWorker(QObject):
                     "target": target,
                     "added": added,
                     "hidden": True,
+                    "cloak_enabled": self.manager.cloak_state(),
                 })
             elif self.action == "unhide":
                 device = self.devices[0]
@@ -78,10 +80,14 @@ class HidHideWorker(QObject):
                     "target": target,
                     "removed": removed,
                     "hidden": False,
+                    "cloak_enabled": self.manager.cloak_state(),
                 })
             elif self.action == "unhide_all":
                 removed = self.manager.unhide_all_hid_devices(self.devices)
-                result = ("unhide_all", {"removed": removed})
+                result = ("unhide_all", {
+                    "removed": removed,
+                    "cloak_enabled": self.manager.cloak_state(),
+                })
             elif self.action == "cleanup":
                 removed = self.manager.unhide_our_devices()
                 result = ("cleanup", {"removed": removed})
@@ -105,7 +111,7 @@ class HidHideDeviceRow(QFrame):
 
         self.setObjectName("hidhideDeviceRow")
         root = QHBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
+        root.setContentsMargins(10, 8, 22, 8)
         root.setSpacing(10)
 
         text_box = QVBoxLayout()
@@ -113,6 +119,8 @@ class HidHideDeviceRow(QFrame):
 
         self.name = QLabel(str(state.get("label") or "Controller"))
         self.name.setObjectName("hidhideDeviceName")
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setProperty("_i18n_dynamic", True)
         self.name.setWordWrap(True)
         text_box.addWidget(self.name)
 
@@ -125,15 +133,20 @@ class HidHideDeviceRow(QFrame):
             identity = str(vendor)
         self.meta = QLabel(identity)
         self.meta.setObjectName("hidhideDeviceMeta")
+        self.meta.setTextFormat(Qt.TextFormat.PlainText)
+        self.meta.setProperty("_i18n_dynamic", True)
+        self.meta.setWordWrap(True)
         text_box.addWidget(self.meta)
         root.addLayout(text_box, 1)
 
         self.state_label = QLabel()
         self.state_label.setObjectName("hidhideDeviceState")
+        self.state_label.setProperty("_i18n_dynamic", True)
         root.addWidget(self.state_label)
 
         self.button = QPushButton()
         self.button.setObjectName("hidhideDeviceButton")
+        self.button.setProperty("_i18n_dynamic", True)
         self.button.setMinimumHeight(32)
         self.button.setIconSize(SMALL_ICON_SIZE)
         self.button.clicked.connect(self._request_toggle)
@@ -141,20 +154,24 @@ class HidHideDeviceRow(QFrame):
 
         self.set_state(self.hidden)
 
+    def apply_language(self, language: str) -> None:
+        self._language = language
+        self.set_state(self.hidden)
+
+    def apply_theme(self, theme_name: str) -> None:
+        self.button.setIcon(icon("eye" if self.hidden else "eye-slash", desktop_palette(theme_name).accent_text))
+
     def set_state(self, hidden: bool):
         self.hidden = bool(hidden)
-        if self.hidden:
-            self.state_label.setText("Hidden")
-            self.state_label.setProperty("state", "hidden")
-            self.button.setText("Unhide")
-            self.button.setIcon(icon("eye", "#85c1ff"))
-            self.button.setToolTip("Remove this controller from the HidHide blacklist")
-        else:
-            self.state_label.setText("Visible")
-            self.state_label.setProperty("state", "visible")
-            self.button.setText("Hide")
-            self.button.setIcon(icon("eye-slash", "#85c1ff"))
-            self.button.setToolTip("Hide this controller from other applications")
+        language = getattr(self, "_language", "eng")
+        self.state_label.setText(tr("Hidden" if self.hidden else "Visible", language))
+        self.state_label.setProperty("state", "hidden" if self.hidden else "visible")
+        self.button.setText(tr("Unhide" if self.hidden else "Hide", language))
+        self.button.setToolTip(tr(
+            "Remove this controller from the HidHide blacklist" if self.hidden
+            else "Hide this controller from other applications", language,
+        ))
+        self.apply_theme(None)
         self.state_label.style().unpolish(self.state_label)
         self.state_label.style().polish(self.state_label)
 
@@ -200,6 +217,47 @@ class _HidHideHeader(QWidget):
         super().mouseReleaseEvent(event)
 
 
+class _HidHideToggle(QPushButton):
+    """Keyboard-accessible disclosure button with a short chevron rotation."""
+
+    def __init__(self):
+        super().__init__()
+        self._angle = 0.0
+        self._glyph = icon("chevron-right", desktop_palette().accent_text)
+        self._motion = QVariantAnimation(self)
+        self._motion.setDuration(170)
+        self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._motion.valueChanged.connect(self._set_angle)
+
+    def _set_angle(self, angle: float) -> None:
+        self._angle = angle
+        self.update()
+
+    def set_expanded(self, expanded: bool) -> None:
+        self.setChecked(expanded)
+        target = 90.0 if expanded else 0.0
+        self._motion.stop()
+        if animations_enabled() and self.isVisible():
+            self._motion.setStartValue(self._angle)
+            self._motion.setEndValue(target)
+            self._motion.start()
+        else:
+            self._set_angle(target)
+
+    def set_tint(self, tint: str) -> None:
+        self._glyph = icon("chevron-right", tint)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(self.width() / 2, self.height() / 2)
+        painter.rotate(self._angle)
+        painter.drawPixmap(-7, -7, self._glyph.pixmap(QSize(14, 14), self.devicePixelRatioF()))
+        painter.end()
+
+
 class HidHideCard(QFrame):
     """Professional HidHide control with per-controller hide/unhide state."""
 
@@ -216,66 +274,102 @@ class HidHideCard(QFrame):
         self._busy = False
         self._rows: dict[str, HidHideDeviceRow] = {}
         self._states: list[dict] = []
+        self._auto_detection_started = False
 
         self.setObjectName("hidhideCard")
-        self.setFrameShape(QFrame.StyledPanel)
+        self.setFrameShape(QFrame.NoFrame)
         self.setMinimumHeight(0)
         self._expanded = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 7, 10, 7)
-        root.setSpacing(5)
+        root.setContentsMargins(13, 8, 13, 8)
+        root.setSpacing(7)
 
         header_widget = _HidHideHeader(self)
         self.header_widget = header_widget
         header_widget.setObjectName("hidhideHeader")
+        header_widget.setMinimumHeight(40)
         header_widget.setCursor(Qt.CursorShape.PointingHandCursor)
         header_widget.setProperty("expanded", False)
         header_widget.clicked.connect(self._toggle_expanded)
         header = QHBoxLayout(header_widget)
         header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(10)
+        header.setSpacing(11)
 
-        title = QLabel("HidHide")
+        self.hidhide_icon = QLabel()
+        self.hidhide_icon.setObjectName("hidhideIcon")
+        self.hidhide_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hidhide_icon.setFixedSize(36, 36)
+        self.hidhide_icon.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        header.addWidget(self.hidhide_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        text_column = QVBoxLayout()
+        text_column.setContentsMargins(0, 0, 0, 0)
+        text_column.setSpacing(1)
+        title = QLabel("HidHide controls")
         title.setObjectName("hidhideTitle")
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        header.addWidget(title)
+        text_column.addWidget(title)
 
-        self.status = QLabel("Click HidHide to detect the driver.")
+        self.status = QLabel()
         self.status.setObjectName("hidhideStatus")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setProperty("_i18n_dynamic", True)
         self.status.setWordWrap(True)
         self.status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        header.addWidget(self.status, 1)
+        text_column.addWidget(self.status)
+        header.addLayout(text_column, 1)
 
-        self.toggle_button = QPushButton()
+        self.install_status = QLabel()
+        self.install_status.setObjectName("hidhideInstallStatus")
+        self.install_status.setProperty("_i18n_dynamic", True)
+        self.install_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.install_status.setWordWrap(False)
+        self.install_status.setMaximumWidth(280)
+        self.install_status.setMinimumHeight(25)
+        self.install_status.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        header.addWidget(self.install_status, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.toggle_button = _HidHideToggle()
         self.toggle_button.setObjectName("hidhideToggle")
         self.toggle_button.setFixedSize(30, 30)
         self.toggle_button.setIconSize(SMALL_ICON_SIZE)
-        self.toggle_button.setIcon(icon("chevron-right", "#a9cfff"))
-        self.toggle_button.setToolTip("Expand HidHide controls")
-        self.toggle_button.setAccessibleName("Expand HidHide controls")
+        self.toggle_button.setCheckable(True)
         self.toggle_button.clicked.connect(self._toggle_expanded)
         header.addWidget(self.toggle_button)
         root.addWidget(header_widget)
 
+        self._divider = QFrame(self)
+        self._divider.setObjectName("hidhideDivider")
+        self._divider.setFixedHeight(1)
+        self._divider.setVisible(False)
+        root.addWidget(self._divider)
+
         self._content = QWidget(self)
+        self._content.setObjectName("hidhideContent")
         self._content_animation: QPropertyAnimation | None = None
         content_layout = QVBoxLayout(self._content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(8)
+        content_layout.setContentsMargins(2, 2, 2, 1)
+        content_layout.setSpacing(10)
 
-        self.detail = QLabel(
-            "Hide each physical controller independently. VPadConnect stays whitelisted so it can continue reading hidden controllers."
-        )
+        self.detail = QLabel()
         self.detail.setObjectName("hidhideDetail")
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setProperty("_i18n_dynamic", True)
         self.detail.setWordWrap(True)
         content_layout.addWidget(self.detail)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
 
-        self.detect_button = QPushButton("HidHide")
+        self.detect_button = QPushButton()
         self.detect_button.setObjectName("hidhidePrimary")
+        self.detect_button.setProperty("uiRole", "primary")
+        self.detect_button.setProperty("_i18n_dynamic", True)
         self.detect_button.setMinimumHeight(36)
         self.detect_button.setIcon(icon("shield-halved", "#ffffff"))
         self.detect_button.setIconSize(SMALL_ICON_SIZE)
@@ -291,7 +385,7 @@ class HidHideCard(QFrame):
         self.unhide_all_button.clicked.connect(self._unhide_all)
         actions.addWidget(self.unhide_all_button)
 
-        self.open_link_button = QPushButton("Open Link")
+        self.open_link_button = QPushButton("Open HidHide releases")
         self.open_link_button.setObjectName("hidhideSecondary")
         self.open_link_button.setMinimumHeight(36)
         self.open_link_button.setIcon(icon("arrow-up-right-from-square", "#85c1ff"))
@@ -312,117 +406,116 @@ class HidHideCard(QFrame):
         root.addWidget(self._content)
         self._content.setVisible(False)
 
-        self._apply_style()
+        self._language = "eng"
+        self._set_install_status("Not checked yet", "unknown")
+        self._set_status("Not checked yet")
+        self._set_detail(
+            "Check HidHide to verify the configuration tool and read the current cloak state."
+        )
+        self._set_detect_text("Check for HidHide")
+        self._sync_toggle()
+        self.apply_theme()
         # Keep the collapsed card sized to its header so the vertical splitter
         # can reclaim the space instead of leaving hidden content underneath.
         self.setMaximumHeight(self._collapsed_card_height())
 
-    def _apply_style(self, theme_name: str | None = None):
-        app = QApplication.instance()
-        theme = theme_name or (
-            app.property("vpadTheme") if app is not None else "dark"
+    def apply_theme(self, theme_name: str | None = None) -> None:
+        tint = desktop_palette(theme_name).accent_text
+        self.toggle_button.set_tint(tint)
+        self.unhide_all_button.setIcon(icon("eye", tint))
+        self.open_link_button.setIcon(icon("arrow-up-right-from-square", tint))
+        self._sync_status_icon(tint)
+
+    def _sync_status_icon(self, _tint: str | None = None) -> None:
+        palette = desktop_palette()
+        state = getattr(self, "_install_status_state", "unknown")
+        color = {
+            "enabled": palette.success,
+            "inactive": palette.muted,
+            "missing": palette.danger,
+            "warning": palette.danger,
+        }.get(state, palette.accent_text)
+        # shield-halved is part of the Font Awesome 6 solid set used by ui.icons.
+        self.hidhide_icon.setPixmap(
+            icon("shield-halved", color).pixmap(QSize(19, 19), self.devicePixelRatioF())
         )
-        dark = theme != "light"
-        if dark:
-            card_bg, card_border = "#172338", "#30435f"
-            primary_text, secondary_text = "#eaf1ff", "#91a2bc"
-            row_bg, row_border = "#1d2b40", "#314762"
-            meta_text = "#a3b4cb"
-            header_hover, header_expanded = "#20354d", "#1c3047"
-            toggle_bg, toggle_text, toggle_border = "#203a55", "#a9cfff", "#3b638d"
-            secondary_button_bg, secondary_button_text = "#1d2d43", "#a9cfff"
-            visible_text, visible_bg = "#58677e", "#e2e8f0"
-        else:
-            card_bg, card_border = "#f7f9fd", "#d7e1f0"
-            primary_text, secondary_text = "#263650", "#61728d"
-            row_bg, row_border = "#ffffff", "#dce5f2"
-            meta_text = "#6d7c94"
-            header_hover, header_expanded = "#edf3fc", "#e7f0fb"
-            toggle_bg, toggle_text, toggle_border = "#e5effb", "#285b8d", "#c2d5ec"
-            secondary_button_bg, secondary_button_text = "#edf3fb", "#315f91"
-            visible_text, visible_bg = "#58677e", "#e9eef6"
 
-        self.setStyleSheet(f"""
-            QFrame#hidhideCard {{
-                background: {card_bg};
-                border: 1px solid {card_border};
-                border-radius: 12px;
-            }}
-            QLabel#hidhideTitle {{
-                color: {primary_text};
-                font-size: 15px;
-                font-weight: 700;
-            }}
-            QWidget#hidhideHeader {{ border-radius: 8px; }}
-            QWidget#hidhideHeader:hover {{ background: {header_hover}; }}
-            QWidget#hidhideHeader[expanded="true"] {{ background: {header_expanded}; }}
-            QLabel#hidhideStatus {{
-                color: {secondary_text};
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QLabel#hidhideDetail {{ color: {secondary_text}; font-size: 11px; }}
-            QFrame#hidhideDeviceRow {{
-                background: {row_bg};
-                border: 1px solid {row_border};
-                border-radius: 9px;
-            }}
-            QLabel#hidhideDeviceName {{
-                color: {primary_text};
-                font-size: 12px;
-                font-weight: 700;
-            }}
-            QLabel#hidhideDeviceMeta {{ color: {meta_text}; font-size: 10px; }}
-            QLabel#hidhideDeviceState {{
-                font-size: 10px; font-weight: 700; padding: 4px 7px;
-                border-radius: 7px;
-            }}
-            QLabel#hidhideDeviceState[state="hidden"] {{
-                color: #087653; background: #d9f4e8;
-            }}
-            QLabel#hidhideDeviceState[state="visible"] {{
-                color: {visible_text}; background: {visible_bg};
-            }}
-            QPushButton#hidhideToggle {{
-                background: {toggle_bg}; color: {toggle_text};
-                border: 1px solid {toggle_border}; border-radius: 8px;
-                font-size: 16px; font-weight: 800; padding: 0;
-            }}
-            QPushButton#hidhideToggle:hover {{ background: {header_expanded}; }}
-            QPushButton#hidhidePrimary {{
-                background: #3478d4; color: white; border: 0;
-                border-radius: 8px; padding: 7px 18px; font-weight: 700;
-            }}
-            QPushButton#hidhidePrimary:hover {{ background: #4388e5; }}
-            QPushButton#hidhidePrimary:pressed {{ background: #2863b6; }}
-            QPushButton#hidhidePrimary:disabled {{ background: #9ba7b8; color: white; }}
-            QPushButton#hidhideSecondary, QPushButton#hidhideDeviceButton {{
-                background: {secondary_button_bg}; color: {secondary_button_text};
-                border: 1px solid {toggle_border}; border-radius: 8px;
-                padding: 7px 14px; font-weight: 600;
-            }}
-            QPushButton#hidhideSecondary:hover, QPushButton#hidhideDeviceButton:hover {{
-                background: {header_expanded};
-            }}
-            QPushButton#hidhideSecondary:disabled, QPushButton#hidhideDeviceButton:disabled {{
-                color: #8b95a5; border-color: {card_border};
-            }}
-        """)
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._auto_detection_started:
+            return
+        self._auto_detection_started = True
+        QTimer.singleShot(350, self._run_initial_detection)
 
-        self.toggle_button.setIcon(icon("chevron-down" if self._expanded else "chevron-right",
-                                        toggle_text))
-    def apply_theme(self, theme_name: str) -> None:
-        self._apply_style(theme_name)
+    def _run_initial_detection(self) -> None:
+        if not self.isVisible():
+            self._auto_detection_started = False
+            return
+        self.start_detection()
+
+    def _sync_toggle(self) -> None:
+        text = tr("Collapse HidHide controls" if self._expanded else "Expand HidHide controls", self._language)
+        self.toggle_button.setToolTip(text)
+        self.toggle_button.setAccessibleName(text)
+
+    def apply_language(self, language: str) -> None:
+        self._language = language
+        self._set_status(self._status_source, **self._status_args)
+        self._set_detail(self._detail_source)
+        self._set_detect_text(self._detect_source)
+        self._set_install_status(self._install_status_source, self._install_status_state)
+        self._sync_toggle()
+        for row in self._rows.values():
+            row.apply_language(language)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
+
+    def _set_install_status(self, source: str, state: str) -> None:
+        self._install_status_source = source
+        self._install_status_state = state
+        self.install_status.setProperty("state", state)
+        full_text = tr(source, self._language)
+        self.install_status.setText(
+            self.install_status.fontMetrics().elidedText(
+                full_text, Qt.TextElideMode.ElideRight, self.install_status.maximumWidth() - 24
+            )
+        )
+        self.install_status.setToolTip(full_text)
+        self.install_status.style().unpolish(self.install_status)
+        self.install_status.style().polish(self.install_status)
+        self._sync_status_icon()
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Set the disclosure state without creating another HidHide manager."""
+        expanded = bool(expanded)
+        if expanded == self._expanded:
+            return
+        if not self.isVisible():
+            self._expanded = expanded
+            self.header_widget.setProperty("expanded", expanded)
+            self.header_widget.style().unpolish(self.header_widget)
+            self.header_widget.style().polish(self.header_widget)
+            self.toggle_button.set_expanded(expanded)
+            self._sync_toggle()
+            self._content.setVisible(expanded)
+            self._divider.setVisible(expanded)
+            self.setMaximumHeight(
+                16777215 if expanded else self._collapsed_card_height()
+            )
+            self._refresh_splitter_layout()
+            return
+        self._toggle_expanded()
 
     def _collapsed_card_height(self) -> int:
         margins = self.layout().contentsMargins()
-        return max(
-            38,
-            self.header_widget.sizeHint().height()
-            + margins.top()
-            + margins.bottom()
-            + 2,
-        )
+        header = self.header_widget
+        width = max(1, self.width() - margins.left() - margins.right())
+        return max(38, header.sizeHint().height(), header.layout().heightForWidth(width)) + margins.top() + margins.bottom()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
 
     def _toggle_expanded(self) -> None:
         self._expanded = not self._expanded
@@ -430,12 +523,8 @@ class HidHideCard(QFrame):
         self.header_widget.style().unpolish(self.header_widget)
         self.header_widget.style().polish(self.header_widget)
         self.header_widget.update()
-        self.toggle_button.setIcon(
-            icon("chevron-down" if self._expanded else "chevron-right", "#a9cfff")
-        )
-        action = "Collapse" if self._expanded else "Expand"
-        self.toggle_button.setToolTip(f"{action} HidHide controls")
-        self.toggle_button.setAccessibleName(f"{action} HidHide controls")
+        self.toggle_button.set_expanded(self._expanded)
+        self._sync_toggle()
 
         if self._content_animation is not None:
             self._content_animation.stop()
@@ -445,12 +534,14 @@ class HidHideCard(QFrame):
         collapsed_height = self._collapsed_card_height()
         if not animations_enabled():
             self._content.setVisible(self._expanded)
+            self._divider.setVisible(self._expanded)
             self.setMaximumHeight(16777215 if self._expanded else collapsed_height)
             self._refresh_splitter_layout()
             return
 
         current_height = max(self.height(), collapsed_height)
         self.setMaximumHeight(current_height)
+        self._divider.setVisible(self._expanded)
         if self._expanded:
             self._content.setVisible(True)
             target_height = max(current_height, self.sizeHint().height())
@@ -480,6 +571,7 @@ class HidHideCard(QFrame):
             self.setMaximumHeight(16777215)
         else:
             self._content.setVisible(False)
+            self._divider.setVisible(False)
             self.setMaximumHeight(self._collapsed_card_height())
         self._refresh_splitter_layout()
 
@@ -493,13 +585,25 @@ class HidHideCard(QFrame):
             if grandparent is not None:
                 grandparent.updateGeometry()
 
-    def _set_status(self, text: str):
-        self.status.setText(text)
+    def _set_status(self, source: str, **values):
+        self._status_source, self._status_args = source, values
+        text = tr(source, self._language)
+        self.status.setText(text.format(**values) if values else text)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
+
+    def _set_detail(self, source: str):
+        self._detail_source = source
+        self.detail.setText(tr(source, self._language))
+
+    def _set_detect_text(self, source: str):
+        self._detect_source = source
+        self.detect_button.setText(tr(source, self._language))
 
     def _animate_loader(self):
         spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
         glyph = spinner[self._loader_index % len(spinner)]
-        self.detect_button.setText(f"Detecting HidHide {glyph}")
+        self.detect_button.setText(f"{tr(self._detect_source, self._language)} {glyph}")
         self._loader_index += 1
 
     def _clear_rows(self):
@@ -524,34 +628,36 @@ class HidHideCard(QFrame):
         for state in states:
             key = self._device_key(state["hid"])
             row = HidHideDeviceRow(state, self)
+            row.apply_language(self._language)
             row.toggle_requested.connect(self._toggle_device)
             self.devices_layout.addWidget(row)
             self._rows[key] = row
 
+        self.page._disable_page_focus()
         self.unhide_all_button.setVisible(bool(states))
         if states:
             hidden = sum(bool(state.get("hidden")) for state in states)
             self._set_status(
-                f"HidHide ready • {len(states)} controller(s) detected • {hidden} hidden."
+                "{count} connected · {hidden} hidden", count=len(states), hidden=hidden,
             )
-            self.detail.setText(
-                "Use each controller's button to hide or unhide it independently. Unhide All only removes HidHide rules for the currently connected controllers."
+            self._set_detail(
+                "Hide or unhide each controller individually. Unhide All applies only to currently connected controllers."
             )
         else:
-            self._set_status("HidHide detected, but no supported controller is connected.")
-            self.detail.setText(
-                "Connect a DualShock 4, DualSense, or UnoJoy controller and click HidHide again."
-            )
+            self._show_no_devices()
 
     def _start_worker(self, action: str, devices: list[dict] | None = None):
         if self._busy:
             return
         self._busy = True
+        self._active_action = action
         self.open_link_button.setVisible(False)
         self.detect_button.setEnabled(False)
         self.unhide_all_button.setEnabled(False)
         self._loader_index = 0
-        self._loader_timer.start()
+        self._set_detect_text("Working…")
+        if animations_enabled():
+            self._loader_timer.start()
 
         self._thread = QThread(self)
         self._worker = HidHideWorker(self.manager, action, devices or [])
@@ -574,6 +680,7 @@ class HidHideCard(QFrame):
         self._busy = False
         self._loader_timer.stop()
         self.detect_button.setEnabled(True)
+        self._set_detect_text("Check for HidHide")
         self.unhide_all_button.setEnabled(bool(self._states))
         for row in self._rows.values():
             row.set_busy(False)
@@ -595,6 +702,21 @@ class HidHideCard(QFrame):
         if not devices:
             self._refresh_states()
             return
+
+        answer = QMessageBox.question(
+            self,
+            tr("Unhide all connected controllers?", self._language),
+            tr(
+                "This removes HidHide blacklist entries for every currently connected "
+                "supported controller. Those devices will become visible to games and "
+                "other applications. Continue?",
+                self._language,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         self._start_worker("unhide_all", devices)
 
     def _refresh_states(self):
@@ -603,12 +725,13 @@ class HidHideCard(QFrame):
             self._clear_rows()
             self._states = []
             self.unhide_all_button.setVisible(False)
-            self._set_status("HidHide detected, but no supported controller is connected.")
-            self.detail.setText(
-                "Connect a DualShock 4, DualSense, or UnoJoy controller and click HidHide again."
-            )
+            self._show_no_devices()
             return
         self._start_worker("states", devices)
+
+    def _show_no_devices(self):
+        self._set_status("No supported controllers connected.")
+        self._set_detail("Connect a DualShock 4, DualSense, or UnoJoy controller, then check again.")
 
     def _on_worker_finished(self, result):
         self._finish_busy()
@@ -619,61 +742,75 @@ class HidHideCard(QFrame):
             if not detection.installed:
                 self._clear_rows()
                 self.unhide_all_button.setVisible(False)
+                self._set_install_status("HidHide CLI not found", "missing")
                 self._set_status("HidHide not found on this PC.")
-                self.detail.setText(
-                    "Install HidHide from the official Nefarius releases. After installation, click HidHide again to detect it."
-                )
+                self._set_detail("Install HidHide from Nefarius, then check again.")
                 self.open_link_button.setVisible(True)
-                self.detect_button.setText("HidHide")
                 return
 
             self.open_link_button.setVisible(False)
             if detection.message and detection.message != "HidHide detected.":
-                self._set_status("HidHide detected, but the configuration interface is unavailable.")
-                self.detail.setText(detection.message)
-                self.detect_button.setText("HidHide")
+                self._set_install_status(
+                    "HidHide CLI found · configuration unavailable", "warning"
+                )
+                self._set_status("HidHide is installed, but its configuration interface is unavailable.")
+                self._set_detail(detection.message)
                 return
 
-            version = f" • {detection.version}" if detection.version else ""
-            self._set_status(f"HidHide detected{version} • reading connected controllers…")
-            self.detail.setText(
-                "Reading the current HidHide blacklist and resolving each connected controller."
+            self._set_install_status(
+                "HidHide CLI detected · cloaking enabled"
+                if detection.cloak_enabled
+                else "HidHide CLI detected · cloaking disabled",
+                "enabled" if detection.cloak_enabled else "inactive",
             )
+            version = f" • {detection.version}" if detection.version else ""
+            self._set_status("Reading connected controllers…{version}", version=version)
+            self._set_detail("Reading the HidHide blacklist for connected controllers.")
             self._refresh_states()
             return
 
         if action == "states":
             states = payload if isinstance(payload, list) else []
             self._populate_devices(states)
-            self.detect_button.setText("Refresh HidHide")
+            self._set_detect_text("Refresh HidHide")
             return
 
         if action == "device":
             if not isinstance(payload, dict):
-                self._set_status("HidHide operation completed, but the device state could not be refreshed.")
+                self._set_status("HidHide finished, but the device state could not be refreshed.")
                 return
             operation = payload.get("operation")
             target = payload.get("target") or {}
             label = str(target.get("friendlyName") or target.get("product") or "Controller")
+            cloak_enabled = payload.get("cloak_enabled")
+            if isinstance(cloak_enabled, bool):
+                self._set_install_status(
+                    "HidHide CLI detected · cloaking enabled"
+                    if cloak_enabled
+                    else "HidHide CLI detected · cloaking disabled",
+                    "enabled" if cloak_enabled else "inactive",
+                )
             if operation == "hide":
-                self._set_status(f"Hidden • {label}")
-                self.detail.setText(
-                    "This controller is now hidden from non-whitelisted applications. VPadConnect remains allowed to access it."
-                )
+                self._set_status("Hidden · {device}", device=label)
+                self._set_detail("VPadConnect can still read this controller.")
             else:
-                self._set_status(f"Visible • {label}")
-                self.detail.setText(
-                    "This controller has been removed from the HidHide blacklist."
-                )
+                self._set_status("Visible · {device}", device=label)
+                self._set_detail("This controller is no longer on the HidHide blacklist.")
             self._refresh_states()
             return
 
         if action == "unhide_all":
             removed = payload.get("removed", []) if isinstance(payload, dict) else []
-            self._set_status(f"Unhidden {len(removed)} controller rule(s).")
-            self.detail.setText(
-                "HidHide rules for the currently connected supported controllers were removed."
-            )
+            cloak_enabled = payload.get("cloak_enabled") if isinstance(payload, dict) else None
+            if isinstance(cloak_enabled, bool):
+                self._set_install_status(
+                    "HidHide CLI detected · cloaking enabled"
+                    if cloak_enabled
+                    else "HidHide CLI detected · cloaking disabled",
+                    "enabled" if cloak_enabled else "inactive",
+                )
+            self._set_status("Removed rules: {count}", count=len(removed))
+            self._set_detail("HidHide rules for currently connected controllers were removed.")
             self._refresh_states()
             return
 
@@ -681,17 +818,18 @@ class HidHideCard(QFrame):
             return
 
         if action == "error":
+            if getattr(self, "_active_action", None) == "detect":
+                self._set_install_status("HidHide detection failed", "warning")
             self._set_status("HidHide configuration failed.")
-            self.detail.setText(str(payload))
-            self.detect_button.setText("HidHide")
+            self._set_detail(str(payload))
 
     def start_detection(self):
+        self._auto_detection_started = True
         if self._busy:
             return
+        self._set_install_status("Checking HidHide…", "unknown")
         self._set_status("Detecting HidHide…")
-        self.detail.setText(
-            "Checking the official HidHide installation and configuration interface."
-        )
+        self._set_detail("Checking the HidHide driver and configuration interface.")
         self._start_worker("detect")
 
     def shutdown(self):
@@ -911,6 +1049,7 @@ class EmuListItemWidget(QWidget):
         self.device = device
 
         self.setObjectName("physicalControllerRow")
+        self.setMinimumHeight(62)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet("""
             QWidget#physicalControllerRow {
@@ -938,8 +1077,13 @@ class EmuListItemWidget(QWidget):
             }
         """)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
+
+        self.device_icon = QLabel()
+        self.device_icon.setFixedSize(QSize(26, 26))
+        self.device_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.device_icon)
 
         self.lbl_text = QLabel(f"{hid} → {emu}")
         self.lbl_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -1038,7 +1182,16 @@ class EmuListItemWidget(QWidget):
             }}
         """)
         self.lbl_battery.setStyleSheet(f"color: {muted};")
+        self._update_device_icon()
         self._update_status_style(self._running)
+
+    def _update_device_icon(self) -> None:
+        device_name = (
+            self.hid or (self.device or {}).get("product_string") or ""
+        ).lower()
+        glyph = "gamepad"
+        tint = "#8bdcff" if getattr(self, "_theme", "dark") != "light" else "#246fae"
+        self.device_icon.setPixmap(icon(glyph, tint).pixmap(QSize(26, 26)))
 
     def _update_status_style(self, running: bool):
         if running:
@@ -1054,7 +1207,7 @@ class EmuListItemWidget(QWidget):
     def set_running(self, running: bool):
         self._running = bool(running)
         self._update_status_style(self._running)
-        self.btn_emulate.setText("Stop" if self._running else "Emulate")
+        self.btn_emulate.setText(tr("Stop" if self._running else "Emulate", current_language()))
 
     def set_device(self, device):
         self.device = device
@@ -1065,11 +1218,12 @@ class EmuListItemWidget(QWidget):
         self.btn_lightbar.setVisible(supported)
         self.btn_touchpad.setVisible(supported)
         self.btn_wiimote.setVisible(bool(device and is_wiimote_device(device)))
+        self._update_device_icon()
 
     def set_battery(self, percent: int | None, charging: bool = False):
         if percent is None:
             self._battery = None
-            self.lbl_battery.setText("Battery: --")
+            self.lbl_battery.setText(tr("Battery: --", current_language()))
             self.battery_icon.setPixmap(
                 icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
             )
@@ -1081,19 +1235,26 @@ class EmuListItemWidget(QWidget):
                 "#16835d" if getattr(self, "_theme", "dark") == "light" and charging else "#4ade80" if charging else "#536b86" if getattr(self, "_theme", "dark") == "light" else "#aabbd2",
             ).pixmap(BATTERY_ICON_SIZE)
         )
-        suffix = " · Charging" if charging else ""
-        self.lbl_battery.setText(f"Battery: {int(percent)}%{suffix}")
+        self.lbl_battery.setText(
+            tr("Battery: {percent}% · Charging", current_language()).format(percent=int(percent))
+            if charging else tr("Battery: {percent}%", current_language()).format(percent=int(percent))
+        )
 
     def set_connection_state(self, connected: bool):
         self._connected = bool(connected)
         if connected:
             self._update_status_style(self._running)
             return
+
         self._update_status_style(False)
-        self.battery_icon.setPixmap(
-            icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
-        )
-        self.lbl_battery.setText("Waiting for reconnect…")
+        # Connection-state refreshes can run while a page is hidden or a HID
+        # worker is being re-registered. Preserve a valid reading here; the
+        # confirmed disconnect handler explicitly clears it.
+        if self._battery is None:
+            self.battery_icon.setPixmap(
+                icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
+            )
+            self.lbl_battery.setText(tr("Waiting for reconnect…", current_language()))
 
     def is_running(self) -> bool:
         return self._running
@@ -1117,7 +1278,7 @@ class RemoteDeviceRow(QWidget):
         self.session_id = str(session.get("session_id") or "")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(10)
 
         identity = QVBoxLayout()
@@ -1125,9 +1286,22 @@ class RemoteDeviceRow(QWidget):
         name_row = QHBoxLayout()
         name_row.setSpacing(7)
         self.device_icon = QLabel()
-        self.device_icon.setFixedSize(SMALL_ICON_SIZE)
+        self.device_icon.setFixedSize(QSize(24, 24))
+        identity_text = " ".join(
+            str(value)
+            for value in (
+                session.get("name", ""),
+                session.get("platform", ""),
+                session.get("device_type", ""),
+                *(session.get("capabilities") or []),
+            )
+        ).lower()
+        self._is_vita = "vita" in identity_text
         self.device_icon.setPixmap(
-            icon("mobile-screen-button", "#a9cfff").pixmap(SMALL_ICON_SIZE)
+            icon(
+                "gamepad" if self._is_vita else "mobile-screen-button",
+                "#8bdcff",
+            ).pixmap(QSize(24, 24))
         )
         name_row.addWidget(self.device_icon)
         self.name_label = QLabel(str(session.get("name") or "Mobile Device"))
@@ -1142,17 +1316,17 @@ class RemoteDeviceRow(QWidget):
         identity.addWidget(self.capabilities_label)
         layout.addLayout(identity, 1)
 
-        self.state_label = QLabel("●  Connected")
+        self.state_label = QLabel(tr("●  Connected", current_language()))
         self.state_label.setStyleSheet(
             "color:#39d98a; font-size:11px; font-weight:800; padding:4px 8px; "
             "background:rgba(39,190,125,24%); border-radius:8px;"
         )
         layout.addWidget(self.state_label)
 
-        self.permissions_button = QPushButton("Permissions")
+        self.permissions_button = QPushButton(tr("Permissions", current_language()))
         self.permissions_button.setObjectName("remotePermissionsButton")
         self.permissions_button.setToolTip(
-            "Configure PC actions allowed for this remote companion only"
+            tr("Configure PC actions allowed for this remote companion only", current_language())
         )
         self.permissions_button.setMinimumWidth(94)
         self.permissions_button.clicked.connect(
@@ -1160,15 +1334,16 @@ class RemoteDeviceRow(QWidget):
         )
         layout.addWidget(self.permissions_button)
 
-        self.delete_button = QPushButton("Disconnect")
+        self.delete_button = QPushButton(tr("Disconnect", current_language()))
         self.delete_button.setObjectName("remoteDisconnectButton")
-        self.delete_button.setToolTip("Disconnect this phone and remove its virtual controller")
+        self.delete_button.setToolTip(tr("Disconnect this phone and remove its virtual controller", current_language()))
         self.delete_button.clicked.connect(
             lambda: self.disconnect_requested.emit(self.session_id)
         )
         layout.addWidget(self.delete_button)
 
         self.setObjectName("remoteDeviceRow")
+        self.setMinimumHeight(62)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.apply_theme()
 
@@ -1226,7 +1401,7 @@ class RemoteDeviceRow(QWidget):
     def set_busy(self, busy: bool) -> None:
         self.delete_button.setEnabled(not bool(busy))
         self.permissions_button.setEnabled(not bool(busy))
-        self.delete_button.setText("Disconnecting…" if busy else "Disconnect")
+        self.delete_button.setText(tr("Disconnecting…" if busy else "Disconnect", current_language()))
 
 
 class ControllerEmulation(QWidget):
@@ -1237,6 +1412,7 @@ class ControllerEmulation(QWidget):
     def __init__(
         self, settings, controllers_page, hotkey_page, *,
         vigem_available: bool | None = None,
+        theme_switch: QWidget | None = None,
     ):
         super().__init__()
         self.setObjectName("controllerEmulationPage")
@@ -1244,10 +1420,13 @@ class ControllerEmulation(QWidget):
         self._last_raw_hid_emit_at = 0.0
         self._raw_hid_monitor_active = False
         layout_dashboard = QVBoxLayout(self)
+        layout_dashboard.setContentsMargins(16, 14, 16, 14)
+        layout_dashboard.setSpacing(0)
         self.controllers_page = controllers_page
         hid.hid_manager = HIDManager(settings.get_poll_interval_ms() / 1000.0)
         self.hotkey_page = hotkey_page
         self.mappers: dict = {}
+        self._battery_monitors: dict[object, Mapper] = {}
         self._mapping_records: dict[int, dict] = {}
         self._path_records: dict[object, int] = {}
         self._lightbar_outputs: dict[object, DualSenseLightbar] = {}
@@ -1259,6 +1438,10 @@ class ControllerEmulation(QWidget):
         self._reconnect_timer.setInterval(1000)
         self._reconnect_timer.timeout.connect(self._try_reconnect)
         self._reconnect_timer_active = False
+        self._mapping_state_timer = QTimer(self)
+        self._mapping_state_timer.setInterval(750)
+        self._mapping_state_timer.timeout.connect(self._sync_mapping_states)
+        self._mapping_state_timer.start()
         self.controllers_page.battery_updated.connect(self._on_battery_updated)
         hid.hid_manager.device_error.connect(self._on_device_error)
         gamepad_content = QWidget(self)
@@ -1267,19 +1450,18 @@ class ControllerEmulation(QWidget):
         gamepad_layout.setSpacing(8)
 
         lbl_dashboard = QLabel("Controller Emulation")
-        lbl_dashboard.setObjectName("controllerPageTitle")
+        lbl_dashboard.setProperty("uiRole", "pageTitle")
         lbl_dashboard.setAlignment(Qt.AlignLeft)
-        self._page_title = lbl_dashboard
 
         page_subtitle = QLabel(
             "Manage physical controllers and mobile devices from one place."
         )
+        page_subtitle.setProperty("uiRole", "muted")
         page_subtitle.setWordWrap(True)
-        self._page_subtitle = page_subtitle
 
         emu_label = QLabel("Connected and configured devices")
+        emu_label.setProperty("uiRole", "sectionTitle")
         emu_label.setAlignment(Qt.AlignLeft)
-        self._device_section_label = emu_label
 
         self.emu_list = QListWidget()
         self.emu_list.setObjectName("controllerMappingsList")
@@ -1293,32 +1475,33 @@ class ControllerEmulation(QWidget):
         add_btn.setIconSize(ICON_SIZE)
         add_btn.setToolTip("Add a physical HID controller and configure its virtual output.")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_btn.setProperty("uiRole", "primary")
         add_btn.setMinimumHeight(62)
         add_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         add_btn.clicked.connect(self.open_add_controller_dialog)
         add_btn.setStyleSheet("""
             QPushButton#addControllerAction {
-                background:#286fd0;
-                color:#ffffff;
-                border:1px solid #4b91ed;
-                border-radius:12px;
-                padding:10px 20px;
-                font-size:15px;
-                font-weight:800;
-                text-align:left;
+                background: #286fc5;
+                color: #ffffff;
+                border: 1px solid #70b0ff;
+                border-radius: 12px;
+                padding: 10px 20px;
+                font-size: 15px;
+                font-weight: 800;
+                text-align: left;
             }
             QPushButton#addControllerAction:hover {
-                background:#347fdf;
-                border-color:#6aa7f5;
+                background: #347dd4;
+                border-color: #9acaff;
             }
             QPushButton#addControllerAction:pressed {
-                background:#205cae;
+                background: #205cae;
             }
         """)
 
         mobile_btn = QPushButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
-        mobile_btn.setIcon(icon("plus", "#e4fffb"))
+        mobile_btn.setIcon(icon("mobile-screen-button", "#eaffff"))
         mobile_btn.setIconSize(ICON_SIZE)
         mobile_btn.setToolTip(
             "Connect a phone or tablet using a secure QR-code pairing session."
@@ -1327,27 +1510,37 @@ class ControllerEmulation(QWidget):
         mobile_btn.setMinimumHeight(62)
         mobile_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         mobile_btn.clicked.connect(self._start_mobile_pairing)
+        self._mobile_button = mobile_btn
         mobile_btn.setStyleSheet("""
             QPushButton#mobileCompanionAction {
-                background:#174b52;
-                color:#e4fffb;
-                border:1px solid #2e7f83;
-                border-radius:12px;
-                padding:10px 20px;
-                font-size:15px;
-                font-weight:800;
-                text-align:left;
+                background: #176461;
+                color: #eaffff;
+                border: 1px solid #50aaa8;
+                border-radius: 12px;
+                padding: 10px 20px;
+                font-size: 15px;
+                font-weight: 800;
+                text-align: left;
             }
             QPushButton#mobileCompanionAction:hover {
-                background:#1d6268;
-                border-color:#4aa5a1;
+                background: #20756e;
+                border-color: #7bd0ca;
             }
             QPushButton#mobileCompanionAction:pressed {
-                background:#123d43;
+                background: #123d43;
             }
         """)
 
-        gamepad_layout.addWidget(lbl_dashboard)
+        page_heading = QHBoxLayout()
+        page_heading.setContentsMargins(0, 0, 0, 0)
+        page_heading.setSpacing(12)
+        page_heading.addWidget(lbl_dashboard)
+        page_heading.addStretch(1)
+        if theme_switch is not None:
+            page_heading.addWidget(
+                theme_switch, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+        gamepad_layout.addLayout(page_heading)
         gamepad_layout.addWidget(page_subtitle)
         gamepad_layout.addSpacing(8)
 
@@ -1368,66 +1561,69 @@ class ControllerEmulation(QWidget):
         self.vigem_gate.set_vigem_available(
             is_vigem_installed() if vigem_available is None else vigem_available
         )
+        # Keep HidHide below the emulation controls in the same resizable page.
         self.content_splitter = QSplitter(Qt.Orientation.Vertical, self)
         self.content_splitter.setObjectName("controllerContentSplitter")
         self.content_splitter.setChildrenCollapsible(False)
         self.content_splitter.setHandleWidth(7)
         self.content_splitter.addWidget(self.vigem_gate)
-        # HidHide remains available without XInput and can be resized or collapsed.
         self.content_splitter.addWidget(self.hidhide_card)
-        # Child indices do not exist until both panes have been inserted.
         self.content_splitter.setCollapsible(0, False)
         self.content_splitter.setCollapsible(1, False)
         self.content_splitter.setStretchFactor(0, 5)
         self.content_splitter.setStretchFactor(1, 1)
-        self.content_splitter.setSizes([520, 58])
-        self.content_splitter.setStyleSheet(
-            "QSplitter::handle:vertical { "
-            "background: rgba(133, 193, 255, 38%); "
-            "height: 7px; margin: 1px 120px; border-radius: 3px; } "
-            "QSplitter::handle:vertical:hover { "
-            "background: rgba(133, 193, 255, 85%); }"
-        )
+        self.content_splitter.setSizes([520, 64])
         layout_dashboard.addWidget(self.content_splitter, 1)
-        self.apply_theme()
+        self._disable_page_focus()
+
+    @staticmethod
+    def _disable_widget_focus(root: QWidget) -> None:
+        """Disable keyboard focus while preserving normal mouse interaction."""
+        root.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for child in root.findChildren(QWidget):
+            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def _disable_page_focus(self) -> None:
+        self._disable_widget_focus(self)
 
     def apply_theme(self, theme_name: str | None = None) -> None:
-        app = QApplication.instance()
-        theme = theme_name or (
-            app.property("vpadTheme") if app is not None else "dark"
-        )
-        dark = theme != "light"
-        title = "#eaf1ff" if dark else "#253650"
-        muted = "#91a2bc" if dark else "#65758f"
-        section = "#dce8f8" if dark else "#354965"
-        list_bg = "#101a2b" if dark else "#eaf1fb"
-        list_border = "#2b3e59" if dark else "#d3e0f0"
-        self._page_title.setStyleSheet(
-            f"font-size:22px; font-weight:800; color:{title}; padding:4px 2px;"
-        )
-        self._page_subtitle.setStyleSheet(f"color:{muted}; font-size:12px;")
-        self._device_section_label.setStyleSheet(
-            f"font-size:14px; font-weight:750; color:{section}; padding:6px 2px 2px;"
-        )
-        self.emu_list.setStyleSheet(f"""
-            QListWidget#controllerMappingsList {{
-                background: {list_bg}; color: {title};
-                border: 1px solid {list_border}; border-radius: 12px;
-                padding: 8px; outline: none;
-            }}
-            QListWidget#controllerMappingsList::item {{
-                padding: 0; margin: 2px 0;
-                background: transparent; border: none;
-            }}
-        """)
-        self.content_splitter.setStyleSheet(
-            "QSplitter::handle:vertical { "
-            f"background: {'rgba(133, 193, 255, 38%)' if dark else 'rgba(64, 116, 177, 32%)'}; "
-            "height: 7px; margin: 1px 120px; border-radius: 3px; } "
-            "QSplitter::handle:vertical:hover { "
-            f"background: {'rgba(133, 193, 255, 85%)' if dark else 'rgba(64, 116, 177, 70%)'}; }}"
-        )
-        self.hidhide_card.apply_theme(theme)
+        # Keep the icon color consistent with the button's fixed teal surface.
+        self._mobile_button.setIcon(icon("mobile-screen-button", "#eaffff"))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._restore_battery_indicators()
+
+    def _restore_battery_indicators(self) -> None:
+        """Reapply cached HID battery telemetry whenever this page is shown."""
+        cached_states = getattr(self.controllers_page, "battery_states", {})
+        for record in self._mapping_records.values():
+            if record.get("waiting"):
+                continue
+
+            path = record.get("path")
+            widget = record.get("widget")
+            if path is None or widget is None:
+                continue
+
+            battery = cached_states.get(path)
+            if battery is None:
+                mapper = self.mappers.get(path) or self._battery_monitors.get(path)
+                battery = getattr(mapper, "_last_battery", None)
+
+            if battery is None:
+                continue
+
+            try:
+                percent, charging = int(battery[0]), bool(battery[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+
+            controller_type = self._controller_type(record.get("last_device") or {})
+            if controller_type in {"Dualsense", "Dualshock4"} and not 1 <= percent <= 100:
+                continue
+
+            widget.set_battery(percent, charging)
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)
@@ -1504,8 +1700,8 @@ class ControllerEmulation(QWidget):
         return list(reversed(labels)), list(reversed(paths))
 
     def open_add_controller_dialog(self):
-        dialog = AddControllerDialog(self)
-        dialog.emu_list.addItem("Emulate Xbox")
+        dialog = AddControllerDialog(self, language=self.settings.get_ui_language())
+        dialog.add_output("Emulate Xbox")
         dialog.emu_list.setCurrentRow(0)
         hid_path_list: list[dict] = []
 
@@ -1594,6 +1790,7 @@ class ControllerEmulation(QWidget):
         self.emu_list.setItemWidget(item, widget)
         self._remote_device_items[session_id] = item
         self._remote_device_widgets[session_id] = widget
+        self._disable_page_focus()
 
     def _remove_remote_device_row(self, session_id: str) -> None:
         session_id = str(session_id)
@@ -1630,9 +1827,6 @@ class ControllerEmulation(QWidget):
 
             if new_path and existing_device and existing_device.get("path") == new_path:
                 self.emu_list.setCurrentItem(existing_item)
-                existing_widget = self.emu_list.itemWidget(existing_item)
-                if existing_widget:
-                    existing_widget.setFocus()
                 QMessageBox.information(self, "Already added",
                                         f"Device '{hid_choice}' is already in the emulated devices list.")
                 return False
@@ -1651,6 +1845,7 @@ class ControllerEmulation(QWidget):
 
         self.emu_list.addItem(item)
         self.emu_list.setItemWidget(item, widget)
+        self._disable_page_focus()
 
         widget.emulate_requested.connect(self._on_emulate_requested)
         widget.delete_requested.connect(lambda w=widget, i=item: self._on_delete_requested(w, i))
@@ -2056,6 +2251,8 @@ class ControllerEmulation(QWidget):
             return False
 
         reconnecting = bool(record and record.get("waiting"))
+        previous_monitor = self._battery_monitors.get(path)
+        worker_was_running = path in getattr(hid.hid_manager, "_workers", {})
 
         try:
             controller = hid.hid_manager.start_polling(
@@ -2079,10 +2276,13 @@ class ControllerEmulation(QWidget):
             )
         except Exception as exc:
             logger.exception("Failed to start controller mapping")
-            try:
-                hid.hid_manager.stop_polling(path)
-            except Exception:
-                pass
+            if previous_monitor is None or not worker_was_running:
+                try:
+                    hid.hid_manager.stop_polling(path)
+                except Exception:
+                    pass
+            if not worker_was_running:
+                self._battery_monitors.pop(path, None)
             return False
 
         key = id(item)
@@ -2094,12 +2294,15 @@ class ControllerEmulation(QWidget):
             "last_device": device,
             "path": path,
             "waiting": False,
+            "emulating": True,
             "battery_state": None,
             "low_battery_notified": False,
         }
+        should_emulate = bool(record.get("emulating", True))
         record["last_device"] = device
         record["path"] = path
         record["waiting"] = False
+        record["emulating"] = should_emulate
         record["battery_state"] = None
         record["low_battery_notified"] = False
         self._mapping_records[key] = record
@@ -2114,8 +2317,18 @@ class ControllerEmulation(QWidget):
         wtuple = getattr(hid.hid_manager, "_workers", {}).get(path)
         if wtuple:
             _, worker, _ = wtuple
+            if previous_monitor is not None and not worker_was_running:
+                self._battery_monitors.pop(path, None)
+                previous_monitor = None
             try:
+                if previous_monitor is not None:
+                    try:
+                        worker.data_received.disconnect(previous_monitor.handle_hid_data)
+                    except (RuntimeError, TypeError):
+                        pass
                 worker.data_received.connect(mapper.handle_hid_data)
+                if previous_monitor is not None:
+                    self._battery_monitors.pop(path, None)
                 if mapper.gyro_steering is not None:
                     worker.sensor_calibration.connect(mapper.set_gyro_factory_calibration)
                     calibration = getattr(controller, "sensor_calibration", None)
@@ -2125,8 +2338,10 @@ class ControllerEmulation(QWidget):
                 logger.warning("HID worker for %s was deleted before connecting signals", path)
 
         mapper.start()
+        if not should_emulate:
+            self._stop_mapping(path, keep_polling=True)
+        widget.set_running(should_emulate)
         widget.set_connection_state(True)
-        widget.set_battery(None)
         if reconnecting:
             self.notification_requested.emit(
                 "Controller reconnected",
@@ -2135,18 +2350,39 @@ class ControllerEmulation(QWidget):
             )
         return True
 
-    def _stop_mapping(self, path: str) -> None:
+    def _stop_mapping(self, path: str, *, keep_polling: bool = False) -> None:
+        """Stop virtual output, optionally retaining HID polling for battery telemetry."""
         mapper = self.mappers.pop(path, None)
-        self._path_records.pop(path, None)
         if mapper is not None:
             try:
                 mapper.stop()
             except Exception:
+                logger.exception("Could not stop mapper for %s", path)
+
+        if keep_polling:
+            if mapper is not None:
+                self._battery_monitors[path] = mapper
+            return
+
+        self._path_records.pop(path, None)
+        monitor = self._battery_monitors.pop(path, None)
+        worker_tuple = getattr(hid.hid_manager, "_workers", {}).get(path)
+        if monitor is not None and worker_tuple is not None:
+            try:
+                worker_tuple[1].data_received.disconnect(monitor.handle_hid_data)
+            except (RuntimeError, TypeError):
                 pass
         try:
             hid.hid_manager.stop_polling(path)
         except Exception:
-            pass
+            logger.exception("Could not stop HID polling for %s", path)
+
+        clear_battery = getattr(self.controllers_page, "clear_battery", None)
+        if callable(clear_battery):
+            try:
+                clear_battery(path)
+            except Exception:
+                logger.debug("Could not clear battery state for %s", path, exc_info=True)
 
     def _on_emulate_requested(self, hid_choice: str, emu: str, widget: EmuListItemWidget):
         item = self._find_item_by_widget(widget)
@@ -2170,24 +2406,62 @@ class ControllerEmulation(QWidget):
         key = id(item)
 
         if running:
-            if key in self._mapping_records and self._mapping_records[key].get("waiting"):
+            record = self._mapping_records.get(key)
+            if record is not None and record.get("waiting"):
+                record["emulating"] = True
                 self._ensure_reconnect_timer()
                 return
+            if record is not None:
+                record["emulating"] = True
             if path in self.mappers:
+                # The mapper registry is authoritative. Repair stale button text
+                # instead of allowing a duplicate start/stop request.
+                widget.set_running(True)
+                widget.set_connection_state(True)
                 return
-            if self._start_mapping(item, widget, device):
+            if self._start_mapping(item, widget, device, record=record):
+                widget.set_running(True)
+                widget.set_connection_state(True)
                 self._ensure_reconnect_timer()
             else:
                 widget.set_running(False)
 
         else:
-            record = self._mapping_records.pop(key, None)
+            record = self._mapping_records.get(key)
             actual_path = record.get("path") if record else path
-            if actual_path:
-                self._stop_mapping(actual_path)
-            widget.set_battery(None)
-            widget.set_connection_state(True)
+            if record is not None and actual_path and not record.get("waiting"):
+                # Keep the physical HID reader alive. The stopped Mapper now
+                # decodes only battery reports until emulation is started again.
+                self._stop_mapping(actual_path, keep_polling=True)
+                record["emulating"] = False
+                record["battery_state"] = None
+                widget.set_running(False)
+                widget.set_connection_state(True)
+            else:
+                self._mapping_records.pop(key, None)
+                if actual_path:
+                    self._stop_mapping(actual_path)
+                widget.set_running(False)
+                widget.set_connection_state(False)
             self._maybe_stop_reconnect_timer()
+
+    def _sync_mapping_states(self) -> None:
+        """Keep each row synchronized with the actual mapper and HID worker state."""
+        workers = getattr(hid.hid_manager, "_workers", {})
+        for record in list(self._mapping_records.values()):
+            widget = record.get("widget")
+            if widget is None:
+                continue
+            if record.get("waiting"):
+                widget.set_running(bool(record.get("emulating", True)))
+                widget.set_connection_state(False)
+                continue
+
+            path = record.get("path")
+            active_mapper = bool(path and path in self.mappers)
+            connected_reader = bool(path and path in workers)
+            widget.set_running(active_mapper)
+            widget.set_connection_state(connected_reader)
 
     def _on_battery_updated(self, path, percent: int, charging: bool) -> None:
         key = self._path_records.get(path)
@@ -2243,7 +2517,12 @@ class ControllerEmulation(QWidget):
 
         # Mark the transition first so duplicate worker errors cannot enqueue
         # multiple disconnect notifications while cleanup is in progress.
-        record["waiting"] = True
+        should_reconnect = self._auto_reconnect_enabled()
+        should_emulate = bool(
+            record.get("emulating", record["widget"].is_running())
+        )
+        record["waiting"] = should_reconnect
+        record["emulating"] = should_emulate
         record["battery_state"] = None
         record["low_battery_notified"] = False
         logger.warning("Controller device lost at %s: %s", path, message)
@@ -2255,9 +2534,10 @@ class ControllerEmulation(QWidget):
         self._stop_mapping(path)
         self._stop_lightbar_output(path)
         record["path"] = None
+        record["widget"].set_running(bool(record.get("emulating")))
         record["widget"].set_connection_state(False)
         record["widget"].set_battery(None)
-        if self._auto_reconnect_enabled():
+        if should_reconnect:
             self._ensure_reconnect_timer()
 
     @staticmethod
@@ -2294,7 +2574,7 @@ class ControllerEmulation(QWidget):
     def _try_reconnect(self) -> None:
         waiting = [
             record for record in self._mapping_records.values()
-            if record.get("waiting") and record["widget"].is_running()
+            if record.get("waiting")
         ]
         if not waiting:
             self._maybe_stop_reconnect_timer()
@@ -2350,8 +2630,12 @@ class ControllerEmulation(QWidget):
         self._maybe_stop_reconnect_timer()
 
     def shutdown(self) -> None:
+        self._mapping_state_timer.stop()
         for path in list(self.mappers):
             self._stop_mapping(path)
+        for path in list(self._battery_monitors):
+            self._stop_mapping(path)
+        self._battery_monitors.clear()
         for path in list(self._lightbar_outputs):
             self._stop_lightbar_output(path)
         self._mapping_records.clear()
