@@ -710,6 +710,11 @@ class MainWindow(QMainWindow):
     def _show_status_notification(
         self, title: str, message: str, kind: str = "success"
     ) -> None:
+        payload = StatusToast.normalize_payload(title, message, kind)
+        if payload is None:
+            return
+        title, message, kind = payload
+
         if (not self.isVisible() or self.isMinimized()) and self.tray_icon is not None:
             self.tray_icon.showMessage(
                 title,
@@ -1510,4 +1515,5 @@ class _CaptionButton(QPushButton):
             painter.drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5))
             painter.drawLine(QPointF(5.5, -5.5), QPointF(-5.5, 5.5))
         painter.end()
+
 
