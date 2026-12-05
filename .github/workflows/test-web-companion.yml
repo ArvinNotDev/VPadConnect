@@ -223,7 +223,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q tests/test_tray_icon.py
 
-      - name: Test ViGEm target teardown and repeated emulation lifecycle\n        run: python -m pytest -q tests/test_virtual_gamepad_lifecycle.py\n\n      - name: Test controller UI actions and light theme
+      - name: Test ViGEm target teardown and repeated emulation lifecycle
+        run: python -m pytest -q tests/test_virtual_gamepad_lifecycle.py
+
+      - name: Test controller UI actions and light theme
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q tests/test_controller_ui.py

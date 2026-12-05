@@ -1,3 +1,4 @@
+import logging
 import vgamepad as vg
 import time
 import threading
@@ -6,6 +7,8 @@ from core.utils.hotkeys import Hotkey
 from core.utils.hotkey_commander import HotkeyCommander
 from core.dualsense_rumble import DualSenseRumble
 from core.dualshock4_rumble import DualShock4Rumble
+
+logger = logging.getLogger("vpadconnect.emulator")
 
 
 media_functions = {
