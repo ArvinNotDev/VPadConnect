@@ -1280,7 +1280,7 @@ class ControllerEmulation(QWidget):
         add_btn.setStyleSheet("""
             QPushButton#addControllerAction {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #4b98f4, stop:0.42 #2d7ddd, stop:1 #1d59ae);
+                    stop:0 #3f8fe8, stop:0.48 #286fc5, stop:1 #1d559c);
                 color: #ffffff;
                 border: 1px solid #70b0ff;
                 border-radius: 12px;
@@ -1291,7 +1291,7 @@ class ControllerEmulation(QWidget):
             }
             QPushButton#addControllerAction:hover {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #68adff, stop:0.45 #3889ed, stop:1 #2368c6);
+                    stop:0 #55a2f5, stop:0.48 #347fd8, stop:1 #245fae);
                 border-color: #9acaff;
             }
             QPushButton#addControllerAction:pressed {
@@ -1314,7 +1314,7 @@ class ControllerEmulation(QWidget):
         mobile_btn.setStyleSheet("""
             QPushButton#mobileCompanionAction {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #278b8a, stop:0.44 #17696b, stop:1 #10494f);
+                    stop:0 #25827f, stop:0.48 #176461, stop:1 #104a49);
                 color: #eaffff;
                 border: 1px solid #50aaa8;
                 border-radius: 12px;
@@ -1325,7 +1325,7 @@ class ControllerEmulation(QWidget):
             }
             QPushButton#mobileCompanionAction:hover {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #3ba9a7, stop:0.45 #218083, stop:1 #15585f);
+                    stop:0 #36a19b, stop:0.48 #1d7772, stop:1 #145650);
                 border-color: #7bd0ca;
             }
             QPushButton#mobileCompanionAction:pressed {

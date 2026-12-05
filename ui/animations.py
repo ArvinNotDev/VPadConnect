@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import (
-    QAbstractAnimation,
     QEvent,
     QEasingCurve,
     QParallelAnimationGroup,
@@ -17,11 +16,12 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRect,
     QRectF,
+    QPointF,
     Qt,
     QObject,
     Property,
 )
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -203,92 +203,124 @@ class AnimatedTabBar(QTabBar):
 
 
 class GlossyActionButton(QPushButton):
-    """A glossy action button with a moving diagonal light sweep on hover."""
+    """Fast specular reflection that tracks the cursor instead of looping."""
+
+    REFLECTION_MS = 62
+    FADE_MS = 88
 
     def __init__(self, text: str, parent=None) -> None:
         super().__init__(text, parent)
-        self._shine_position = -1.2
-        self._shine_hovered = False
-        self._shine_animation = QPropertyAnimation(
-            self, b"shinePosition", self
-        )
-        self._shine_animation.setDuration(1250)
-        self._shine_animation.setStartValue(-1.2)
-        self._shine_animation.setEndValue(1.2)
-        self._shine_animation.setEasingCurve(QEasingCurve.Type.InOutSine)
-        self._shine_animation.setLoopCount(-1)
+        self._reflection_position = QPointF(-120.0, -120.0)
+        self._shine_intensity = 0.0
+        self._hovered = False
+        self._reflection_animation = QPropertyAnimation(self, b"reflectionPosition", self)
+        self._reflection_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._shine_animation = QPropertyAnimation(self, b"shineIntensity", self)
+        self._shine_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
-    def get_shine_position(self) -> float:
-        return self._shine_position
+    def get_reflection_position(self) -> QPointF:
+        return QPointF(self._reflection_position)
 
-    def set_shine_position(self, value: float) -> None:
-        self._shine_position = float(value)
+    def set_reflection_position(self, value: QPointF) -> None:
+        self._reflection_position = QPointF(value)
         self.update()
 
-    shinePosition = Property(float, get_shine_position, set_shine_position)
+    reflectionPosition = Property(QPointF, get_reflection_position, set_reflection_position)
+
+    def get_shine_intensity(self) -> float:
+        return self._shine_intensity
+
+    def set_shine_intensity(self, value: float) -> None:
+        self._shine_intensity = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    shineIntensity = Property(float, get_shine_intensity, set_shine_intensity)
+
+    def _animate_value(self, animation, start, end, duration: int, is_reflection: bool) -> None:
+        animation.stop()
+        animation.setDuration(max(1, duration))
+        animation.setStartValue(start)
+        animation.setEndValue(end)
+        if animations_enabled():
+            animation.start()
+        elif is_reflection:
+            self.set_reflection_position(end)
+        else:
+            self.set_shine_intensity(end)
+
+    def _track_pointer(self, position: QPointF) -> None:
+        target = QPointF(
+            max(8.0, min(float(self.width() - 8), position.x())),
+            max(6.0, min(float(self.height() - 6), position.y())),
+        )
+        self._animate_value(
+            self._reflection_animation, self._reflection_position, target,
+            self.REFLECTION_MS, True,
+        )
 
     def enterEvent(self, event) -> None:
-        self._shine_hovered = True
-        if animations_enabled():
-            self._shine_animation.stop()
-            self._shine_animation.setDirection(
-                QAbstractAnimation.Direction.Forward
-            )
-            self._shine_animation.start()
-        else:
-            self.set_shine_position(0.0)
+        self._hovered = True
+        self._track_pointer(QPointF(self.mapFromGlobal(QCursor.pos())))
+        self._animate_value(
+            self._shine_animation, self._shine_intensity, 0.72, self.FADE_MS, False
+        )
         super().enterEvent(event)
 
+    def mouseMoveEvent(self, event) -> None:
+        if self._hovered:
+            self._track_pointer(event.position())
+        super().mouseMoveEvent(event)
+
     def leaveEvent(self, event) -> None:
-        self._shine_hovered = False
-        self._shine_animation.stop()
-        self.set_shine_position(1.35)
+        self._hovered = False
+        self._animate_value(
+            self._shine_animation, self._shine_intensity, 0.0, self.FADE_MS, False
+        )
+        self._animate_value(
+            self._reflection_animation, self._reflection_position,
+            QPointF(-120.0, -120.0), self.FADE_MS, True,
+        )
         super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-
+        intensity = self._shine_intensity
+        if intensity <= 0.005:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        surface = QPainterPath()
-        surface.addRoundedRect(
-            QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0),
-            10.0,
-            10.0,
-        )
-        painter.setClipPath(surface)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0), 11.0, 11.0)
+        painter.setClipPath(clip)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
 
-        if self._shine_hovered:
-            band_width = max(48, int(self.width() * 0.42))
-            center = (
-                (self._shine_position + 1.2) / 2.4
-            ) * (self.width() + 2 * band_width) - band_width
-            beam = QLinearGradient(
-                center - band_width, 0,
-                center + band_width, self.height(),
-            )
-            beam.setColorAt(0.0, QColor(255, 255, 255, 0))
-            beam.setColorAt(0.40, QColor(255, 255, 255, 0))
-            beam.setColorAt(0.50, QColor(255, 255, 255, 48))
-            beam.setColorAt(0.60, QColor(255, 255, 255, 0))
-            beam.setColorAt(1.0, QColor(255, 255, 255, 0))
-            painter.setCompositionMode(
-                QPainter.CompositionMode.CompositionMode_Screen
-            )
-            painter.fillPath(surface, beam)
-        else:
-            gloss = QLinearGradient(0, 0, 0, max(1, self.height() * 0.52))
-            gloss.setColorAt(0.0, QColor(255, 255, 255, 26))
-            gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
-            painter.fillPath(surface, gloss)
+        center = self._reflection_position
+        radius = max(56.0, min(self.width(), self.height()) * 0.72)
+        bloom = QRadialGradient(center, radius)
+        bloom.setColorAt(0.0, QColor(255, 255, 255, round(56 * intensity)))
+        bloom.setColorAt(0.34, QColor(255, 255, 255, round(24 * intensity)))
+        bloom.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bloom)
+        painter.drawEllipse(QRectF(center.x() - radius, center.y() - radius,
+                                   radius * 2.0, radius * 2.0))
 
-        painter.setCompositionMode(
-            QPainter.CompositionMode.CompositionMode_SourceOver
-        )
-        painter.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(surface)
+        painter.save()
+        painter.translate(center)
+        painter.rotate(-17.0)
+        width = max(23.0, min(38.0, self.width() * 0.075))
+        streak = QLinearGradient(-width, 0, width, 0)
+        streak.setColorAt(0.0, QColor(255, 255, 255, 0))
+        streak.setColorAt(0.28, QColor(255, 255, 255, round(16 * intensity)))
+        streak.setColorAt(0.50, QColor(255, 255, 255, round(74 * intensity)))
+        streak.setColorAt(0.72, QColor(255, 255, 255, round(16 * intensity)))
+        streak.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setBrush(streak)
+        painter.drawRoundedRect(QRectF(-width, -self.height() * 0.72,
+                                       width * 2.0, self.height() * 1.44), width, width)
+        painter.restore()
         painter.end()
 
 

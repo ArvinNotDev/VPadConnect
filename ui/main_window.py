@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor, QPixmap
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor
 
 from ui.theme_manager import ThemeManager
-from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
+from ui.animations import AnimatedTabBar, ButtonHoverAnimations, animations_enabled
+from ui.animated_tabs import AnimatedTabWidget
 from ui.cursor_spotlight import CursorSpotlight
 from ui.desktop_palette import desktop_palette
 from ui.profile_thumbnail import profile_thumbnail
@@ -47,41 +47,6 @@ from core.dev_logging import configure_developer_logging
 logger = logging.getLogger("vpadconnect.main_window")
 
 
-class _CarbonBackground(QWidget):
-    """Paint a seamless, tiled carbon-fiber texture across the whole app canvas."""
-
-    TILE_SIZE = 64
-
-    def __init__(self, parent: QWidget, theme: str) -> None:
-        super().__init__(parent)
-        self._theme = "light" if theme == "light" else "dark"
-        self._tile = QPixmap()
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setGeometry(parent.rect())
-        self.set_theme(self._theme)
-        self.lower()
-
-    def set_theme(self, theme: str) -> None:
-        self._theme = "light" if theme == "light" else "dark"
-        svg_path = resource_path("ui", "themes", f"carbon-{self._theme}.svg")
-        renderer = QSvgRenderer(str(svg_path))
-        tile = QPixmap(self.TILE_SIZE, self.TILE_SIZE)
-        tile.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(tile)
-        renderer.render(painter, QRectF(0, 0, self.TILE_SIZE, self.TILE_SIZE))
-        painter.end()
-        self._tile = tile
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(desktop_palette(self._theme).canvas))
-        if not self._tile.isNull():
-            painter.drawTiledPixmap(self.rect(), self._tile)
-        painter.end()
-
-
 class MainWindow(QMainWindow):
     gyro_shortcut_requested = Signal()
 
@@ -90,7 +55,7 @@ class MainWindow(QMainWindow):
     WINDOW_HEIGHT = 760
     MIN_WINDOW_WIDTH = 930
     MIN_WINDOW_HEIGHT = 540
-    NAV_PAGE_INDICES = (0, 1, 3, 2, 4)
+    NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
     IDX_CONTROLLER_EMULATION = 0
     IDX_HOTKEY = 1
     IDX_INPUT_TEST = 2
@@ -150,9 +115,6 @@ class MainWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
         self.setCentralWidget(central)
-        self._carbon_background = _CarbonBackground(
-            central, self.settings.get_ui_theme()
-        )
 
         # The caption is separate from app navigation. The unused space remains draggable.
         header = _DraggableTitleBar(self)
@@ -333,8 +295,9 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(navigation_row)
 
         # Keep the original page mapping; the profile selector remains in the navigation row.
-        self.pages = AnimatedStackedWidget()
+        self.pages = AnimatedTabWidget(animation_mode="slide_fade", duration=180, distance=18)
         self.pages.setObjectName("content_stack")
+        self.pages.tabBar().hide()
 
         controllers_page = ControllersPage(
             self.settings, vigem_available=self.vigem_available
@@ -358,7 +321,7 @@ class MainWindow(QMainWindow):
         self.controllers_page.vigem_recheck_requested.connect(
             self._refresh_vigem_status
         )
-        self.pages.addWidget(self.controller_emulation_page)
+        self.pages.addTab(self.controller_emulation_page, "")
 
         # Keep Web Companion as an internal service owned by the main window.
         # Pairing is initiated from Controller Emulation, not a separate page.
@@ -372,14 +335,13 @@ class MainWindow(QMainWindow):
             self._refresh_vigem_status
         )
         self.controller_emulation_page.set_web_remote_service(self.web_remote_page)
-        self.pages.addWidget(hotkey_page)
+        self.pages.addTab(hotkey_page, "")
 
         self.profiles_page = ProfilesPage(self.profile_manager, self.settings)
         self.profiles_page.profile_loaded.connect(self._on_profile_loaded)
         self.profiles_page.profile_changed.connect(self._refresh_profile_selector)
-        self.pages.addWidget(self.profiles_page)
-
-        self.pages.addWidget(controllers_page)
+        self.pages.addTab(controllers_page, "")
+        self.pages.addTab(self.profiles_page, "")
 
         self.settings_page = SettingsPage(
             self.theme_manager, self.settings, self.profile_manager, self.hotkey
@@ -390,7 +352,7 @@ class MainWindow(QMainWindow):
         self.settings_page.raw_hid_monitor_state_changed.connect(
             self.controller_emulation_page.set_raw_hid_monitor_active
         )
-        self.pages.addWidget(self.settings_page)
+        self.pages.addTab(self.settings_page, "")
         self.settings_page.combo_lang.currentIndexChanged.connect(
             lambda _index: self._apply_language()
         )
@@ -450,9 +412,6 @@ class MainWindow(QMainWindow):
                 8 if compact else 14,
             )
             self._main_layout.setSpacing(6 if compact else 9)
-        central = self.centralWidget()
-        if central is not None and hasattr(self, "_carbon_background"):
-            self._carbon_background.setGeometry(central.rect())
         self._position_theme_switch()
 
     def _position_theme_switch(self) -> None:
@@ -523,8 +482,6 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "donate_button"):
             return
         self.donate_button.setIcon(icon("mug-hot", desktop_palette(theme_name).muted))
-        if hasattr(self, "_carbon_background"):
-            self._carbon_background.set_theme(theme_name)
         self._refresh_profile_chevron()
         self._refresh_nav_icons()
         if self.isVisible():
@@ -756,12 +713,8 @@ class MainWindow(QMainWindow):
 
     def _on_menu_index_changed(self, index: int) -> None:
         if 0 <= index < len(self.NAV_PAGE_INDICES):
-            previous = self._previous_navigation_index
-            direction = 1 if index > previous else -1
-            self._previous_navigation_index = index
-            self.pages.setCurrentIndex(
-                self.NAV_PAGE_INDICES[index], direction=direction
-            )
+            self.pages.setLayoutDirection(self.menu.layoutDirection())
+            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
             self._refresh_nav_icons()
 
     def _sync_caption_controls(self) -> None:

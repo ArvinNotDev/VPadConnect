@@ -2,9 +2,8 @@
 QWidget { font-family: "Segoe UI", sans-serif; font-size: 13px; color: @text@; }
 QWidget:disabled { color: @disabled@; }
 QMainWindow { background: @canvas@; }
-QWidget#app_root { background-color: @canvas@; }
+QWidget#app_root { background: @canvas@; }
 QWidget#app_body { background: transparent; }
-QStackedWidget#content_stack > QWidget { background: transparent; }
 QDialog, QMessageBox { background: @chrome@; }
 QLabel { background: transparent; }
 QLabel[uiRole="pageTitle"], QLabel#profilesPageTitle, QLabel#profileName,
@@ -23,7 +22,7 @@ QToolTip { color: @text@; background: @surface@; border: 1px solid @control_bord
     padding: 5px 8px; }
 
 QWidget#app_header {
-    background: transparent;
+    background: @chrome@;
     border-bottom: 1px solid @border@;
     min-height: 56px;
 }
@@ -31,7 +30,13 @@ QLabel#brand_title { font-size: 18px; font-weight: 750; }
 QFrame#navigation_row {
     background: transparent; border: none;
 }
-QStackedWidget#content_stack {
+QTabWidget#content_stack {
+    background: transparent; border: none;
+}
+QTabWidget#content_stack::pane {
+    background: transparent; border: none; padding: 0;
+}
+QTabWidget#content_stack QStackedWidget {
     background: transparent; border: none;
 }
 QTabBar::tab {
