@@ -31,7 +31,7 @@ from core.dualsense_lightbar import (
     is_dualsense_device,
     resolve_lightbar_color,
 )
-from ui.i18n import tr
+from ui.i18n import current_language, tr
 from ui.desktop_palette import desktop_palette
 from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
@@ -1191,7 +1191,7 @@ class EmuListItemWidget(QWidget):
     def set_running(self, running: bool):
         self._running = bool(running)
         self._update_status_style(self._running)
-        self.btn_emulate.setText("Stop" if self._running else "Emulate")
+        self.btn_emulate.setText(tr("Stop" if self._running else "Emulate", current_language()))
 
     def set_device(self, device):
         self.device = device
@@ -1206,7 +1206,7 @@ class EmuListItemWidget(QWidget):
     def set_battery(self, percent: int | None, charging: bool = False):
         if percent is None:
             self._battery = None
-            self.lbl_battery.setText("Battery: --")
+            self.lbl_battery.setText(tr("Battery: --", current_language()))
             self.battery_icon.setPixmap(
                 icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
             )
@@ -1218,8 +1218,10 @@ class EmuListItemWidget(QWidget):
                 "#16835d" if getattr(self, "_theme", "dark") == "light" and charging else "#4ade80" if charging else "#536b86" if getattr(self, "_theme", "dark") == "light" else "#aabbd2",
             ).pixmap(BATTERY_ICON_SIZE)
         )
-        suffix = " · Charging" if charging else ""
-        self.lbl_battery.setText(f"Battery: {int(percent)}%{suffix}")
+        self.lbl_battery.setText(
+            tr("Battery: {percent}% · Charging", current_language()).format(percent=int(percent))
+            if charging else tr("Battery: {percent}%", current_language()).format(percent=int(percent))
+        )
 
     def set_connection_state(self, connected: bool):
         self._connected = bool(connected)
@@ -1230,7 +1232,7 @@ class EmuListItemWidget(QWidget):
         self.battery_icon.setPixmap(
             icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
         )
-        self.lbl_battery.setText("Waiting for reconnect…")
+        self.lbl_battery.setText(tr("Waiting for reconnect…", current_language()))
 
     def is_running(self) -> bool:
         return self._running
@@ -1279,17 +1281,17 @@ class RemoteDeviceRow(QWidget):
         identity.addWidget(self.capabilities_label)
         layout.addLayout(identity, 1)
 
-        self.state_label = QLabel("●  Connected")
+        self.state_label = QLabel(tr("●  Connected", current_language()))
         self.state_label.setStyleSheet(
             "color:#39d98a; font-size:11px; font-weight:800; padding:4px 8px; "
             "background:rgba(39,190,125,24%); border-radius:8px;"
         )
         layout.addWidget(self.state_label)
 
-        self.permissions_button = QPushButton("Permissions")
+        self.permissions_button = QPushButton(tr("Permissions", current_language()))
         self.permissions_button.setObjectName("remotePermissionsButton")
         self.permissions_button.setToolTip(
-            "Configure PC actions allowed for this remote companion only"
+            tr("Configure PC actions allowed for this remote companion only", current_language())
         )
         self.permissions_button.setMinimumWidth(94)
         self.permissions_button.clicked.connect(
@@ -1297,9 +1299,9 @@ class RemoteDeviceRow(QWidget):
         )
         layout.addWidget(self.permissions_button)
 
-        self.delete_button = QPushButton("Disconnect")
+        self.delete_button = QPushButton(tr("Disconnect", current_language()))
         self.delete_button.setObjectName("remoteDisconnectButton")
-        self.delete_button.setToolTip("Disconnect this phone and remove its virtual controller")
+        self.delete_button.setToolTip(tr("Disconnect this phone and remove its virtual controller", current_language()))
         self.delete_button.clicked.connect(
             lambda: self.disconnect_requested.emit(self.session_id)
         )
@@ -1363,7 +1365,7 @@ class RemoteDeviceRow(QWidget):
     def set_busy(self, busy: bool) -> None:
         self.delete_button.setEnabled(not bool(busy))
         self.permissions_button.setEnabled(not bool(busy))
-        self.delete_button.setText("Disconnecting…" if busy else "Disconnect")
+        self.delete_button.setText(tr("Disconnecting…" if busy else "Disconnect", current_language()))
 
 
 class ControllerEmulation(QWidget):

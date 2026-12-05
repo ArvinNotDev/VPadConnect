@@ -373,18 +373,9 @@ class SettingsPage(QWidget):
         self.combo_theme.setMinimumWidth(120)
         self.combo_theme.view().setMinimumWidth(140)
 
-        theme_names = []
-        try:
-            base = getattr(self.theme_manager, "base_path", None)
-            if base and os.path.isdir(base):
-                for f in os.listdir(base):
-                    if f.endswith(".qss"):
-                        theme_names.append(os.path.splitext(f)[0])
-        except Exception:
-            theme_names = []
-        if not theme_names:
-            theme_names = ["dark", "light"]
-        self.combo_theme.addItems(theme_names)
+        theme_names = ["dark", "light"]
+        for theme_name in theme_names:
+            self.combo_theme.addItem(theme_name.title(), theme_name)
         ui_form.addRow("Theme", self.combo_theme)
 
         self.chk_reduced_motion = QCheckBox("Reduce interface animations")
@@ -721,8 +712,9 @@ class SettingsPage(QWidget):
             current_theme = self.settings.get_ui_theme()
         except Exception:
             current_theme = "dark"
-        if current_theme in [self.combo_theme.itemText(i) for i in range(self.combo_theme.count())]:
-            self.combo_theme.setCurrentText(current_theme)
+        theme_index = self.combo_theme.findData(current_theme)
+        if theme_index >= 0:
+            self.combo_theme.setCurrentIndex(theme_index)
         try:
             self.chk_reduced_motion.setChecked(self.settings.get_ui_reduced_motion())
         except Exception:
@@ -1073,7 +1065,9 @@ class SettingsPage(QWidget):
             language_codes = [self.combo_lang.itemData(i) for i in range(self.combo_lang.count())]
             if language in language_codes:
                 self.combo_lang.setCurrentIndex(language_codes.index(language))
-            self.combo_theme.setCurrentText(self.settings.get_ui_theme())
+            theme_index = self.combo_theme.findData(self.settings.get_ui_theme())
+            if theme_index >= 0:
+                self.combo_theme.setCurrentIndex(theme_index)
             self.chk_reduced_motion.setChecked(self.settings.get_ui_reduced_motion())
             self.chk_debug.setChecked(self.settings.get_developer_debug())
             self.chk_raw_hid.setChecked(self.settings.get_raw_hid_debug())
@@ -1119,7 +1113,7 @@ class SettingsPage(QWidget):
 
         # UI
         self.settings.set_ui_language(self.combo_lang.currentData() or "eng")
-        self.settings.set_ui_theme(self.combo_theme.currentText())
+        self.settings.set_ui_theme(self.combo_theme.currentData() or "dark")
         self.settings.set_ui_reduced_motion(self.chk_reduced_motion.isChecked())
 
         # Developer
@@ -1197,11 +1191,10 @@ class SettingsPage(QWidget):
         self.lbl_autosave_status.setText(
             tr("✓ Auto-saved", self.settings.get_ui_language())
         )
-        if self.combo_theme.currentText() != getattr(
-            self.theme_manager, "current_theme", ""
-        ):
+        selected_theme = self.combo_theme.currentData() or "dark"
+        if selected_theme != getattr(self.theme_manager, "current_theme", ""):
             try:
-                self.theme_manager.apply_theme(self.combo_theme.currentText())
+                self.theme_manager.apply_theme(selected_theme)
             except Exception:
                 pass
 
@@ -1369,8 +1362,9 @@ class SettingsPage(QWidget):
         if "eng" in language_codes:
             self.combo_lang.setCurrentIndex(language_codes.index("eng"))
         self.chk_reduced_motion.setChecked(False)
-        if "dark" in [self.combo_theme.itemText(i) for i in range(self.combo_theme.count())]:
-            self.combo_theme.setCurrentText("dark")
+        dark_index = self.combo_theme.findData("dark")
+        if dark_index >= 0:
+            self.combo_theme.setCurrentIndex(dark_index)
         else:
             if self.combo_theme.count() > 0:
                 self.combo_theme.setCurrentIndex(0)
@@ -1380,7 +1374,9 @@ class SettingsPage(QWidget):
         """Apply the caption switch without committing unrelated pending controls."""
         blocked = self.combo_theme.blockSignals(True)
         try:
-            self.combo_theme.setCurrentText(theme)
+            theme_index = self.combo_theme.findData(theme)
+            if theme_index >= 0:
+                self.combo_theme.setCurrentIndex(theme_index)
         finally:
             self.combo_theme.blockSignals(blocked)
         self.settings.set_ui_theme(theme)
@@ -1389,7 +1385,7 @@ class SettingsPage(QWidget):
 
     def apply_ui(self):
         self.settings.set_ui_language(self.combo_lang.currentData() or "eng")
-        theme = self.combo_theme.currentText()
+        theme = self.combo_theme.currentData() or "dark"
         self.settings.set_ui_theme(theme)
         self.settings.set_ui_reduced_motion(self.chk_reduced_motion.isChecked())
         self.settings.save()

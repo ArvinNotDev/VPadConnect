@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
+from ui.i18n import current_language, tr
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGroupBox, QLabel, QPushButton, QSpinBox, QVBoxLayout,
@@ -16,7 +17,7 @@ class WiiRemoteSettingsDialog(QDialog):
         super().__init__(parent)
         self.mapper = mapper
         self._values = dict(settings or {})
-        self.setWindowTitle(f"Wii Remote · {controller_name}")
+        self.setWindowTitle(tr("Wii Remote · {controller_name}", current_language()).format(controller_name=controller_name))
         self.setMinimumWidth(540)
         self.setModal(True)
 
@@ -112,32 +113,34 @@ class WiiRemoteSettingsDialog(QDialog):
     def _calibrate_nunchuk(self):
         center = self.mapper.calibrate_wiimote_nunchuk()
         if center is None:
-            self.status_label.setText("Not enough Nunchuk samples. Keep the stick centered and try again.")
+            self.status_label.setText(tr("Not enough Nunchuk samples. Keep the stick centered and try again.", current_language()))
             return
         self.nunchuk_center_x.setValue(center[0])
         self.nunchuk_center_y.setValue(center[1])
-        self.status_label.setText(f"Nunchuk center calibrated: X {center[0]}, Y {center[1]}.")
+        self.status_label.setText(tr("Nunchuk center calibrated: X {x}, Y {y}.", current_language()).format(x=center[0], y=center[1]))
 
     def refresh_status(self):
         state = getattr(self.mapper, "wiimote_state", None)
         if state is None:
-            self.status_label.setText("Waiting for Bluetooth input reports…")
+            self.status_label.setText(tr("Waiting for Bluetooth input reports…", current_language()))
             return
         extension = state.extension or (
-            "Connected, identifying…" if state.extension_connected else "None"
+            tr("Connected, identifying…", current_language()) if state.extension_connected else tr("None", current_language())
         )
-        battery = "Unknown" if state.battery_percent is None else f"{state.battery_percent}%"
-        ir = ", ".join(f"{x}/{y}" for x, y in state.ir_points) or "No points"
+        battery = tr("Unknown", current_language()) if state.battery_percent is None else f"{state.battery_percent}%"
+        ir = ", ".join(f"{x}/{y}" for x, y in state.ir_points) or tr("No points", current_language())
         accel = state.accelerometer or {}
         accel_text = (
             f"X {accel.get('x', '—')}  Y {accel.get('y', '—')}  Z {accel.get('z', '—')}"
-            if accel else "No sample"
+            if accel else tr("No sample", current_language())
         )
         self.status_label.setText(
-            f"Extension: {extension}    Battery: {battery}\n"
-            f"IR points: {ir}\n"
-            f"Accelerometer: {accel_text}\n"
-            f"Buttons: {', '.join(name for name, pressed in state.buttons.items() if pressed) or 'None'}"
+            f"{tr('Extension', current_language())}: {extension}    "
+            f"{tr('Battery', current_language())}: {battery}\n"
+            f"{tr('IR points', current_language())}: {ir}\n"
+            f"{tr('Accelerometer', current_language())}: {accel_text}\n"
+            f"{tr('Buttons', current_language())}: "
+            f"{', '.join(name for name, pressed in state.buttons.items() if pressed) or tr('None', current_language())}"
         )
         self.nunchuk_calibrate.setEnabled(state.extension == "nunchuk")
 

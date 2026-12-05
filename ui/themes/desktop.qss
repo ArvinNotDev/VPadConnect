@@ -47,16 +47,15 @@ QTabBar#top_navigation::tab {
 }
 QTabBar#top_navigation::tab:hover {
     color: @text@; background: @hover@;
-    border: 1px solid @control_border@; border-radius: 10px;
+    border: 1px solid transparent; border-radius: 10px;
 }
-QTabBar#top_navigation::tab:selected {
+QTabBar#top_navigation::tab:selected,
+QTabBar#top_navigation::tab:selected:hover,
+QTabBar#top_navigation::tab:selected:focus,
+QTabBar#top_navigation::tab:selected:pressed {
     color: @accent_text@; background: transparent;
-    border: 1px solid transparent; border-radius: 10px; font-weight: 750;
-}
-QTabBar#top_navigation::tab:focus,
-QTabBar#top_navigation::tab:pressed {
-    color: @accent_text@; background: @selected@;
-    border: 1px solid @focus@; border-radius: 10px; outline: none;
+    border: 1px solid transparent; border-radius: 10px;
+    font-weight: 750; outline: none;
 }
 QTabBar#settings_navigation::tab { margin-bottom: 2px; padding: 8px 14px; border-radius: 8px; }
 QTabBar#settings_navigation::tab:selected {
@@ -154,12 +153,12 @@ QToolButton#theme_switch {
     border-radius: 18px; background: @surface@;
 }
 QToolButton#theme_switch:hover {
-    background: @hover@; border-color: @accent_text@;
+    background: @hover@; border-color: @control_border@;
 }
-QToolButton#theme_switch:pressed {
-    background: @pressed@; border-color: @accent_text@;
+QToolButton#theme_switch:pressed,
+QToolButton#theme_switch:focus {
+    background: @pressed@; border-color: @control_border@; outline: none;
 }
-QToolButton#theme_switch:focus { border-color: @focus@; }
 QPushButton#profile_chip::menu-indicator { image: none; width: 0; }
 QLabel#sidebar_profile_name { font-size: 13px; font-weight: 700; }
 QLabel#sidebar_profile_label, QLabel#profile_dropdown_chevron { color: @muted@; font-size: 11px; }
@@ -180,6 +179,31 @@ QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top righ
 QComboBox::down-arrow { image: url("@arrow@"); width: 12px; height: 12px; }
 QCheckBox, QRadioButton { spacing: 8px; }
 QCheckBox:focus, QRadioButton:focus { color: @accent_text@; }
+QCheckBox::indicator {
+    width: 18px; height: 18px;
+    border: 1px solid @control_border@; border-radius: 5px;
+    background: @inset@;
+}
+QCheckBox::indicator:hover {
+    border-color: @focus@; background: @hover@;
+}
+QCheckBox::indicator:checked {
+    background: @primary@; border-color: @primary@;
+    image: url("@checkbox_check@");
+}
+QCheckBox::indicator:checked:hover {
+    background: @primary_hover@; border-color: @primary_hover@;
+}
+QCheckBox::indicator:indeterminate {
+    background: @selected@; border-color: @focus@;
+}
+QCheckBox::indicator:disabled {
+    background: @surface@; border-color: @border@;
+}
+QCheckBox::indicator:checked:disabled {
+    background: @disabled@; border-color: @disabled@;
+    image: url("@checkbox_check@");
+}
 QSlider::groove:horizontal { height: 5px; background: @control_border@; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: @primary@; border-radius: 2px; }
 QSlider::handle:horizontal { width: 15px; margin: -5px 0; border-radius: 7px; background: @primary@; border: 1px solid @focus@; }

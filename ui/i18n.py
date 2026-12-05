@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QApplication,
     QAbstractButton,
     QComboBox,
     QGroupBox,
@@ -23,6 +24,7 @@ LANGUAGE_NAMES = {
 
 _TRANSLATIONS = {
     "fa": {
+
         "Remote Controllers": "کنترلرهای راه دور",
         "Input Test": "تست ورودی",
         "Gyro Steering": "فرمان ژیروسکوپی",
@@ -79,7 +81,6 @@ _TRANSLATIONS = {
         "Install ViGEmBus ↗": "نصب ViGEmBus ↗",
         "Recheck status": "بررسی دوبارهٔ وضعیت",
         "ViGEmBus is not installed": "ViGEmBus نصب نیست",
-        "OPTIONAL WINDOWS DRIVER": "درایور اختیاری ویندوز",
         "Install ViGEmBus on this Windows PC to enable virtual Xbox/XInput output. Touch mouse and PC Remote stay available without it.": "برای فعال‌شدن خروجی مجازی Xbox/XInput، ViGEmBus را روی این رایانهٔ ویندوزی نصب کنید. ماوس لمسی و کنترل رایانه همچنان بدون آن کار می‌کنند.",
         "Recheck": "بررسی دوباره",
         "Remote action permissions": "مجوزهای کنترل از راه دور",
@@ -167,7 +168,6 @@ _TRANSLATIONS = {
         "Packets": "بسته‌ها",
         "Rate": "نرخ",
         "Last report": "آخرین گزارش",
-        "Device": "دستگاه",
         "Auto-scroll": "اسکرول خودکار",
         "Pause stream": "توقف جریان",
         "Resume stream": "ادامهٔ جریان",
@@ -191,7 +191,6 @@ _TRANSLATIONS = {
         "Overwrite Profile?": "بازنویسی پروفایل؟",
         "Profile Saved": "پروفایل ذخیره شد",
         "Profile Updated": "پروفایل به‌روزرسانی شد",
-        "Profiles": "پروفایل‌ها",
         "Your Profiles": "پروفایل‌های شما",
         "Settings collections for your setup": "مجموعه تنظیمات برای پیکربندی شما",
         "Import": "درون‌ریزی",
@@ -352,7 +351,6 @@ _TRANSLATIONS = {
         "Visible": "قابل مشاهده",
         "Unknown": "ناشناخته",
         "✨  VPADCONNECT": "✨  VPADCONNECT",
-        "Built with care for gamers 🎮": "با عشق برای گیمرها ساخته شده 🎮",
         "Developer: آروین جعفری": "توسعه‌دهنده: آروین جعفری",
         "🐙 GitHub Profile": "🐙 پروفایل گیت‌هاب",
         "📦 Project Repository": "📦 مخزن پروژه",
@@ -367,8 +365,209 @@ _TRANSLATIONS = {
         "English": "انگلیسی",
         "فارسی": "فارسی",
         "Español": "اسپانیایی",
+        "Add / Delete Hotkeys": "افزودن / حذف میانبرها",
+        "Allow LAN discovery through Windows Firewall (Private networks)": "اجازهٔ شناسایی در شبکهٔ محلی از طریق فایروال ویندوز (شبکه‌های خصوصی)",
+        "Adds or removes only VPadConnect's inbound UDP 8766 rule, limited to this executable, the local subnet, and the Private profile. Enabling or disabling it may show a Windows UAC prompt.": "این گزینه فقط قانون ورودی UDP 8766 مربوط به VPadConnect را برای همین فایل اجرایی، شبکهٔ محلی و نمایهٔ Private اضافه یا حذف می‌کند. فعال‌سازی یا غیرفعال‌سازی آن ممکن است درخواست UAC ویندوز را نمایش دهد.",
+        "Automatically start the PC control server": "اجرای خودکار سرور کنترل رایانه",
+        "Start the secure Web Companion server whenever VPadConnect launches.": "با هر بار اجرای VPadConnect، سرور امن Web Companion را نیز اجرا کن.",
+        "Start VPadConnect when I sign in to Windows": "اجرای VPadConnect هنگام ورود به ویندوز",
+        "Register VPadConnect for the current Windows user. No administrator access is required.": "ثبت VPadConnect برای کاربر فعلی ویندوز. نیازی به دسترسی مدیر سیستم نیست.",
+        "Apply Xbox/XInput vibration to connected DualSense controllers immediately.": "لرزش Xbox/XInput را بلافاصله روی دسته‌های DualSense متصل اعمال کن.",
+        "Enable controller vibration": "فعال‌کردن لرزش دسته",
+        "Enable touchpad as mouse": "فعال‌کردن تاچ‌پد به‌عنوان ماوس",
+        "Default axis inversion": "معکوس‌سازی پیش‌فرض محورها",
+        "Configure the DualSense touchpad as a desktop mouse": "پیکربندی تاچ‌پد DualSense به‌عنوان ماوس دسکتاپ",
+        "Reverse two-finger scrolling": "معکوس‌کردن پیمایش دو انگشتی",
+        "Touchpad": "تاچ‌پد",
+        "Use the DualSense touch surface as a desktop trackpad.": "از سطح لمسی DualSense به‌عنوان ترک‌پد دسکتاپ استفاده کن.",
+        "Local AppData: machine-local runtime data, logs and pairing/security identity.": "AppData محلی: داده‌های اجرایی مختص رایانه، گزارش‌ها و هویت جفت‌سازی و امنیت.",
+        "Roaming AppData: application preferences, profiles, hotkeys and shared layouts.": "AppData رومینگ: ترجیحات برنامه، پروفایل‌ها، میانبرها و چیدمان‌های مشترک.",
+        "Open the directory containing the configured log file.": "بازکردن پوشهٔ حاوی فایل گزارش تنظیم‌شده.",
+        "Open the current diagnostic log in the default text editor.": "بازکردن گزارش عیب‌یابی فعلی در ویرایشگر متن پیش‌فرض.",
+        "Clear the current log and its rotated backups.": "پاک‌کردن گزارش فعلی و نسخه‌های پشتیبان چرخشی آن.",
+        "Stream live raw HID packets to the terminal and include rate-limited samples in diagnostic logs.": "بسته‌های خام HID را به‌صورت زنده در ترمینال نمایش بده و نمونه‌های محدودشده از نظر نرخ را در گزارش‌های عیب‌یابی ثبت کن.",
+        "Open a live, timestamped hex view of raw HID reports from connected physical controllers.": "نمایش زنده و زمان‌دار گزارش‌های خام HID دسته‌های فیزیکی متصل به‌صورت هگزادسیمال.",
+        "Factory defaults restored": "مقادیر پیش‌فرض کارخانه بازیابی شدند",
+        "Restart Required": "راه‌اندازی مجدد لازم است",
+        "Input poll interval has changed. Please restart the application for the changes to take effect.": "فاصلهٔ نمونه‌برداری ورودی تغییر کرده است. برای اعمال تغییرات، برنامه را دوباره اجرا کنید.",
+        "Virtual Gamepad. Connected Control.": "گیم‌پد مجازی؛ کنترل یکپارچه.",
+        "Tip: Create a profile for each game and switch between them in seconds.": "نکته: برای هر بازی یک پروفایل بسازید و در چند ثانیه بین آن‌ها جابه‌جا شوید.",
+        "Buy me a coffee": "دعوت به یک قهوه",
+        "Hide window": "مخفی‌کردن پنجره",
+        "Show window": "نمایش پنجره",
+        "Center Calibrated": "مرکز کالیبره شد",
+        "Waiting for Sensor": "در انتظار حسگر",
+        "Hold the controller in its neutral pose, then calibrate.": "دسته را در وضعیت خنثی نگه دارید و سپس کالیبره کنید.",
+        "Live roll angle, steering output, and the measured controller sensor report rate.": "زاویهٔ غلتش، خروجی فرمان و نرخ اندازه‌گیری‌شدهٔ گزارش حسگر دسته به‌صورت زنده.",
+        "When enabled, gyro controls left-stick horizontal steering.": "در صورت فعال‌بودن، ژیروسکوپ فرمان افقی جوی‌استیک چپ را کنترل می‌کند.",
+        "Rumble output is available for DualSense controllers.": "خروجی لرزش برای دسته‌های DualSense در دسترس است.",
+        "Vibration is ready.": "لرزش آماده است.",
+        "Vibration is disabled in Settings.": "لرزش در تنظیمات غیرفعال است.",
+        "Could not send vibration: {error}": "ارسال لرزش ممکن نشد: {error}",
+        "Both Motors": "هر دو موتور",
+        "Left Motor": "موتور چپ",
+        "Right Motor": "موتور راست",
+        "Test Both": "آزمایش هر دو",
+        "Test Left": "آزمایش چپ",
+        "Test Right": "آزمایش راست",
+        "Use independent 0–65535 motor values. The selected test stays active until you press Stop.": "از مقادیر مستقل ۰ تا ۶۵۵۳۵ برای موتورها استفاده کنید. آزمون انتخاب‌شده تا زمان فشردن توقف فعال می‌ماند.",
+        "No active XInput controllers. Start controller emulation to inspect one here.": "هیچ دستهٔ XInput فعالی وجود ندارد. برای بررسی دسته، شبیه‌سازی را شروع کنید.",
+        "0 buttons pressed": "۰ دکمه فشرده شده",
+        "1 button pressed - press one more": "۱ دکمه فشرده شده است؛ یک دکمهٔ دیگر را فشار دهید",
+        "2 buttons detected - releasing will keep this combo": "۲ دکمه شناسایی شد؛ با رهاکردن، همین ترکیب ثبت می‌شود",
+        "Combination locked - click Apply or Redo": "ترکیب قفل شد؛ روی اعمال یا تلاش دوباره کلیک کنید",
+        "{count} buttons pressed - release until only two remain": "{count} دکمه فشرده شده‌اند؛ آن‌ها را رها کنید تا فقط دو دکمه باقی بماند",
+        "Choose an action, then click 'Add Hotkey' to define a button combination,": "یک عملیات انتخاب کنید، سپس برای تعریف ترکیب دکمه روی «افزودن میانبر» کلیک کنید،",
+        "Define Hotkey Combination": "تعریف ترکیب میانبر",
+        "Press exactly two buttons on your controller at the same time.": "دقیقاً دو دکمه را هم‌زمان روی دسته فشار دهید.",
+        "Connect a mobile device": "اتصال دستگاه همراه",
+        "Connect your phone": "اتصال تلفن همراه",
+        "Turn your phone into a wireless gamepad, touch mouse and PC remote.": "تلفن خود را به گیم‌پد بی‌سیم، ماوس لمسی و کنترل از راه دور رایانه تبدیل کنید.",
+        "Point your phone camera at this code": "دوربین تلفن را به سمت این کد بگیرید",
+        "SCAN WITH YOUR PHONE": "با تلفن همراه اسکن کنید",
+        "SIX-DIGIT PAIRING CODE": "کد جفت‌سازی شش‌رقمی",
+        "VERIFY THIS SHA-256 CERTIFICATE FINGERPRINT IN YOUR BROWSER": "اثر انگشت گواهی SHA-256 را در مرورگر خود بررسی کنید",
+        "LOCAL PAIRING ADDRESS": "نشانی محلی جفت‌سازی",
+        "REMOTE COMPANION": "همراه از راه دور",
+        "Preparing secure QR code…": "آماده‌سازی کد QR امن…",
+        "Secure server ready · Waiting for your phone": "سرور امن آماده است · در انتظار تلفن همراه شما",
+        "The local connection service could not start.": "سرویس اتصال محلی راه‌اندازی نشد.",
+        "Fingerprint unavailable": "اثر انگشت در دسترس نیست",
+        "Could not generate the pairing QR code: {error}": "ساخت کد QR جفت‌سازی ممکن نشد: {error}",
+        "Pairing code expires in {time}": "کد جفت‌سازی تا {time} دیگر منقضی می‌شود",
+        "Pairing code expired · Generate a new QR code": "کد جفت‌سازی منقضی شد · یک کد QR جدید بسازید",
+        "The previous pairing code has expired.": "کد جفت‌سازی قبلی منقضی شده است.",
+        "New pairing code generated · Scan the updated QR code": "کد جفت‌سازی جدید ساخته شد · کد QR به‌روزشده را اسکن کنید",
+        "Retrying secure local server startup…": "تلاش دوباره برای راه‌اندازی سرور محلی امن…",
+        "Starting the secure local connection service…": "در حال راه‌اندازی سرویس اتصال محلی امن…",
+        "Connected Successfully": "اتصال با موفقیت برقرار شد",
+        "Your device is paired and ready to use.": "دستگاه شما جفت‌سازی شده و آمادهٔ استفاده است.",
+        "Generate a new QR code": "ساخت کد QR جدید",
+        "Copy pairing link": "کپی پیوند جفت‌سازی",
+        "Copy pairing code": "کپی کد جفت‌سازی",
+        "Copy fingerprint": "کپی اثر انگشت",
+        "Copy the pairing link": "کپی پیوند جفت‌سازی",
+        "Copy URL": "کپی نشانی",
+        "Copied": "کپی شد",
+        "Connected": "متصل",
+        "Connecting…": "در حال اتصال…",
+        "Disconnecting…": "در حال قطع اتصال…",
+        "Waiting for reconnect…": "در انتظار اتصال مجدد…",
+        "Permissions": "مجوزها",
+        "Configure PC actions allowed for this remote companion only": "پیکربندی عملیات رایانه‌ای مجاز فقط برای این همراه راه دور",
+        "Disconnect this phone and remove its virtual controller": "این تلفن را قطع و دستهٔ مجازی آن را حذف کن",
+        "Add a physical HID controller and configure its virtual output.": "یک دستهٔ فیزیکی HID اضافه کنید و خروجی مجازی آن را پیکربندی کنید.",
+        "Manage physical controllers and mobile devices from one place.": "مدیریت دسته‌های فیزیکی و دستگاه‌های همراه از یک مکان.",
+        "Connected and configured devices": "دستگاه‌های متصل و پیکربندی‌شده",
+        "Configure this controller's Lightbar": "پیکربندی نوار نور این دسته",
+        "Configure where each physical button is routed for this controller": "تعیین مقصد ورودی هر دکمهٔ فیزیکی این دسته",
+        "Start/stop emulation for this mapping": "شروع یا توقف شبیه‌سازی این نگاشت",
+        "Remove this mapping": "حذف این نگاشت",
+        "View live Wii Remote buttons, accelerometer, battery, Nunchuk and IR controls": "نمایش زندهٔ دکمه‌ها، شتاب‌سنج، باتری، نانچاک و کنترل‌های مادون‌قرمز Wii Remote",
+        "Wii Setup": "تنظیمات Wii",
+        "Accelerometer tilt → right stick": "تبدیل شیب شتاب‌سنج به جوی‌استیک راست",
+        "Calibrate stick center (leave stick neutral)": "کالیبره‌کردن مرکز جوی‌استیک (آن را در حالت خنثی نگه دارید)",
+        "Enable absolute IR pointer": "فعال‌کردن نشانگر مطلق مادون‌قرمز",
+        "Invert vertical axis": "معکوس‌کردن محور عمودی",
+        "Not enough Nunchuk samples. Keep the stick centered and try again.": "نمونه‌های نانچاک کافی نیستند. جوی‌استیک را در مرکز نگه دارید و دوباره تلاش کنید.",
+        "Nunchuk": "نانچاک",
+        "IR pointer": "نشانگر مادون‌قرمز",
+        "Waiting for Bluetooth input reports…": "در انتظار گزارش‌های ورودی بلوتوث…",
+        "Waiting for Wii Remote reports…": "در انتظار گزارش‌های Wii Remote…",
+        "●  RUNNING": "●  در حال اجرا",
+        "●  STOPPED": "●  متوقف",
+        "Start Web Server": "شروع سرور وب",
+        "Stop Web Server": "توقف سرور وب",
+        "Starting…": "در حال شروع…",
+        "Stopping…": "در حال توقف…",
+        "Start the server to get the URL.": "برای دریافت نشانی، سرور را اجرا کنید.",
+        "Start the server to create a code.": "برای ساخت کد، سرور را اجرا کنید.",
+        "QR appears after startup": "کد QR پس از راه‌اندازی نمایش داده می‌شود",
+        "QR unavailable": "کد QR در دسترس نیست",
+        "CONNECTED BROWSERS · 0": "مرورگرهای متصل · ۰",
+        "CONNECTED BROWSERS · {count}": "مرورگرهای متصل · {count}",
+        "Expires in {time}": "انقضا تا {time}",
+        "Code expired — generate a new one": "کد منقضی شد — یک کد جدید بسازید",
+        "TLS SHA-256 pin (manual fallback):": "اثر انگشت SHA-256 TLS (روش جایگزین دستی):",
+        "TLS FINGERPRINT": "اثر انگشت TLS",
+        "BROWSER URL": "نشانی مرورگر",
+        "STATUS": "وضعیت",
+        "Trusted mobile devices": "دستگاه‌های همراه مورد اعتماد",
+        "Manage trusted mobile devices": "مدیریت دستگاه‌های همراه مورد اعتماد",
+        "No trusted mobile devices are saved on this PC.": "هیچ دستگاه همراه مورد اعتمادی در این رایانه ذخیره نشده است.",
+        "That trust entry no longer exists.": "این مورد اعتماد دیگر وجود ندارد.",
+        "Device trust was revoked on this PC.": "اعتماد این دستگاه در این رایانه لغو شد.",
+        "Revoke selected device": "لغو اعتماد دستگاه انتخاب‌شده",
+        "These devices can reconnect to this PC. Revoking a device also disconnects any active session.": "این دستگاه‌ها می‌توانند دوباره به این رایانه متصل شوند. لغو اعتماد یک دستگاه، نشست فعال آن را نیز قطع می‌کند.",
+        "These permissions apply only to this connected device.": "این مجوزها فقط برای همین دستگاه متصل اعمال می‌شوند.",
+        "Remote permissions · {device_name}": "مجوزهای کنترل از راه دور · {device_name}",
+        "Turn a phone, tablet, or another PC into a controller.": "تلفن، تبلت یا رایانهٔ دیگری را به یک دسته تبدیل کنید.",
+        "Pair a compatible remote client securely": "جفت‌سازی امن یک کلاینت راه دور سازگار",
+        "Mouse": "ماوس",
+        "Server Control": "کنترل سرور",
+        "Stop Mouse": "توقف ماوس",
+        "VPadConnect — Secure Remote Client Pairing": "VPadConnect — جفت‌سازی امن کلاینت راه دور",
+        "Could not start Web Companion": "Web Companion شروع نشد",
+        "Could not start the local server on port {port}.\n\n{message}": "راه‌اندازی سرور محلی روی درگاه {port} ممکن نشد.\n\n{message}",
+        "Start server to create a code": "برای ساخت کد، سرور را شروع کنید",
+        "Start server to get the URL": "برای دریافت نشانی، سرور را شروع کنید",
+        "ON": "روشن",
+        "OFF": "خاموش",
+        "ROLL": "غلتش",
+        "STEER": "فرمان",
+        "Extension": "افزونه",
+        "Battery: —": "باتری: —",
+        "Battery: --": "باتری: --",
+        "Battery: {percent}%": "باتری: {percent}%",
+        "Battery: {percent}% · Charging": "باتری: {percent}% · در حال شارژ",
+        "Battery: 100% · Fully charged": "باتری: ۱۰۰٪ · کاملاً شارژ شده",
+        "Buttons: {binary}": "دکمه‌ها: {binary}",
+        "1. Open your phone camera and scan the QR code.": "۱. دوربین تلفن را باز کنید و کد QR را اسکن کنید.",
+        "Monitoring: {name}": "پایش: {name}",
+        "Xbox 360 Controller Monitor - {name}": "پایشگر دستهٔ Xbox 360 - {name}",
+        "IR: {count} point(s)": "نقاط IR: {count}",
+        "Accelerometer: waiting": "در انتظار شتاب‌سنج",
+        "●  Connected": "●  متصل",
+
+        "Connect a phone or tablet using a secure QR-code pairing session.": "یک تلفن یا تبلت را با یک نشست امن جفت‌سازی از طریق کد QR متصل کنید.",
+        "Choose an action, then click 'Add Hotkey' to define a button combination, ": "یک عملیات انتخاب کنید و سپس روی «افزودن میانبر» کلیک کنید تا ترکیب دکمه‌ها را تعریف کنید، ",
+
+        "Wii Remote sensors: waiting for input…": "حسگرهای Wii Remote: در انتظار ورودی…",
+
+        "Wii Remote · {controller_name}": "Wii Remote · {controller_name}",
+        "Nunchuk center calibrated: X {x}, Y {y}.": "مرکز نانچاک کالیبره شد: X {x}، Y {y}.",
+        "Connected, identifying…": "متصل، در حال شناسایی…",
+        "None": "هیچ‌کدام",
+        "No points": "بدون نقطه",
+        "No sample": "بدون نمونه",
+        "IR points": "نقاط مادون‌قرمز",
+        "Accelerometer": "شتاب‌سنج",
+        "Developer: {name}": "توسعه‌دهنده: {name}",
+
+        "Dark": "تیره",
+        "Light": "روشن",
+        "Player LED": "چراغ LED بازیکن",
+        "Stick deadzone": "ناحیهٔ مردهٔ جوی‌استیک",
+        "X center": "مرکز X",
+        "Y center": "مرکز Y",
+        "Smoothing (s)": "هموارسازی (ثانیه)",
+        "Screen left / right IR bounds": "محدودهٔ چپ / راست مادون‌قرمز صفحه",
+        "Screen top / bottom IR bounds": "محدودهٔ بالا / پایین مادون‌قرمز صفحه",
+        "to": "تا",
+
+        "Gyro shortcut unavailable": "میانبر ژیروسکوپ در دسترس نیست",
+        "{shortcut} · no DualSense selected": "{shortcut} · هیچ دستهٔ DualSense انتخاب نشده است",
+        "{shortcut} · {controller}: {state}": "{shortcut} · {controller}: {state}",
+        "Revoke mobile device": "لغو اعتماد دستگاه همراه",
+        "Revoke trust for {device}? Any active session will be disconnected.": "اعتماد به {device} لغو شود؟ هر نشست فعالی قطع خواهد شد.",
+        "Could not revoke device": "لغو اعتماد دستگاه ممکن نشد",
+        "Device disconnected": "دستگاه قطع شد",
+        "This remote companion is no longer connected.": "این همراه راه دور دیگر متصل نیست.",
+        "Power actions": "عملیات روشن/خاموش",
+        "Gyro shortcut": "میانبر ژیروسکوپ",
     },
     "es": {
+
         "Remote Controllers": "Mandos remotos",
         "Input Test": "Prueba de entrada",
         "Gyro Steering": "Dirección por giroscopio",
@@ -425,7 +624,6 @@ _TRANSLATIONS = {
         "Install ViGEmBus ↗": "Instalar ViGEmBus ↗",
         "Recheck status": "Volver a comprobar",
         "ViGEmBus is not installed": "ViGEmBus no está instalado",
-        "OPTIONAL WINDOWS DRIVER": "CONTROLADOR OPCIONAL DE WINDOWS",
         "Install ViGEmBus on this Windows PC to enable virtual Xbox/XInput output. Touch mouse and PC Remote stay available without it.": "Instala ViGEmBus en este PC con Windows para habilitar la salida virtual Xbox/XInput. El ratón táctil y el control remoto del PC siguen disponibles sin él.",
         "Recheck": "Volver a comprobar",
         "Remote action permissions": "Permisos de control remoto",
@@ -482,7 +680,6 @@ _TRANSLATIONS = {
         "Packets": "Paquetes",
         "Rate": "Frecuencia",
         "Last report": "Último informe",
-        "Device": "Dispositivo",
         "Auto-scroll": "Desplazamiento automático",
         "Pause stream": "Pausar flujo",
         "Resume stream": "Reanudar flujo",
@@ -516,7 +713,6 @@ _TRANSLATIONS = {
         "Apply Now": "Aplicar ahora",
         "Auto-save is on": "Guardado automático activo",
         "Save Settings to Profile": "Guardar ajustes en el perfil",
-        "Profiles": "Perfiles",
         "Your Profiles": "Tus perfiles",
         "Settings collections for your setup": "Conjuntos de ajustes para tu configuración",
         "New Profile": "Nuevo perfil",
@@ -678,20 +874,262 @@ _TRANSLATIONS = {
         "English": "Inglés",
         "فارسی": "Persa",
         "Español": "Español",
+        "Add / Delete Hotkeys": "Añadir / eliminar atajos",
+        "Save as new profile…": "Guardar como perfil nuevo…",
+        "Profiles Not Available": "Perfiles no disponibles",
+        "Profile manager is not initialized.": "El administrador de perfiles no está inicializado.",
+        "Overwrite Profile?": "¿Sobrescribir el perfil?",
+        "Profile Saved": "Perfil guardado",
+        "Profile Updated": "Perfil actualizado",
+        "Add a description for this profile…": "Añade una descripción para este perfil…",
+        "Created: —": "Creado: —",
+        "Modified: —": "Modificado: —",
+        "✓ Active": "✓ Activo",
+        "Overwrite": "Sobrescribir",
+        "Battery": "Batería",
+        "Choose a controller to define hotkeys on.\n(Hotkeys will be applied to all controllers.)": "Elige un mando para definir los atajos.\n(Los atajos se aplicarán a todos los mandos.)",
+        "Add Hotkey": "Añadir atajo",
+        "Delete Hotkey": "Eliminar atajo",
+        "Hotkey Settings": "Configuración de atajos",
+        "Xbox 360 Controller Monitor": "Monitor del mando Xbox 360",
+        "Buttons": "Botones",
+        "No buttons pressed": "No hay botones pulsados",
+        "Controller": "Mando",
+        "Input poll interval (ms)": "Intervalo de sondeo de entrada (ms)",
+        "Left joystick deadzone": "Zona muerta del joystick izquierdo",
+        "Right joystick deadzone": "Zona muerta del joystick derecho",
+        "Left": "Izquierda",
+        "Right": "Derecha",
+        "Invert X joystick": "Invertir eje X del joystick",
+        "Invert Y joystick": "Invertir eje Y del joystick",
+        "Invert buttons": "Invertir botones",
+        "Debug": "Depuración",
+        "Log to file": "Guardar registro en archivo",
+        "Log file path": "Ruta del archivo de registro",
+        "✓ Auto-saved": "✓ Guardado automático",
+        "Allow LAN discovery through Windows Firewall (Private networks)": "Permitir la detección en LAN mediante el Firewall de Windows (redes privadas)",
+        "Adds or removes only VPadConnect's inbound UDP 8766 rule, limited to this executable, the local subnet, and the Private profile. Enabling or disabling it may show a Windows UAC prompt.": "Esto solo agrega o elimina la regla UDP 8766 entrante de VPadConnect, limitada a este ejecutable, la subred local y el perfil Privado. Al activarla o desactivarla, Windows puede mostrar una solicitud de UAC.",
+        "Automatically start the PC control server": "Iniciar automáticamente el servidor de control del PC",
+        "Start the secure Web Companion server whenever VPadConnect launches.": "Iniciar el servidor seguro Web Companion cada vez que se abra VPadConnect.",
+        "Start VPadConnect when I sign in to Windows": "Iniciar VPadConnect al iniciar sesión en Windows",
+        "Register VPadConnect for the current Windows user. No administrator access is required.": "Registrar VPadConnect para el usuario actual de Windows. No se requieren permisos de administrador.",
+        "Apply Xbox/XInput vibration to connected DualSense controllers immediately.": "Aplicar inmediatamente la vibración Xbox/XInput a los mandos DualSense conectados.",
+        "Enable controller vibration": "Activar la vibración del mando",
+        "Enable touchpad as mouse": "Activar el panel táctil como ratón",
+        "Default axis inversion": "Inversión de ejes predeterminada",
+        "Configure the DualSense touchpad as a desktop mouse": "Configurar el panel táctil del DualSense como ratón de escritorio",
+        "Reverse two-finger scrolling": "Invertir el desplazamiento con dos dedos",
+        "Touchpad": "Panel táctil",
+        "Use the DualSense touch surface as a desktop trackpad.": "Usar la superficie táctil del DualSense como panel táctil del escritorio.",
+        "Local AppData: machine-local runtime data, logs and pairing/security identity.": "AppData local: datos de ejecución del equipo, registros e identidad de emparejamiento y seguridad.",
+        "Roaming AppData: application preferences, profiles, hotkeys and shared layouts.": "AppData itinerante: preferencias de la aplicación, perfiles, atajos y diseños compartidos.",
+        "Open the directory containing the configured log file.": "Abrir la carpeta que contiene el archivo de registro configurado.",
+        "Open the current diagnostic log in the default text editor.": "Abrir el registro de diagnóstico actual en el editor de texto predeterminado.",
+        "Clear the current log and its rotated backups.": "Borrar el registro actual y sus copias rotativas.",
+        "Stream live raw HID packets to the terminal and include rate-limited samples in diagnostic logs.": "Enviar paquetes HID sin procesar al terminal en directo e incluir muestras limitadas por frecuencia en los registros de diagnóstico.",
+        "Open a live, timestamped hex view of raw HID reports from connected physical controllers.": "Abrir una vista hexadecimal en directo y con marcas de tiempo de los informes HID sin procesar de los mandos físicos conectados.",
+        "Factory defaults restored": "Se restauraron los valores de fábrica",
+        "Restart Required": "Se requiere reiniciar",
+        "Input poll interval has changed. Please restart the application for the changes to take effect.": "El intervalo de sondeo de entrada ha cambiado. Reinicia la aplicación para aplicar los cambios.",
+        "Virtual Gamepad. Connected Control.": "Gamepad virtual. Control conectado.",
+        "Tip: Create a profile for each game and switch between them in seconds.": "Consejo: crea un perfil para cada juego y cambia entre ellos en segundos.",
+        "Buy me a coffee": "Invítame a un café",
+        "Hide window": "Ocultar ventana",
+        "Show window": "Mostrar ventana",
+        "Center Calibrated": "Centro calibrado",
+        "Waiting for Sensor": "Esperando al sensor",
+        "Hold the controller in its neutral pose, then calibrate.": "Mantén el mando en posición neutra y luego calibra.",
+        "Live roll angle, steering output, and the measured controller sensor report rate.": "Ángulo de balanceo, salida de dirección y frecuencia medida de informes del sensor del mando en directo.",
+        "When enabled, gyro controls left-stick horizontal steering.": "Cuando está activado, el giroscopio controla la dirección horizontal del joystick izquierdo.",
+        "Rumble output is available for DualSense controllers.": "La salida de vibración está disponible para los mandos DualSense.",
+        "Vibration is ready.": "La vibración está lista.",
+        "Vibration is disabled in Settings.": "La vibración está desactivada en Configuración.",
+        "Could not send vibration: {error}": "No se pudo enviar la vibración: {error}",
+        "Both Motors": "Ambos motores",
+        "Left Motor": "Motor izquierdo",
+        "Right Motor": "Motor derecho",
+        "Test Both": "Probar ambos",
+        "Test Left": "Probar izquierdo",
+        "Test Right": "Probar derecho",
+        "Use independent 0–65535 motor values. The selected test stays active until you press Stop.": "Usa valores independientes de 0 a 65535 para cada motor. La prueba seleccionada permanece activa hasta pulsar Detener.",
+        "No active XInput controllers. Start controller emulation to inspect one here.": "No hay mandos XInput activos. Inicia la emulación para inspeccionar uno aquí.",
+        "0 buttons pressed": "0 botones pulsados",
+        "1 button pressed - press one more": "1 botón pulsado: pulsa uno más",
+        "2 buttons detected - releasing will keep this combo": "Se detectaron 2 botones: al soltarlos se conservará esta combinación",
+        "Combination locked - click Apply or Redo": "Combinación bloqueada: pulsa Aplicar o Repetir",
+        "{count} buttons pressed - release until only two remain": "{count} botones pulsados: suelta algunos hasta que solo queden dos",
+        "Choose an action, then click 'Add Hotkey' to define a button combination,": "Elige una acción y pulsa «Añadir atajo» para definir una combinación de botones,",
+        "Define Hotkey Combination": "Definir combinación de atajo",
+        "Press exactly two buttons on your controller at the same time.": "Pulsa exactamente dos botones del mando al mismo tiempo.",
+        "Connect a mobile device": "Conectar un dispositivo móvil",
+        "Connect your phone": "Conecta tu teléfono",
+        "Turn your phone into a wireless gamepad, touch mouse and PC remote.": "Convierte tu teléfono en un gamepad inalámbrico, ratón táctil y control remoto del PC.",
+        "Point your phone camera at this code": "Apunta la cámara de tu teléfono a este código",
+        "SCAN WITH YOUR PHONE": "ESCANEA CON TU TELÉFONO",
+        "SIX-DIGIT PAIRING CODE": "CÓDIGO DE EMPAREJAMIENTO DE SEIS DÍGITOS",
+        "VERIFY THIS SHA-256 CERTIFICATE FINGERPRINT IN YOUR BROWSER": "VERIFICA ESTA HUELLA DEL CERTIFICADO SHA-256 EN TU NAVEGADOR",
+        "LOCAL PAIRING ADDRESS": "DIRECCIÓN LOCAL DE EMPAREJAMIENTO",
+        "REMOTE COMPANION": "COMPAÑERO REMOTO",
+        "Preparing secure QR code…": "Preparando código QR seguro…",
+        "Secure server ready · Waiting for your phone": "Servidor seguro listo · Esperando tu teléfono",
+        "The local connection service could not start.": "No se pudo iniciar el servicio de conexión local.",
+        "Fingerprint unavailable": "Huella no disponible",
+        "Could not generate the pairing QR code: {error}": "No se pudo generar el código QR de emparejamiento: {error}",
+        "Pairing code expires in {time}": "El código de emparejamiento caduca en {time}",
+        "Pairing code expired · Generate a new QR code": "El código de emparejamiento caducó · Genera un nuevo código QR",
+        "The previous pairing code has expired.": "El código de emparejamiento anterior ha caducado.",
+        "New pairing code generated · Scan the updated QR code": "Se generó un nuevo código de emparejamiento · Escanea el código QR actualizado",
+        "Retrying secure local server startup…": "Reintentando iniciar el servidor local seguro…",
+        "Starting the secure local connection service…": "Iniciando el servicio de conexión local seguro…",
+        "Connected Successfully": "Conectado correctamente",
+        "Your device is paired and ready to use.": "Tu dispositivo está emparejado y listo para usarse.",
+        "Generate a new QR code": "Generar un nuevo código QR",
+        "Copy pairing link": "Copiar enlace de emparejamiento",
+        "Copy pairing code": "Copiar código de emparejamiento",
+        "Copy fingerprint": "Copiar huella",
+        "Copy the pairing link": "Copiar el enlace de emparejamiento",
+        "Copy URL": "Copiar URL",
+        "Copied": "Copiado",
+        "Connected": "Conectado",
+        "Connecting…": "Conectando…",
+        "Disconnecting…": "Desconectando…",
+        "Waiting for reconnect…": "Esperando la reconexión…",
+        "Permissions": "Permisos",
+        "Configure PC actions allowed for this remote companion only": "Configurar las acciones del PC permitidas solo para este compañero remoto",
+        "Disconnect this phone and remove its virtual controller": "Desconectar este teléfono y eliminar su mando virtual",
+        "Add a physical HID controller and configure its virtual output.": "Añade un mando HID físico y configura su salida virtual.",
+        "Manage physical controllers and mobile devices from one place.": "Administra los mandos físicos y dispositivos móviles desde un solo lugar.",
+        "Connected and configured devices": "Dispositivos conectados y configurados",
+        "Configure this controller's Lightbar": "Configurar la barra de luz de este mando",
+        "Configure where each physical button is routed for this controller": "Configurar el destino de cada botón físico de este mando",
+        "Start/stop emulation for this mapping": "Iniciar/detener la emulación de esta asignación",
+        "Remove this mapping": "Eliminar esta asignación",
+        "View live Wii Remote buttons, accelerometer, battery, Nunchuk and IR controls": "Ver en directo los botones, acelerómetro, batería, Nunchuk y controles IR del Wii Remote",
+        "Wii Setup": "Configuración de Wii",
+        "Accelerometer tilt → right stick": "Inclinación del acelerómetro → joystick derecho",
+        "Calibrate stick center (leave stick neutral)": "Calibrar el centro del joystick (déjalo en posición neutra)",
+        "Enable absolute IR pointer": "Activar el puntero IR absoluto",
+        "Invert vertical axis": "Invertir el eje vertical",
+        "Not enough Nunchuk samples. Keep the stick centered and try again.": "No hay suficientes muestras del Nunchuk. Mantén el joystick centrado e inténtalo de nuevo.",
+        "Nunchuk": "Nunchuk",
+        "IR pointer": "Puntero IR",
+        "Waiting for Bluetooth input reports…": "Esperando informes de entrada Bluetooth…",
+        "Waiting for Wii Remote reports…": "Esperando informes del Wii Remote…",
+        "●  RUNNING": "●  EN EJECUCIÓN",
+        "●  STOPPED": "●  DETENIDO",
+        "Start Web Server": "Iniciar servidor web",
+        "Stop Web Server": "Detener servidor web",
+        "Starting…": "Iniciando…",
+        "Stopping…": "Deteniendo…",
+        "Start the server to get the URL.": "Inicia el servidor para obtener la URL.",
+        "Start the server to create a code.": "Inicia el servidor para generar un código.",
+        "QR appears after startup": "El código QR aparecerá tras el inicio",
+        "QR unavailable": "Código QR no disponible",
+        "CONNECTED BROWSERS · 0": "NAVEGADORES CONECTADOS · 0",
+        "CONNECTED BROWSERS · {count}": "NAVEGADORES CONECTADOS · {count}",
+        "Expires in {time}": "Caduca en {time}",
+        "Code expired — generate a new one": "El código caducó: genera uno nuevo",
+        "TLS SHA-256 pin (manual fallback):": "Huella SHA-256 de TLS (alternativa manual):",
+        "TLS FINGERPRINT": "HUELLA TLS",
+        "BROWSER URL": "URL DEL NAVEGADOR",
+        "STATUS": "ESTADO",
+        "Trusted mobile devices": "Dispositivos móviles de confianza",
+        "Manage trusted mobile devices": "Administrar dispositivos móviles de confianza",
+        "No trusted mobile devices are saved on this PC.": "No hay dispositivos móviles de confianza guardados en este PC.",
+        "That trust entry no longer exists.": "Esa entrada de confianza ya no existe.",
+        "Device trust was revoked on this PC.": "Se revocó la confianza de este dispositivo en este PC.",
+        "Revoke selected device": "Revocar el dispositivo seleccionado",
+        "These devices can reconnect to this PC. Revoking a device also disconnects any active session.": "Estos dispositivos pueden volver a conectarse a este PC. Revocar uno también desconecta cualquier sesión activa.",
+        "These permissions apply only to this connected device.": "Estos permisos solo se aplican a este dispositivo conectado.",
+        "Remote permissions · {device_name}": "Permisos remotos · {device_name}",
+        "Turn a phone, tablet, or another PC into a controller.": "Convierte un teléfono, una tableta u otro PC en un mando.",
+        "Pair a compatible remote client securely": "Empareja de forma segura un cliente remoto compatible",
+        "Mouse": "Ratón",
+        "Server Control": "Control del servidor",
+        "Stop Mouse": "Detener ratón",
+        "VPadConnect — Secure Remote Client Pairing": "VPadConnect — Emparejamiento seguro del cliente remoto",
+        "Could not start Web Companion": "No se pudo iniciar Web Companion",
+        "Could not start the local server on port {port}.\n\n{message}": "No se pudo iniciar el servidor local en el puerto {port}.\n\n{message}",
+        "Start server to create a code": "Inicia el servidor para crear un código",
+        "Start server to get the URL": "Inicia el servidor para obtener la URL",
+        "ON": "ACTIVADO",
+        "OFF": "DESACTIVADO",
+        "ROLL": "BALANCEO",
+        "STEER": "DIRECCIÓN",
+        "Extension": "Extensión",
+        "Battery: —": "Batería: —",
+        "Battery: --": "Batería: --",
+        "Battery: {percent}%": "Batería: {percent}%",
+        "Battery: {percent}% · Charging": "Batería: {percent}% · Cargando",
+        "Battery: 100% · Fully charged": "Batería: 100% · Carga completa",
+        "Buttons: {binary}": "Botones: {binary}",
+        "1. Open your phone camera and scan the QR code.": "1. Abre la cámara del teléfono y escanea el código QR.",
+        "Monitoring: {name}": "Supervisión: {name}",
+        "Xbox 360 Controller Monitor - {name}": "Monitor del mando Xbox 360 - {name}",
+        "IR: {count} point(s)": "Puntos IR: {count}",
+        "Accelerometer: waiting": "Esperando al acelerómetro",
+        "●  Connected": "●  Conectado",
+
+        "Connect a phone or tablet using a secure QR-code pairing session.": "Conecta un teléfono o una tableta mediante una sesión segura de emparejamiento con código QR.",
+        "Choose an action, then click 'Add Hotkey' to define a button combination, ": "Elige una acción y pulsa «Añadir atajo» para definir una combinación de botones, ",
+        "Open ArvinNotDev on GitHub": "Abrir ArvinNotDev en GitHub",
+
+        "Wii Remote sensors: waiting for input…": "Sensores del Wii Remote: esperando entrada…",
+
+        "Wii Remote · {controller_name}": "Wii Remote · {controller_name}",
+        "Nunchuk center calibrated: X {x}, Y {y}.": "Centro del Nunchuk calibrado: X {x}, Y {y}.",
+        "Connected, identifying…": "Conectado, identificando…",
+        "None": "Ninguno",
+        "No points": "Sin puntos",
+        "No sample": "Sin muestra",
+        "IR points": "Puntos IR",
+        "Accelerometer": "Acelerómetro",
+        "Developer: {name}": "Desarrollador: {name}",
+
+        "Dark": "Oscuro",
+        "Light": "Claro",
+        "Player LED": "LED del jugador",
+        "Stick deadzone": "Zona muerta del joystick",
+        "X center": "Centro X",
+        "Y center": "Centro Y",
+        "Smoothing (s)": "Suavizado (s)",
+        "Screen left / right IR bounds": "Límites IR izquierdo / derecho de la pantalla",
+        "Screen top / bottom IR bounds": "Límites IR superior / inferior de la pantalla",
+        "to": "a",
     },
 }
 
 
+_TRANSLATION_REVERSE: dict[str, str] = {}
+_AMBIGUOUS_TRANSLATIONS: set[str] = set()
+for _language_map in _TRANSLATIONS.values():
+    for _source, _translated in _language_map.items():
+        if not _translated or _translated == _source or len(_translated.strip()) < 3:
+            continue
+        _previous = _TRANSLATION_REVERSE.get(_translated)
+        if _previous is not None and _previous != _source:
+            _AMBIGUOUS_TRANSLATIONS.add(_translated)
+        else:
+            _TRANSLATION_REVERSE[_translated] = _source
+for _ambiguous in _AMBIGUOUS_TRANSLATIONS:
+    _TRANSLATION_REVERSE.pop(_ambiguous, None)
+
+
 def tr(text: str, language: str = "eng") -> str:
-    """Translate a source string, leaving unknown/dynamic text untouched."""
-    if not text or language == "eng":
+    """Translate source or already-localized text, leaving unknown strings untouched."""
+    if not text:
         return text
-    return _TRANSLATIONS.get(language, {}).get(text, text)
+    is_source = any(text in mapping for mapping in _TRANSLATIONS.values())
+    source = text if is_source else _TRANSLATION_REVERSE.get(text, text)
+    if language == "eng":
+        return source
+    return _TRANSLATIONS.get(language, {}).get(source, source)
 
 
 def _translate_widget(widget: QWidget, language: str) -> None:
     if widget.property("_i18n_dynamic"):
         return
+
     source = widget.property("_i18n_source")
     if source is None:
         if isinstance(widget, QGroupBox):
@@ -712,6 +1150,38 @@ def _translate_widget(widget: QWidget, language: str) -> None:
         widget.setText(tr(source, language))
     elif source:
         widget.setWindowTitle(tr(source, language))
+
+    # Tooltips and accessibility descriptions are separate strings in Qt.
+    # Preserve their original English source so language changes are reversible.
+    for property_name, getter_name, setter_name in (
+        ("_i18n_tooltip_source", "toolTip", "setToolTip"),
+        ("_i18n_status_tip_source", "statusTip", "setStatusTip"),
+        ("_i18n_whats_this_source", "whatsThis", "setWhatsThis"),
+        ("_i18n_accessible_name_source", "accessibleName", "setAccessibleName"),
+    ):
+        getter = getattr(widget, getter_name, None)
+        setter = getattr(widget, setter_name, None)
+        if not callable(getter) or not callable(setter):
+            continue
+        text_value = getter()
+        original = widget.property(property_name)
+        if original is None and text_value:
+            original = text_value
+            widget.setProperty(property_name, original)
+        if original:
+            setter(tr(original, language))
+
+    # Placeholder text is not exposed through QWidget's text property.
+    placeholder_getter = getattr(widget, "placeholderText", None)
+    placeholder_setter = getattr(widget, "setPlaceholderText", None)
+    if callable(placeholder_getter) and callable(placeholder_setter):
+        placeholder = placeholder_getter()
+        original_placeholder = widget.property("_i18n_placeholder_source")
+        if original_placeholder is None and placeholder:
+            original_placeholder = placeholder
+            widget.setProperty("_i18n_placeholder_source", original_placeholder)
+        if original_placeholder:
+            placeholder_setter(tr(original_placeholder, language))
 
     if isinstance(widget, QComboBox):
         for index in range(widget.count()):
@@ -739,8 +1209,14 @@ def _translate_widget(widget: QWidget, language: str) -> None:
             widget.setTabText(index, tr(tab_source, language))
 
 
-def apply_translations(root: QWidget, language: str) -> None:
-    """Translate all static widgets below ``root`` without changing layout."""
+def current_language(default: str = "eng") -> str:
+    """Return the language currently selected for the desktop UI."""
+    app = QApplication.instance()
+    language = app.property("vpadLanguage") if app is not None else None
+    return language if language in {"eng", "fa", "es"} else default
+
+
+def _apply_translation_tree(root: QWidget, language: str) -> None:
     for widget in [root, *root.findChildren(QWidget)]:
         _translate_widget(widget, language)
     for action in root.findChildren(QAction):
@@ -751,3 +1227,58 @@ def apply_translations(root: QWidget, language: str) -> None:
             source = action.text()
             action.setProperty("_i18n_source", source)
         action.setText(tr(source, language))
+        for property_name, getter_name, setter_name in (
+            ("_i18n_action_tooltip_source", "toolTip", "setToolTip"),
+            ("_i18n_action_status_source", "statusTip", "setStatusTip"),
+            ("_i18n_action_whats_this_source", "whatsThis", "setWhatsThis"),
+        ):
+            original = action.property(property_name)
+            getter = getattr(action, getter_name)
+            if original is None and getter():
+                original = getter()
+                action.setProperty(property_name, original)
+            if original:
+                getattr(action, setter_name)(tr(original, language))
+
+
+class _TranslationEventFilter(QObject):
+    """Translate newly opened top-level dialogs and menus using the active language."""
+
+    def __init__(self, app: QApplication):
+        super().__init__(app)
+        self.language = "eng"
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Show and isinstance(watched, QWidget):
+            _translate_widget(watched, self.language)
+            if watched.isWindow():
+                _apply_translation_tree(watched, self.language)
+        return False
+
+
+_translation_event_filter: _TranslationEventFilter | None = None
+
+
+def apply_translations(root: QWidget, language: str) -> None:
+    """Translate existing widgets and keep subsequently opened dialogs in sync."""
+    global _translation_event_filter
+    language = language if language in {"eng", "fa", "es"} else "eng"
+    app = QApplication.instance()
+    if app is not None:
+        app.setProperty("vpadLanguage", language)
+        if _translation_event_filter is None:
+            _translation_event_filter = _TranslationEventFilter(app)
+            app.installEventFilter(_translation_event_filter)
+        _translation_event_filter.language = language
+    _apply_translation_tree(root, language)
+        "Gyro shortcut unavailable": "Atajo de giroscopio no disponible",
+        "{shortcut} · no DualSense selected": "{shortcut} · no hay un DualSense seleccionado",
+        "{shortcut} · {controller}: {state}": "{shortcut} · {controller}: {state}",
+        "Revoke mobile device": "Revocar dispositivo móvil",
+        "Revoke trust for {device}? Any active session will be disconnected.": "¿Revocar la confianza de {device}? Se desconectará cualquier sesión activa.",
+        "Could not revoke device": "No se pudo revocar el dispositivo",
+        "Device disconnected": "Dispositivo desconectado",
+        "This remote companion is no longer connected.": "Este compañero remoto ya no está conectado.",
+        "Power actions": "Acciones de energía",
+        "Gyro shortcut": "Atajo del giroscopio",
+

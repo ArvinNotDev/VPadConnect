@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 from ui.icons import SMALL_ICON_SIZE, icon
 from ui.animations import AnimatedDialog
+from ui.i18n import current_language, tr
 
 
 class MobilePairingDialog(AnimatedDialog):
@@ -360,7 +361,7 @@ class MobilePairingDialog(AnimatedDialog):
             self._show_pairing_ready()
             return
         if message:
-            self.status.setText("The local connection service could not start.")
+            self.status.setText(tr("The local connection service could not start.", current_language()))
             self.error.setText(message)
             self.error.show()
             self.retry.show()
@@ -378,7 +379,7 @@ class MobilePairingDialog(AnimatedDialog):
         self.retry.hide()
         self._progress.hide()
         self.card.show()
-        self.status.setText("Secure server ready · Waiting for your phone")
+        self.status.setText(tr("Secure server ready · Waiting for your phone", current_language()))
         self.copy_url.setEnabled(True)
         self.copy_code.setEnabled(True)
         self.copy_fingerprint.setEnabled(True)
@@ -417,10 +418,10 @@ class MobilePairingDialog(AnimatedDialog):
             self.code.setText(server.pairing_code)
             self.url.setText(server.local_url)
             self.fingerprint.setText(
-                server.fingerprint or "Fingerprint unavailable"
+                server.fingerprint or tr("Fingerprint unavailable", current_language())
             )
         except Exception as exc:
-            self.error.setText(f"Could not generate the pairing QR code: {exc}")
+            self.error.setText(tr("Could not generate the pairing QR code: {error}", current_language()).format(error=exc))
             self.error.show()
 
     def _update_countdown(self) -> None:
@@ -432,14 +433,14 @@ class MobilePairingDialog(AnimatedDialog):
         )
         if remaining:
             self.countdown.setText(
-                f"Pairing code expires in {remaining // 60}:{remaining % 60:02d}"
+                tr("Pairing code expires in {time}", current_language()).format(time=f"{remaining // 60}:{remaining % 60:02d}")
             )
-            self.status.setText("Secure server ready · Waiting for your phone")
+            self.status.setText(tr("Secure server ready · Waiting for your phone", current_language()))
         else:
-            self.countdown.setText(
-                "Pairing code expired · Generate a new QR code"
-            )
-            self.status.setText("The previous pairing code has expired.")
+            self.countdown.setText(tr(
+                "Pairing code expired · Generate a new QR code", current_language()
+            ))
+            self.status.setText(tr("The previous pairing code has expired.", current_language()))
 
     def _generate_new_code(self) -> None:
         if not self.service.web_server.running:
@@ -447,17 +448,17 @@ class MobilePairingDialog(AnimatedDialog):
         self.service.rotate_mobile_pairing_code()
         self._render_qr()
         self._update_countdown()
-        self.status.setText("New pairing code generated · Scan the updated QR code")
+        self.status.setText(tr("New pairing code generated · Scan the updated QR code", current_language()))
 
     def _copy_url(self) -> None:
         if self.service.web_server.running:
             QApplication.clipboard().setText(
                 self.service.web_server.pairing_url()
             )
-            self.copy_url.setText("Copied")
+            self.copy_url.setText(tr("Copied", current_language()))
             QTimer.singleShot(
                 1200,
-                lambda: self.copy_url.setText("Copy pairing link"),
+                lambda: self.copy_url.setText(tr("Copy pairing link", current_language())),
             )
 
     def _copy_code(self) -> None:
@@ -465,10 +466,10 @@ class MobilePairingDialog(AnimatedDialog):
             QApplication.clipboard().setText(
                 self.service.web_server.pairing_code
             )
-            self.copy_code.setText("Copied")
+            self.copy_code.setText(tr("Copied", current_language()))
             QTimer.singleShot(
                 1200,
-                lambda: self.copy_code.setText("Copy pairing code"),
+                lambda: self.copy_code.setText(tr("Copy pairing code", current_language())),
             )
 
     def _copy_fingerprint(self) -> None:
@@ -476,17 +477,17 @@ class MobilePairingDialog(AnimatedDialog):
             QApplication.clipboard().setText(
                 self.service.web_server.fingerprint
             )
-            self.copy_fingerprint.setText("Copied")
+            self.copy_fingerprint.setText(tr("Copied", current_language()))
             QTimer.singleShot(
                 1200,
-                lambda: self.copy_fingerprint.setText("Copy fingerprint"),
+                lambda: self.copy_fingerprint.setText(tr("Copy fingerprint", current_language())),
             )
 
     def _retry_server(self) -> None:
         self.error.hide()
         self.retry.hide()
         self._progress.show()
-        self.status.setText("Retrying secure local server startup…")
+        self.status.setText(tr("Retrying secure local server startup…", current_language()))
         self.service.ensure_server_running()
 
     def _on_session_added(self, session: dict) -> None:

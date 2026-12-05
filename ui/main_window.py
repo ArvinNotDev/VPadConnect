@@ -1184,6 +1184,7 @@ class MainWindow(QMainWindow):
             self.controllers_page.apply_language(language)
             self.hotkey_page.apply_language(language)
             self.profiles_page.apply_language()
+            self.web_remote_page.apply_language(language)
             self.theme_switch.set_language(language)
             self._refresh_profile_selector()
             self._sync_caption_controls()

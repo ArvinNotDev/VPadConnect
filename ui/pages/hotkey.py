@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from core import emulator
 from ui.animations import AnimatedDialog
-from ui.i18n import tr
+from ui.i18n import current_language, tr
 
 
 class PressTwoButtonsAtTheSameTime(AnimatedDialog):
@@ -259,10 +259,10 @@ class PressTwoButtonsAtTheSameTime(AnimatedDialog):
 
         if self._locked_buttons:
             self.pressed_label.setText(" + ".join(self._locked_buttons))
-            self.status_label.setText("Combination locked - click Apply or Redo")
+            self.status_label.setText(tr("Combination locked - click Apply or Redo", current_language()))
         else:
-            self.pressed_label.setText("No buttons pressed")
-            self.status_label.setText("0 buttons pressed")
+            self.pressed_label.setText(tr("No buttons pressed", current_language()))
+            self.status_label.setText(tr("0 buttons pressed", current_language()))
 
     def update_view(self) -> None:
         """
@@ -294,16 +294,16 @@ class PressTwoButtonsAtTheSameTime(AnimatedDialog):
             if current_pressed:
                 self.pressed_label.setText(" + ".join(current_pressed))
             else:
-                self.pressed_label.setText("No buttons pressed")
+                self.pressed_label.setText(tr("No buttons pressed", current_language()))
 
             count = len(current_pressed)
 
             if count == 0:
-                self.status_label.setText("0 buttons pressed")
+                self.status_label.setText(tr("0 buttons pressed", current_language()))
             elif count == 1:
-                self.status_label.setText("1 button pressed - press one more")
+                self.status_label.setText(tr("1 button pressed - press one more", current_language()))
             elif count == 2:
-                self.status_label.setText("2 buttons detected - releasing will keep this combo")
+                self.status_label.setText(tr("2 buttons detected - releasing will keep this combo", current_language()))
 
                 self._locked = True
                 self._locked_buttons = current_pressed[:]
@@ -319,7 +319,7 @@ class PressTwoButtonsAtTheSameTime(AnimatedDialog):
                 self.redo_btn.setEnabled(True)
             else:
                 self.status_label.setText(
-                    f"{count} buttons pressed - release until only two remain"
+                    tr("{count} buttons pressed - release until only two remain", current_language()).format(count=count)
                 )
 
             if not self._locked:
@@ -345,8 +345,8 @@ class PressTwoButtonsAtTheSameTime(AnimatedDialog):
         for _, label in self.button_map:
             self._set_pressed_style(label, False)
 
-        self.pressed_label.setText("No buttons pressed")
-        self.status_label.setText("0 buttons pressed")
+        self.pressed_label.setText(tr("No buttons pressed", current_language()))
+        self.status_label.setText(tr("0 buttons pressed", current_language()))
 
         self.apply_btn.setEnabled(False)
         self.redo_btn.setEnabled(False)

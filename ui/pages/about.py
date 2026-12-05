@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from core.version import APP_NAME, DEVELOPER_NAME, GITHUB_URL, REPOSITORY_URL, VERSION
 from ui.icons import SMALL_ICON_SIZE, icon
+from ui.i18n import current_language, tr
 
 
 class AboutPage(QWidget):
@@ -70,7 +71,7 @@ class AboutPage(QWidget):
         body.setObjectName("about_body")
         info_layout.addWidget(body)
 
-        developer = QLabel(f"Developer: {DEVELOPER_NAME}")
+        developer = QLabel(tr("Developer: {name}", current_language()).format(name=DEVELOPER_NAME))
         developer.setObjectName("about_meta")
         info_layout.addWidget(developer)
 

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from core.web_remote import WebRemoteServer
 from core.vigem import VIGEMBUS_RELEASES_URL, is_vigem_installed
 from ui.animations import AnimatedDialog
+from ui.i18n import apply_translations, current_language, tr
 
 
 class _WebRemoteSignals(QObject):
@@ -54,6 +55,7 @@ class WebRemotePage(QWidget):
         vigem_available: bool | None = None, parent=None,
     ):
         super().__init__(parent)
+        self._language = settings.get_ui_language() if hasattr(settings, "get_ui_language") else current_language()
         self._vigem_available = (
             is_vigem_installed() if vigem_available is None else bool(vigem_available)
         )
@@ -368,7 +370,7 @@ class WebRemotePage(QWidget):
                 devices.addItem(row)
             revoke_button.setEnabled(devices.count() > 0)
             if devices.count() == 0:
-                status.setText("No trusted mobile devices are saved on this PC.")
+                status.setText(tr("No trusted mobile devices are saved on this PC.", self._language))
 
         def revoke() -> None:
             row = devices.currentItem()
@@ -377,20 +379,20 @@ class WebRemotePage(QWidget):
             device_id = row.data(Qt.ItemDataRole.UserRole)
             answer = QMessageBox.question(
                 dialog,
-                "Revoke mobile device",
-                f"Revoke trust for {row.text()}? Any active session will be disconnected.",
+                tr("Revoke mobile device", self._language),
+                tr("Revoke trust for {device}? Any active session will be disconnected.", self._language).format(device=row.text()),
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
             try:
                 removed = self.web_server.revoke_trusted_device(device_id)
             except (OSError, ValueError) as exc:
-                QMessageBox.warning(dialog, "Could not revoke device", str(exc))
+                QMessageBox.warning(dialog, tr("Could not revoke device", self._language), str(exc))
                 return
             if not removed:
-                status.setText("That trust entry no longer exists.")
+                status.setText(tr("That trust entry no longer exists.", self._language))
             else:
-                status.setText("Device trust was revoked on this PC.")
+                status.setText(tr("Device trust was revoked on this PC.", self._language))
             refresh()
 
         devices.currentRowChanged.connect(
@@ -400,13 +402,21 @@ class WebRemotePage(QWidget):
         refresh()
         dialog.exec()
 
+    def apply_language(self, language: str | None = None) -> None:
+        """Refresh static and live Web Companion labels after a language change."""
+        self._language = language or current_language()
+        apply_translations(self, self._language)
+        self._set_running(self.web_server.running)
+        if self.web_server.running:
+            self._refresh_countdown()
+
     def _toggle_server(self) -> None:
         if self._server_busy:
             return
         if self.web_server.running:
             self._server_busy = True
             self.start_button.setEnabled(False)
-            self.start_button.setText("Stopping…")
+            self.start_button.setText(tr("Stopping…", self._language))
             target = self._stop_server_worker
         else:
             self.start_server(request_firewall_consent=True)
@@ -420,7 +430,7 @@ class WebRemotePage(QWidget):
             return
         self._server_busy = True
         self.start_button.setEnabled(False)
-        self.start_button.setText("Starting…")
+        self.start_button.setText(tr("Starting…", self._language))
         self._server_worker = threading.Thread(
             target=self._start_server_worker,
             kwargs={"request_firewall_consent": request_firewall_consent},
@@ -461,8 +471,8 @@ class WebRemotePage(QWidget):
         self.server_state_changed.emit(False, message)
         if self.isVisible():
             QMessageBox.critical(
-                self, "Could not start Web Companion",
-                f"Could not start the local server on port {self.FIXED_PORT}.\n\n{message}",
+                self, tr("Could not start Web Companion", self._language),
+                tr("Could not start the local server on port {port}.\n\n{message}", self._language).format(port=self.FIXED_PORT, message=message),
             )
 
     def _on_server_stopped(self) -> None:
@@ -472,11 +482,11 @@ class WebRemotePage(QWidget):
         self._notify_status_changed()
 
     def _set_running(self, running: bool) -> None:
-        self.status_badge.setText("●  RUNNING" if running else "●  STOPPED")
+        self.status_badge.setText(tr("●  RUNNING" if running else "●  STOPPED", self._language))
         self.status_badge.setObjectName("webStatusRunning" if running else "webStatusStopped")
         self.status_badge.style().unpolish(self.status_badge)
         self.status_badge.style().polish(self.status_badge)
-        self.start_button.setText("Stop Web Server" if running else "Start Web Server")
+        self.start_button.setText(tr("Stop Web Server" if running else "Start Web Server", self._language))
         self.start_button.setProperty("running", running)
         self.start_button.setEnabled(not self._server_busy)
         self.start_button.style().unpolish(self.start_button)
@@ -488,13 +498,13 @@ class WebRemotePage(QWidget):
             self.url_label.setText(self.web_server.local_url)
             self.fingerprint_label.setText(self.web_server.fingerprint)
         else:
-            self.url_label.setText("Start the server to get the URL.")
+            self.url_label.setText(tr("Start the server to get the URL.", self._language))
             self.fingerprint_label.setText("—")
-            self.client_list_header.setText("CONNECTED BROWSERS · 0")
+            self.client_list_header.setText(tr("CONNECTED BROWSERS · 0", self._language))
             self.qr_image.clear()
-            self.qr_image.setText("QR appears after startup")
+            self.qr_image.setText(tr("QR appears after startup", self._language))
             self.code_label.setText("— — — — — —")
-            self.expiry_label.setText("Start the server to create a code.")
+            self.expiry_label.setText(tr("Start the server to create a code.", self._language))
             self.client_list.clear()
             self._last_clients = ()
             self._last_client_count = 0
@@ -524,7 +534,7 @@ class WebRemotePage(QWidget):
             self.code_label.setText(self.web_server.pairing_code)
             self.url_label.setText(self.web_server.local_url)
         except Exception as exc:
-            self.qr_image.setText("QR unavailable")
+            self.qr_image.setText(tr("QR unavailable", self._language))
             QMessageBox.warning(self, "Pairing QR", str(exc))
 
     def _rotate_code(self) -> None:
@@ -540,7 +550,7 @@ class WebRemotePage(QWidget):
         import time
         names = tuple(self.web_server.connected_clients)
         count = len(names)
-        self.client_list_header.setText(f"CONNECTED BROWSERS · {count}")
+        self.client_list_header.setText(tr("CONNECTED BROWSERS · {count}", self._language).format(count=count))
         if names != self._last_clients:
             self._last_clients = names
             self.client_list.clear()
@@ -551,18 +561,18 @@ class WebRemotePage(QWidget):
             self._notify_status_changed()
         remaining = max(0, int(self.web_server.pairing_deadline - time.monotonic()))
         self.expiry_label.setText(
-            f"Expires in {remaining // 60}:{remaining % 60:02d}"
-            if remaining else "Code expired — generate a new one"
+            tr("Expires in {time}", self._language).format(time=f"{remaining // 60}:{remaining % 60:02d}")
+            if remaining else tr("Code expired — generate a new one", self._language)
         )
 
     def _copy_url(self) -> None:
         if not self.web_server.running:
             return
         QApplication.clipboard().setText(self.web_server.pairing_url())
-        self.copy_button.setText("Copied")
+        self.copy_button.setText(tr("Copied", self._language))
         QTimer.singleShot(
             1400,
-            lambda: self.copy_button.setText("Copy URL") if self.web_server.running else None,
+            lambda: self.copy_button.setText(tr("Copy URL", self._language)) if self.web_server.running else None,
         )
 
     def _edit_permissions(self, session_id: str, parent=None) -> None:
@@ -571,8 +581,8 @@ class WebRemotePage(QWidget):
         if current is None:
             QMessageBox.information(
                 parent or self,
-                "Device disconnected",
-                "This remote companion is no longer connected.",
+                tr("Device disconnected", self._language),
+                tr("This remote companion is no longer connected.", self._language),
             )
             return
 
@@ -580,7 +590,7 @@ class WebRemotePage(QWidget):
         device_name = str(session.get("name") or "Mobile Companion")
         dialog = AnimatedDialog(parent or self)
         dialog.setObjectName("remotePermissionsDialog")
-        dialog.setWindowTitle(f"Remote permissions · {device_name}")
+        dialog.setWindowTitle(tr("Remote permissions · {device_name}", self._language).format(device_name=device_name))
         dialog.setModal(True)
         dialog.setMinimumWidth(360)
         app = QApplication.instance()
