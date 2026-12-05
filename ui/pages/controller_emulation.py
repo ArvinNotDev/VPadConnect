@@ -1274,7 +1274,7 @@ class ControllerEmulation(QWidget):
         add_btn.setToolTip("Add a physical HID controller and configure its virtual output.")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.setProperty("uiRole", "primary")
-        add_btn.setMinimumHeight(44)
+        add_btn.setMinimumHeight(56)
         add_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         add_btn.clicked.connect(self.open_add_controller_dialog)
 
@@ -1286,7 +1286,7 @@ class ControllerEmulation(QWidget):
             "Connect a phone or tablet using a secure QR-code pairing session."
         )
         mobile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        mobile_btn.setMinimumHeight(44)
+        mobile_btn.setMinimumHeight(56)
         mobile_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         mobile_btn.clicked.connect(self._start_mobile_pairing)
         self._mobile_button = mobile_btn

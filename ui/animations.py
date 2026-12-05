@@ -192,9 +192,9 @@ class AnimatedTabBar(QTabBar):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         gradient = QLinearGradient(rect.topLeft(), rect.topRight())
-        gradient.setColorAt(0.0, QColor("#6572ff"))
-        gradient.setColorAt(0.55, QColor("#8270ff"))
-        gradient.setColorAt(1.0, QColor("#38cde1"))
+        gradient.setColorAt(0.0, QColor("#2788eb"))
+        gradient.setColorAt(0.55, QColor("#36b6e5"))
+        gradient.setColorAt(1.0, QColor("#43d5c2"))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(gradient)
         painter.drawRoundedRect(rect, 1.5, 1.5)
@@ -439,7 +439,7 @@ class ButtonHoverAnimations(QObject):
                 effect = QGraphicsDropShadowEffect(button)
                 effect.setOffset(0, 2)
                 effect.setBlurRadius(0)
-                effect.setColor(QColor(99, 91, 255, 0))
+                effect.setColor(QColor(56, 189, 248, 0))
                 button.setGraphicsEffect(effect)
             except RuntimeError:
                 return
@@ -469,7 +469,7 @@ class ButtonHoverAnimations(QObject):
             color = QPropertyAnimation(effect, b"color", group)
             color.setDuration(175)
             color.setStartValue(effect.color())
-            color.setEndValue(QColor(99, 91, 255, 85 if hovered else 0))
+            color.setEndValue(QColor(56, 189, 248, 92 if hovered else 0))
             color.setEasingCurve(QEasingCurve.Type.OutCubic)
         except RuntimeError:
             self._active.pop(button, None)

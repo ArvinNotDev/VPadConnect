@@ -17,13 +17,14 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor
 
 from ui.theme_manager import ThemeManager
-from ui.animations import AnimatedStackedWidget, AnimatedTabBar
+from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
+from ui.cursor_spotlight import CursorSpotlight
 from ui.desktop_palette import desktop_palette
 from ui.profile_thumbnail import profile_thumbnail
-from ui.theme_switch import ThemeSwitch
+from ui.theme_switch import ThemeSwitch, ThemeTransitionOverlay
 from ui.icons import ICON_SIZE, icon
 from ui.notifications import StatusToast
 from ui.pages.controller_emulation import ControllerEmulation
@@ -128,11 +129,11 @@ class MainWindow(QMainWindow):
         self._brand_mark = QLabel()
         self._brand_mark.setObjectName("brand_mark")
         self._brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._brand_mark.setFixedSize(30, 30)
+        self._brand_mark.setFixedSize(34, 34)
         self._brand_mark.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        brand_pixmap = app_icon.pixmap(QSize(30, 30), self.devicePixelRatioF())
+        brand_pixmap = app_icon.pixmap(QSize(34, 34), self.devicePixelRatioF())
         if not brand_pixmap.isNull():
             self._brand_mark.setPixmap(brand_pixmap)
         header_layout.addWidget(self._brand_mark)
@@ -149,8 +150,8 @@ class MainWindow(QMainWindow):
         self._avatar_container.setObjectName("profile_chip")
         self._avatar_container.setFlat(False)
         self._avatar_container.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._avatar_container.setFixedWidth(212)
-        self._avatar_container.setMinimumHeight(40)
+        self._avatar_container.setFixedWidth(224)
+        self._avatar_container.setMinimumHeight(44)
         avatar_layout = QHBoxLayout(self._avatar_container)
         avatar_layout.setContentsMargins(10, 4, 10, 4)
         avatar_layout.setSpacing(7)
@@ -227,8 +228,8 @@ class MainWindow(QMainWindow):
         body = QWidget()
         main_layout = QVBoxLayout(body)
         self._main_layout = main_layout
-        main_layout.setContentsMargins(18, 9, 18, 14)
-        main_layout.setSpacing(9)
+        main_layout.setContentsMargins(20, 13, 20, 17)
+        main_layout.setSpacing(11)
         shell_layout.addWidget(body, 1)
 
         # Keep the original page mapping and support overflow on narrow displays.
@@ -251,7 +252,7 @@ class MainWindow(QMainWindow):
             self.menu.addTab(icon(glyph, "#7787a4"), label)
         self.menu.setIconSize(ICON_SIZE)
         self._refresh_nav_icons()
-        self.menu.setMinimumHeight(38)
+        self.menu.setMinimumHeight(44)
         self.menu.setMinimumWidth(0)
         self.menu.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
@@ -267,7 +268,7 @@ class MainWindow(QMainWindow):
         self.donate_button.setIcon(icon("mug-hot", desktop_palette().muted))
         self.donate_button.setIconSize(ICON_SIZE)
         self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.donate_button.setMinimumHeight(34)
+        self.donate_button.setMinimumHeight(40)
         self.donate_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://reymit.ir/arvinnotdev")))
         navigation_layout.addWidget(self.donate_button, 0, Qt.AlignmentFlag.AlignRight)
         main_layout.addWidget(navigation_row)
@@ -353,6 +354,12 @@ class MainWindow(QMainWindow):
 
         self.gyro_shortcut_requested.connect(self.controllers_page.toggle_selected_gyro)
         self._register_gyro_shortcut()
+
+        # Restore the ambient desktop effects retained in main: subtle button
+        # hover glow and the cursor-following spotlight behind the pointer.
+        self._button_hover_animations = ButtonHoverAnimations(self)
+        self._cursor_spotlight = CursorSpotlight(central)
+        self._theme_transition_overlay = None
 
         self._status_toast = StatusToast(self)
         for widget in (self, *self.findChildren(QWidget)):
@@ -446,7 +453,42 @@ class MainWindow(QMainWindow):
 
     def _toggle_theme(self) -> None:
         theme = "light" if self.theme_manager.current_theme == "dark" else "dark"
+        central = self.centralWidget()
+        snapshot = None
+        origin = None
+
+        # Finish a previous reveal before taking a fresh frame.
+        active = self._theme_transition_overlay
+        if active is not None:
+            active.cancel()
+            self._theme_transition_overlay = None
+
+        if central is not None and animations_enabled():
+            if hasattr(self, "_cursor_spotlight"):
+                self._cursor_spotlight.hide_spotlight()
+            snapshot = central.grab()
+            origin = self.theme_switch.mapTo(
+                central, self.theme_switch.rect().center()
+            )
+
         self.settings_page.set_theme_from_header(theme)
+
+        if snapshot is not None and not snapshot.isNull() and central is not None:
+            overlay = ThemeTransitionOverlay(central, snapshot, origin)
+            self._theme_transition_overlay = overlay
+            overlay.finished.connect(
+                lambda current=overlay: self._clear_theme_transition(current)
+            )
+            overlay.start()
+
+    def _clear_theme_transition(self, overlay) -> None:
+        if self._theme_transition_overlay is overlay:
+            self._theme_transition_overlay = None
+
+    def hideEvent(self, event) -> None:
+        if hasattr(self, "_cursor_spotlight"):
+            self._cursor_spotlight.hide_spotlight()
+        super().hideEvent(event)
 
     def _show_status_notification(
         self, title: str, message: str, kind: str = "success"
@@ -481,6 +523,20 @@ class MainWindow(QMainWindow):
                         self.setCursor(cursor)
                     else:
                         self.unsetCursor()
+
+                central = self.centralWidget()
+                if central is not None and hasattr(self, "_cursor_spotlight"):
+                    local_position = central.mapFromGlobal(global_position)
+                    if central.rect().contains(local_position):
+                        self._cursor_spotlight.set_target(local_position)
+                    else:
+                        self._cursor_spotlight.hide_spotlight()
+            elif event.type() == QEvent.Type.Leave:
+                central = self.centralWidget()
+                if central is not None and hasattr(self, "_cursor_spotlight"):
+                    local_position = central.mapFromGlobal(QCursor.pos())
+                    if not central.rect().contains(local_position):
+                        self._cursor_spotlight.hide_spotlight()
         return super().eventFilter(watched, event)
 
     def _window_resize_edges(self, position, target=None):
@@ -1039,7 +1095,7 @@ class _CaptionButton(QPushButton):
         self.glyph = glyph
         self.setObjectName(f"window_{glyph}")
         self.setProperty("captionButton", True)
-        self.setFixedSize(41, 34)
+        self.setFixedSize(50, 42)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -1050,9 +1106,9 @@ class _CaptionButton(QPushButton):
         painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.2))
         painter.translate(self.width() / 2, self.height() / 2)
         if self.glyph == "minimize":
-            painter.drawLine(QPointF(-5, 2), QPointF(5, 2))
+            painter.drawLine(QPointF(-6, 2), QPointF(6, 2))
         elif self.glyph == "maximize":
-            painter.drawRect(QRectF(-4.5, -4.5, 9, 9))
+            painter.drawRect(QRectF(-5.5, -5.5, 11, 11))
         elif self.glyph == "restore":
             painter.drawRect(QRectF(-5.5, -2.5, 8, 8))
             painter.drawPolyline(QPolygonF([QPointF(-2.5, -3), QPointF(-2.5, -5.5),
