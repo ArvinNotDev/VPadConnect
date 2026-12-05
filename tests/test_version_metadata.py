@@ -43,4 +43,4 @@ def test_vita_displays_semver_and_uses_supported_package_app_version():
 def test_candidate_changelog_is_explicitly_unreleased():
     changelog = _read("CHANGELOG.md")
     assert "## [0.3.0] — Candidate build (unreleased)" in changelog
-    assert "not a published release" in changelog
+    assert "not a published release" in " ".join(changelog.split())
