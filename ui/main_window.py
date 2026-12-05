@@ -1135,7 +1135,7 @@ class MainWindow(QMainWindow):
                     row_layout.addWidget(badge)
 
                 row.clicked.connect(
-                    lambda selected=name: self._select_profile_from_menu(selected)
+                    lambda checked=False, selected=name: self._select_profile_from_menu(selected)
                 )
                 self._add_profile_menu_widget(row)
 
