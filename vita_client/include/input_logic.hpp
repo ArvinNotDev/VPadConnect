@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
+#include <cstdint>
 namespace vpad {
 struct RawInput {
  bool cross=false,circle=false,square=false,triangle=false,up=false,down=false,left=false,right=false,l=false,r=false,select=false,start=false;
@@ -28,15 +29,30 @@ uint8_t normalize_axis(uint8_t raw,uint8_t deadzone,bool invert,float sensitivit
 uint8_t rear_touch_value_from_y(int y,int min_y,int max_y);
 State map_input(const RawInput& raw,const Settings& settings);
 struct TouchPoint { int id=-1,x=0,y=0; };
-struct TouchUpdate { int dx=0,dy=0,scroll=0; bool click=false; size_t active=0; };
+struct TouchUpdate {
+ int dx=0,dy=0,scroll=0;
+ bool click=false,right_click=false;
+ size_t active=0;
+};
 class TouchTracker {
 public:
- TouchUpdate update(const TouchPoint* points,size_t count,float sensitivity=1.0f);
+ TouchUpdate update(const TouchPoint* points,size_t count,float sensitivity=1.0f,
+                    std::uint64_t now_ms=0,bool recognize_clicks=true);
  void reset();
 private:
- struct Track { int id=-1,x=0,y=0,start_x=0,start_y=0; bool moved=false; };
+ struct Track { int id=-1,x=0,y=0,start_x=0,start_y=0; std::uint64_t started_ms=0; bool moved=false; };
+ struct GesturePoint { int id=-1; std::uint64_t started_ms=0,ended_ms=0; bool moved=false,ended=false; };
+ struct ClickPulse { std::uint64_t start_ms=0,end_ms=0; bool right=false,active=false; };
+ void schedule_click(bool right,std::uint64_t now_ms,std::uint64_t delay_ms=0);
+ void schedule_double_click(std::uint64_t now_ms);
  std::array<Track,8> tracks_{};
- size_t count_=0;
+ std::array<GesturePoint,8> gesture_points_{};
+ std::array<ClickPulse,4> click_pulses_{};
+ size_t count_=0,gesture_point_count_=0;
  float scroll_remainder_=0;
+ bool gesture_had_multiple_=false,two_finger_tap_candidate_=false;
+ bool pending_tap_=false,dragging_=false;
+ std::uint64_t pending_tap_deadline_ms_=0,tap_drag_deadline_ms_=0;
+ int pending_tap_x_=0,pending_tap_y_=0,tap_drag_id_=-1;
 };
 }

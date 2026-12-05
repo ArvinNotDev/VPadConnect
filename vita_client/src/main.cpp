@@ -5,6 +5,8 @@
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/display.h>
+#include <cstdint>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
@@ -49,6 +51,11 @@ int pair_field=0,menu_index=0,setting_index=0;
 uint32_t previous_buttons=0;
 using Clock=std::chrono::steady_clock;
 Clock::time_point tap_release{};
+std::uint64_t monotonic_milliseconds() {
+ return static_cast<std::uint64_t>(
+     std::chrono::duration_cast<std::chrono::milliseconds>(
+         Clock::now().time_since_epoch()).count());
+}
 
 
 TouchTracker front_tracker,back_tracker;
@@ -218,6 +225,7 @@ void draw_play(const LinkStatus& ls) {
  box(58,210,390,78,PANEL2);
  text(82,242,BLUE,0.82f,"FRONT TOUCH");
  text(82,269,WHITE,0.68f,"Move mouse  |  Tap for left click");
+  label("Double tap: double-click   Double tap + hold: drag   Two fingers: scroll",82,284,MUTED,0.48f);
  box(470,210,420,78,PANEL2);
  text(494,242,GREEN,0.82f,"VITA CONTROLS");
  text(494,269,WHITE,0.68f,"Buttons + D-pad + L/R + both analog sticks");
@@ -232,6 +240,7 @@ void draw_play(const LinkStatus& ls) {
 void draw_touchpad(const LinkStatus& ls) {
  header("TOUCHPAD");box(18,69,924,428,C(20,28,42));
  text(36,98,WHITE,0.85f,settings.rear_mouse_mode?"Front and rear touch move the mouse.":"Front touch moves the mouse; rear touch controls its assigned buttons.");
+ label("One finger: move / tap     Two fingers: scroll / right-click     Double tap + hold: drag",36,109,MUTED,0.49f);
  box(36,116,888,297,C(15,22,34));
  for(int i=0;i<5;i++)box(36+i*222,116,1,297,C(35,47,66));
  for(int i=1;i<5;i++)box(36,116+i*59,888,1,C(35,47,66));
@@ -403,15 +412,16 @@ void process_touchpad(const SceTouchData& td,const SceCtrlData& pad,vpad::RawInp
  }
  if(control_touch)front_tracker.reset();
  else {
-  TouchUpdate touch=front_tracker.update(surface.data(),surface_count,settings.touch_sensitivity*0.5f);
+  TouchUpdate touch=front_tracker.update(surface.data(),surface_count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true);
   raw.mouse_dx=touch.dx;raw.mouse_dy=touch.dy;raw.scroll=touch.scroll;
-  if(touch.click&&settings.tap_to_click)click_until[0]=now+std::chrono::milliseconds(130);
+  if(settings.tap_to_click)raw.mouse_left=raw.mouse_left||touch.click;
+  raw.mouse_right=raw.mouse_right||touch.right_click;
  }
  previous_touch_valid.fill(false);
  for(int i=0;i<n;i++){previous_touch_ids[i]=td.report[i].id;previous_touch_valid[i]=true;}
- raw.mouse_left=Clock::now()<click_until[0]||(pad.buttons&SCE_CTRL_CROSS);
- raw.mouse_right=Clock::now()<click_until[1]||(pad.buttons&SCE_CTRL_CIRCLE);
- raw.mouse_middle=Clock::now()<click_until[2]||(pad.buttons&SCE_CTRL_SQUARE);
+ raw.mouse_left=raw.mouse_left||Clock::now()<click_until[0]||(pad.buttons&SCE_CTRL_CROSS);
+ raw.mouse_right=raw.mouse_right||Clock::now()<click_until[1]||(pad.buttons&SCE_CTRL_CIRCLE);
+ raw.mouse_middle=raw.mouse_middle||Clock::now()<click_until[2]||(pad.buttons&SCE_CTRL_SQUARE);
 }
 void process_play_touch(const SceTouchData& td,RawInput& raw) {
  std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};
@@ -424,11 +434,12 @@ void process_play_touch(const SceTouchData& td,RawInput& raw) {
   if(x>=860&&y>=68&&y<=128)continue;
   points[count++]={p.id,p.x,p.y};
  }
- const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
+ const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true);
  raw.mouse_dx=std::clamp(raw.mouse_dx+touch.dx,-2048,2048);
  raw.mouse_dy=std::clamp(raw.mouse_dy+touch.dy,-2048,2048);
  raw.scroll=std::clamp(raw.scroll+touch.scroll,-20,20);
- if(touch.click&&settings.tap_to_click)raw.mouse_left=true;
+ if(settings.tap_to_click)raw.mouse_left=raw.mouse_left||touch.click;
+ raw.mouse_right=raw.mouse_right||touch.right_click;
 }
 void poll_input(SceCtrlData& pad,SceTouchData& front,SceTouchData& back,RawInput& raw) {
  sceCtrlPeekBufferPositive(0,&pad,1);sceTouchPeek(SCE_TOUCH_PORT_FRONT,&front,1);sceTouchPeek(SCE_TOUCH_PORT_BACK,&back,1);
@@ -453,9 +464,10 @@ void poll_input(SceCtrlData& pad,SceTouchData& front,SceTouchData& back,RawInput
   std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};
   const size_t count=std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);
   for(size_t i=0;i<count;i++)points[i]={back.report[i].id,back.report[i].x,back.report[i].y};
-  const TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f);
+  const TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),false);
   raw.mouse_dx=std::clamp(raw.mouse_dx+motion.dx,-2048,2048);
   raw.mouse_dy=std::clamp(raw.mouse_dy+motion.dy,-2048,2048);
+  raw.scroll=std::clamp(raw.scroll+motion.scroll,-20,20);
  } else back_tracker.reset();
 }
 void init_network() {
@@ -513,7 +525,8 @@ int main() {
      (SCE_CTRL_SELECT|SCE_CTRL_START|SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))running=false;
   draw(state);
   previous_buttons=buttons;
-  sceKernelDelayThread(16667);
+  // Wait for the next display refresh instead of adding a second 16.7 ms limiter.
+  sceDisplayWaitVblankStart();
  }
  save_profile(profile);shutdown_network();
  if(font) vita2d_free_pgf(font);

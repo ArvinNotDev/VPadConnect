@@ -403,7 +403,7 @@ void Network::run() {
                 stream_failure = "The PC heartbeat timed out";
                 break;
             }
-            if (now - last_state >= std::chrono::milliseconds(33)) {
+            if (now - last_state >= std::chrono::milliseconds(16)) {
                 State snap;
                 {
                     std::lock_guard<std::mutex> g(mutex_);
