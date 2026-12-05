@@ -27,7 +27,7 @@ from ui.desktop_palette import desktop_palette
 from ui.profile_thumbnail import profile_thumbnail
 from ui.theme_switch import ThemeSwitch, ThemeTransitionOverlay
 from ui.icons import ICON_SIZE, icon
-from ui.notifications import StatusToast
+from core.windows_notifications import WindowsNotificationService
 from ui.pages.controller_emulation import ControllerEmulation
 from ui.pages.controllers import ControllersPage
 from ui.pages.settings import SettingsPage
@@ -446,7 +446,7 @@ class MainWindow(QMainWindow):
         self._cursor_spotlight = CursorSpotlight(central)
         self._theme_transition_overlay = None
 
-        self._status_toast = StatusToast(self)
+        self._windows_notifications = WindowsNotificationService()
         for widget in (self, *self.findChildren(QWidget)):
             widget.setMouseTracking(True)
         app.installEventFilter(self)
@@ -464,8 +464,6 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if not self._screen_adjusting and not self.isMaximized():
             self._preferred_window_size = event.size()
-        if hasattr(self, "_status_toast"):
-            self._status_toast.reposition()
         if hasattr(self, "_main_layout"):
             compact = self.width() < 1000
             self._main_layout.setContentsMargins(
@@ -719,10 +717,6 @@ class MainWindow(QMainWindow):
         self.donate_button.setIcon(icon("mug-hot", desktop_palette(theme_name).muted))
         self._refresh_profile_chevron()
         self._refresh_nav_icons()
-        status_toast = getattr(self, "_status_toast", None)
-        if status_toast is not None:
-            status_toast.apply_theme(theme_name)
-            status_toast.reposition()
         if self.isVisible():
             self._apply_native_window_chrome()
 
@@ -768,20 +762,7 @@ class MainWindow(QMainWindow):
     def _show_status_notification(
         self, title: str, message: str, kind: str = "success"
     ) -> None:
-        payload = StatusToast.normalize_payload(title, message, kind)
-        if payload is None:
-            return
-        title, message, kind = payload
-
-        if (not self.isVisible() or self.isMinimized()) and self.tray_icon is not None:
-            self.tray_icon.showMessage(
-                title,
-                message,
-                QSystemTrayIcon.MessageIcon.Information,
-                StatusToast.DISPLAY_MS,
-            )
-            return
-        self._status_toast.notify(title, message, kind)
+        self._windows_notifications.notify(title, message, kind)
 
     def eventFilter(self, watched, event):
         if isinstance(watched, QWidget) and self._widget_is_in_window(watched):
@@ -1429,6 +1410,7 @@ class MainWindow(QMainWindow):
             pass
         if self.tray_icon is not None:
             self.tray_icon.hide()
+        self._windows_notifications.shutdown()
 
     # --------------------
     # Close behavior
@@ -1447,14 +1429,11 @@ class MainWindow(QMainWindow):
             self.hide()
 
             if not self._shown_tray_hint:
-                try:
-                    self.tray_icon.showMessage(
-                        self.WINDOW_TITLE,
-                        "Application is still running in the tray. "
-                        "Use the tray icon to restore or quit.",
-                    )
-                except Exception:
-                    pass
+                self._show_status_notification(
+                    "VPadConnect is still running",
+                    "Use the tray icon to restore or quit the application.",
+                    "info",
+                )
 
                 self._shown_tray_hint = True
 

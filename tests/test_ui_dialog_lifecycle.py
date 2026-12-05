@@ -9,83 +9,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDialogButtonBox, QTabBar, QWidget
+    QApplication, QDialog, QDialogButtonBox
 )
 
 from ui.pages.modal.add_controller import AddControllerDialog
 from ui.pages.modal.mobile_pairing import MobilePairingDialog
-from ui.notifications import StatusToast
 
 
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication([])
     yield app
-
-
-def test_status_toast_is_centered_at_top_below_navigation(qapp):
-    parent = QWidget()
-    parent.resize(1000, 700)
-
-    navigation = QTabBar(parent)
-    navigation.setObjectName("top_navigation")
-    navigation.setGeometry(80, 84, 840, 40)
-
-    toast = StatusToast(parent)
-    toast._title.setText("Controller connected")
-    toast._message.setText("The controller is ready.")
-
-    toast.reposition()
-
-    assert toast.x() == (parent.width() - toast.width()) // 2
-    expected_top = navigation.mapTo(
-        parent, navigation.rect().bottomLeft()
-    ).y() + 16
-    assert toast.y() == expected_top
-
-    toast.deleteLater()
-    parent.deleteLater()
-
-
-def test_status_toast_ignores_empty_notification_payload(qapp):
-    parent = QWidget()
-    toast = StatusToast(parent)
-
-    assert StatusToast.normalize_payload("  ", None, "success") is None
-    toast.notify("", "   ", "success")
-    assert not toast._queue
-    assert not toast._timer.isActive()
-
-    toast.deleteLater()
-    parent.deleteLater()
-
-
-def test_status_toast_elides_long_text_and_keeps_full_tooltip(qapp):
-    parent = QWidget()
-    parent.resize(520, 360)
-    navigation = QTabBar(parent)
-    navigation.setObjectName("top_navigation")
-    navigation.setGeometry(40, 84, 440, 40)
-
-    toast = StatusToast(parent)
-    full_message = (
-        "The controller configuration was saved successfully. "
-        "Reconnect the controller if the updated mapping is not active. "
-    ) * 12
-    toast.notify("   ", full_message, "warning")
-
-    assert toast._title.text() == "Attention required"
-    assert toast._message.text()
-    assert toast._message.text() != full_message
-    assert toast._message.toolTip() == full_message
-    assert toast._message.textFormat().name == "PlainText"
-    assert toast.height() <= parent.height() - toast.y() - 8
-    assert toast.width() <= StatusToast.MAX_WIDTH
-    assert toast.x() == (parent.width() - toast.width()) // 2
-
-    toast._timer.stop()
-    toast.deleteLater()
-    parent.deleteLater()
 
 
 def test_add_controller_cancel_during_entrance_returns_rejected(qapp):

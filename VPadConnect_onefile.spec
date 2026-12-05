@@ -50,6 +50,8 @@ hiddenimports = [
     "flask",
     "werkzeug.serving",
     "simple_websocket",
+    "winrt.windows.ui.notifications",
+    "winrt.windows.data.xml.dom",
 ]
 
 

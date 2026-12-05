@@ -15,3 +15,6 @@ qrcode[pil]>=7.4
 psutil>=6.0,<8.0
 Flask>=3.0,<4.0
 simple-websocket>=1.1,<2.0
+# Native Windows 10/11 Notification Center support (PyWinRT 4.x).
+winrt-Windows.UI.Notifications>=4.0.0; python_version >= "3.11" and platform_system == "Windows"
+winrt-Windows.Data.Xml.Dom>=4.0.0; python_version >= "3.11" and platform_system == "Windows"

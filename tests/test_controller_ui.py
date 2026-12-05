@@ -13,10 +13,14 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QWidget
-from ui.notifications import StatusToast
 from ui.pages.raw_hid_terminal import RawHidTerminalDialog
 
 from ui.pages.modal.add_controller import AddControllerDialog
+from pathlib import Path
+import threading
+import xml.etree.ElementTree as ET
+
+from core.windows_notifications import WindowsNotificationService
 
 
 @pytest.fixture(scope="module")
@@ -26,30 +30,97 @@ def qapp():
 
 
 
-@pytest.mark.parametrize(
-    ("title", "kind", "expected_message"),
-    [
-        (
-            "Controller disconnected",
-            "warning",
-            "The controller connection was lost. Reconnect it to continue.",
-        ),
-        (
-            "Controller reconnected",
-            "success",
-            "The controller is connected again and ready to use.",
-        ),
-    ],
-)
-def test_controller_transition_toasts_never_have_an_empty_body(
-    qapp, title, kind, expected_message
-):
-    payload = StatusToast.normalize_payload(title, " \x00\u200b ", kind)
 
-    assert payload is not None
-    assert payload[0] == title
-    assert payload[1] == expected_message
-    assert payload[2] == kind
+
+def test_native_notification_payloads_have_non_empty_controller_messages():
+    disconnected = WindowsNotificationService.normalize_payload(
+        "Controller disconnected", " \x00\u200b ", "warning"
+    )
+    reconnected = WindowsNotificationService.normalize_payload(
+        "Controller reconnected", None, "success"
+    )
+    assert disconnected == (
+        "Controller disconnected",
+        "The controller connection was lost. Reconnect it to continue.",
+        "warning",
+    )
+    assert reconnected == (
+        "Controller reconnected",
+        "The controller is connected again and ready to use.",
+        "success",
+    )
+
+
+def test_known_status_notifications_have_fallback_body_text():
+    for title, kind in (
+        ("Low controller battery", "battery"),
+        ("Charging started", "charging"),
+        ("Touchpad settings saved", "success"),
+        ("Controller layout saved", "success"),
+        ("Layout saved to settings", "warning"),
+    ):
+        payload = WindowsNotificationService.normalize_payload(title, None, kind)
+        assert payload is not None and payload[0] == title and payload[1]
+
+
+def test_empty_native_notification_is_ignored():
+    assert WindowsNotificationService.normalize_payload(" \x00 ", " \u200b ", "info") is None
+
+
+def test_native_notification_xml_uses_toast_generic_and_escapes_text():
+    xml = WindowsNotificationService.build_toast_xml(
+        "Controller <disconnected>", "DualSense & controller is ready."
+    )
+    root = ET.fromstring(xml)
+    binding = root.find("./visual/binding")
+    assert root.tag == "toast"
+    assert binding is not None and binding.attrib["template"] == "ToastGeneric"
+    assert [node.text for node in binding.findall("text")] == [
+        "Controller <disconnected>", "DualSense & controller is ready."
+    ]
+
+
+def test_native_notification_dispatches_using_winrt_notifier(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    delivered = threading.Event()
+
+    class FakeXmlDocument:
+        def load_xml(self, value):
+            self.xml = value
+
+    class FakeToastNotification:
+        def __init__(self, document):
+            self.document = document
+
+    class FakeNotifier:
+        def __init__(self):
+            self.notifications = []
+        def show(self, notification):
+            self.notifications.append(notification)
+            delivered.set()
+
+    service = WindowsNotificationService()
+    notifier = FakeNotifier()
+    service._load_backend = lambda: (FakeXmlDocument, FakeToastNotification, notifier)
+    assert service.notify("Controller disconnected", "DualSense lost connection.", "warning")
+    assert delivered.wait(2.0)
+    service.shutdown()
+    assert len(notifier.notifications) == 1
+
+
+def test_native_notification_service_is_disabled_off_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    service = WindowsNotificationService()
+    assert not service.notify("Controller disconnected", "Device lost.", "warning")
+    assert service._worker is None
+    service.shutdown()
+
+
+def test_installer_registers_the_notification_app_user_model_id():
+    installer_path = Path(__file__).resolve().parents[1] / "installer" / "VPadConnect.iss"
+    installer = installer_path.read_text(encoding="utf-8")
+    assert f'#define AppUserModelId "{WindowsNotificationService.APP_USER_MODEL_ID}"' in installer
+    assert installer.count('AppUserModelID: "{#AppUserModelId}"') == 2
 
 
 def _native_input_stubs():
@@ -142,21 +213,13 @@ def test_input_test_uses_light_palette_and_hides_web_only_fields(qapp):
         _flush_deferred_deletes(qapp)
 
 
-def test_raw_hid_terminal_and_notifications_use_light_palette(qapp):
+def test_raw_hid_terminal_uses_light_palette(qapp):
     terminal = RawHidTerminalDialog()
     terminal.apply_theme("light")
     assert "#f3f6fc" in terminal.styleSheet()
     assert "#ffffff" in terminal.styleSheet()
     terminal._metrics_timer.stop()
     terminal.deleteLater()
-
-    parent = QWidget()
-    toast = StatusToast(parent)
-    toast.apply_theme("light")
-    assert "#ffffff" in toast.styleSheet()
-    assert "#263650" in toast.styleSheet()
-    toast.deleteLater()
-    parent.deleteLater()
     _flush_deferred_deletes(qapp)
 
 

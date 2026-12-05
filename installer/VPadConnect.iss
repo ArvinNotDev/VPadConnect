@@ -6,6 +6,7 @@
 #endif
 
 #define AppExe "VPadConnect.exe"
+#define AppUserModelId "ArvinNotDev.VPadConnect"
 #define ViGEmInstaller "ViGEmBus_1.22.0_x64_x86_arm64.exe"
 #define ViGEmProductCode "{9C581C76-2D68-40F8-AA6F-94D3C5215C05}"
 
@@ -60,8 +61,8 @@ Source: "Invoke-ViGEmBusInstall.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "..\build\vendor\{#ViGEmInstaller}"; DestDir: "{tmp}"; DestName: "{#ViGEmInstaller}"; Flags: dontcopy
 
 [Icons]
-Name: "{autoprograms}\VPadConnect"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
-Name: "{autodesktop}\VPadConnect"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\VPadConnect"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"
+Name: "{autodesktop}\VPadConnect"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch VPadConnect"; Flags: postinstall nowait skipifsilent runasoriginaluser
