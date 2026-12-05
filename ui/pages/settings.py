@@ -1376,6 +1376,17 @@ class SettingsPage(QWidget):
                 self.combo_theme.setCurrentIndex(0)
         self._save_current_values()
 
+    def set_theme_from_header(self, theme: str) -> None:
+        """Apply the caption switch without committing unrelated pending controls."""
+        blocked = self.combo_theme.blockSignals(True)
+        try:
+            self.combo_theme.setCurrentText(theme)
+        finally:
+            self.combo_theme.blockSignals(blocked)
+        self.settings.set_ui_theme(theme)
+        self.settings.save()
+        self.theme_manager.apply_theme(theme)
+
     def apply_ui(self):
         self.settings.set_ui_language(self.combo_lang.currentData() or "eng")
         theme = self.combo_theme.currentText()

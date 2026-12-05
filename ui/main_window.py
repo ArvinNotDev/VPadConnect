@@ -1,8 +1,10 @@
 import logging
 import sys
-from pathlib import Path
+from html import escape
+
 from PySide6.QtWidgets import (
     QMainWindow,
+    QFrame,
     QWidget,
     QVBoxLayout,
     QHBoxLayout,
@@ -14,17 +16,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
 )
-from PySide6.QtCore import QEvent, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import (
-    QDesktopServices, QIcon, QAction, QActionGroup, QPixmap, QPainter,
-    QBrush, QPen, QColor, QFont,
-    QCursor,
-)
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF
 
 from ui.theme_manager import ThemeManager
-from ui.theme_switch import ThemeSwitchButton
-from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations
-from ui.cursor_spotlight import CursorSpotlight
+from ui.animations import AnimatedStackedWidget, AnimatedTabBar
+from ui.desktop_palette import desktop_palette
+from ui.profile_thumbnail import profile_thumbnail
+from ui.theme_switch import ThemeSwitch
 from ui.icons import ICON_SIZE, icon
 from ui.notifications import StatusToast
 from ui.pages.controller_emulation import ControllerEmulation
@@ -64,12 +63,6 @@ class MainWindow(QMainWindow):
 
         # Theme & settings
         self.theme_manager = ThemeManager(app)
-        self.settings = SettingsManager()
-        self.settings.normalize()
-        initial_theme = self.settings.get_ui_theme()
-        if initial_theme not in ("dark", "light"):
-            initial_theme = "dark"
-        self.theme_manager.apply_theme(initial_theme)
         self.media_functions = {
                 "volume up": "volume up",
                 "volume down": "volume down",
@@ -79,6 +72,9 @@ class MainWindow(QMainWindow):
                 "volume mute": "volume mute",
             }
         self.hotkey = Hotkey(str(config_path("hotkeys.json")))
+        self.settings = SettingsManager()
+        self.settings.normalize()
+        self.theme_manager.apply_theme(self.settings.get_ui_theme())
         configure_developer_logging(self.settings)
         app.setProperty("reducedMotion", self.settings.get_ui_reduced_motion())
         self.profile_manager = ProfileManager(self.settings)
@@ -118,32 +114,27 @@ class MainWindow(QMainWindow):
         shell_layout.setSpacing(0)
         self.setCentralWidget(central)
 
-        # The titlebar sits outside the padded content area so its controls can
-        # reach the real top and right edges of the window.
+        # The caption is separate from app navigation. The unused space remains draggable.
         header = _DraggableTitleBar(self)
         header.setObjectName("app_header")
-        header.setFixedHeight(48)
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(22, 0, 0, 0)
-        header_layout.setSpacing(10)
+        caption_layout = QHBoxLayout(header)
+        caption_layout.setContentsMargins(0, 0, 0, 0)
+        caption_layout.setSpacing(0)
+        header_layout = QHBoxLayout()
+        header_layout.setContentsMargins(16, 7, 8, 7)
+        header_layout.setSpacing(8)
+        caption_layout.addLayout(header_layout, 1)
 
         self._brand_mark = QLabel()
         self._brand_mark.setObjectName("brand_mark")
         self._brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._brand_mark.setFixedSize(36, 36)
+        self._brand_mark.setFixedSize(30, 30)
         self._brand_mark.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        logo = QPixmap(str(resource_path("ui", "assets", "vpadconnect-icon.png")))
-        if not logo.isNull():
-            self._brand_mark.setPixmap(logo.scaled(
-                36, 36, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
-        else:
-            logo_icon = QIcon(str(resource_path("ui", "assets", "vpadconnect-icon.ico")))
-            if not logo_icon.isNull():
-                self._brand_mark.setPixmap(logo_icon.pixmap(36, 36))
+        brand_pixmap = app_icon.pixmap(QSize(30, 30), self.devicePixelRatioF())
+        if not brand_pixmap.isNull():
+            self._brand_mark.setPixmap(brand_pixmap)
         header_layout.addWidget(self._brand_mark)
 
         brand_title = QLabel("VPadConnect")
@@ -158,16 +149,14 @@ class MainWindow(QMainWindow):
         self._avatar_container.setObjectName("profile_chip")
         self._avatar_container.setFlat(False)
         self._avatar_container.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._avatar_container.setToolTip("Switch active profile")
-        self._avatar_container.setAccessibleName("Profile selector")
-        self._avatar_container.setMinimumWidth(190)
-        self._avatar_container.setMaximumWidth(238)
-        self._avatar_container.setFixedHeight(40)
+        self._avatar_container.setFixedWidth(212)
+        self._avatar_container.setMinimumHeight(40)
         avatar_layout = QHBoxLayout(self._avatar_container)
-        avatar_layout.setContentsMargins(8, 4, 10, 4)
-        avatar_layout.setSpacing(8)
+        avatar_layout.setContentsMargins(10, 4, 10, 4)
+        avatar_layout.setSpacing(7)
 
-        self._sidebar_avatar = _SidebarAvatar(28)
+        self._sidebar_avatar = QLabel()
+        self._sidebar_avatar.setFixedSize(26, 26)
         self._sidebar_avatar.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
@@ -177,72 +166,53 @@ class MainWindow(QMainWindow):
         profile_copy.setSpacing(1)
         self._sidebar_profile_name = QLabel("")
         self._sidebar_profile_name.setObjectName("sidebar_profile_name")
-        self._sidebar_profile_name.setMinimumWidth(100)
+        self._sidebar_profile_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._sidebar_profile_name.setTextFormat(Qt.TextFormat.PlainText)
+        self._sidebar_profile_name.setProperty("_i18n_dynamic", True)
         self._sidebar_profile_name.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         self._sidebar_profile_label = QLabel("No profile active")
         self._sidebar_profile_label.setObjectName("sidebar_profile_label")
-        self._sidebar_profile_label.setMinimumWidth(100)
+        self._sidebar_profile_label.setProperty("_i18n_dynamic", True)
         self._sidebar_profile_label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         profile_copy.addWidget(self._sidebar_profile_name)
         profile_copy.addWidget(self._sidebar_profile_label)
-        avatar_layout.addLayout(profile_copy)
-        self._profile_dropdown_chevron = QLabel("▾")
-        self._profile_dropdown_chevron.setObjectName("profile_dropdown_chevron")
+        avatar_layout.addLayout(profile_copy, 1)
+        self._profile_dropdown_chevron = QLabel()
+        self._profile_dropdown_chevron.setFixedSize(14, 14)
+        self._refresh_profile_chevron()
         self._profile_dropdown_chevron.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
         avatar_layout.addWidget(self._profile_dropdown_chevron)
         self._profile_selector_menu = QMenu(self)
         self._profile_selector_menu.setObjectName("profile_selector_menu")
+        self._profile_selector_menu.setMinimumWidth(self._avatar_container.width())
+        self._profile_selector_menu.setToolTipsVisible(True)
         self._profile_selector_menu.aboutToShow.connect(self._refresh_profile_menu)
         self._profile_action_group = QActionGroup(self._profile_selector_menu)
         self._profile_action_group.setExclusive(True)
         self._avatar_container.setMenu(self._profile_selector_menu)
         header_layout.addWidget(self._avatar_container)
+        self.theme_switch = ThemeSwitch(self.settings.get_ui_theme(), self.settings.get_ui_language())
+        self.theme_switch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_switch.clicked.connect(self._toggle_theme)
+        header_layout.addWidget(self.theme_switch)
 
-        self._theme_switch = ThemeSwitchButton(
-            self.settings.get_ui_theme(), parent=header
-        )
-        self._theme_switch.setObjectName("theme_switch")
-        self._theme_switch.themeChanged.connect(self._on_theme_switch_changed)
-        header_layout.addWidget(
-            self._theme_switch, 0, Qt.AlignmentFlag.AlignVCenter
-        )
+        # Caption buttons are flush to the top and right, independent of header padding.
+        window_controls = QWidget(header)
+        caption_buttons = QHBoxLayout(window_controls)
+        caption_buttons.setContentsMargins(0, 0, 0, 0)
+        caption_buttons.setSpacing(0)
 
-        # Keep native-style caption controls flush with the upper-right edge.
-        window_controls = QHBoxLayout()
-        window_controls.setContentsMargins(0, 0, 0, 0)
-        window_controls.setSpacing(0)
-
-        self._window_minimize = QPushButton()
-        self._window_minimize.setObjectName("window_minimize")
-        self._window_minimize.setFixedSize(46, 48)
-        self._window_minimize.setIcon(icon("window-minimize", "#bdcbe0"))
-        self._window_minimize.setIconSize(QSize(13, 13))
-        self._window_minimize.setToolTip("Minimize")
-        self._window_minimize.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._window_minimize = _CaptionButton("minimize")
         self._window_minimize.clicked.connect(self.showMinimized)
-
-        self._window_maximize = QPushButton()
-        self._window_maximize.setObjectName("window_maximize")
-        self._window_maximize.setFixedSize(46, 48)
-        self._window_maximize.setIcon(icon("window-maximize", "#bdcbe0"))
-        self._window_maximize.setIconSize(QSize(13, 13))
-        self._window_maximize.setToolTip("Maximize")
-        self._window_maximize.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._window_maximize = _CaptionButton("maximize")
         self._window_maximize.clicked.connect(self._toggle_window_maximized)
-
-        self._window_close = QPushButton()
-        self._window_close.setObjectName("window_close")
-        self._window_close.setFixedSize(46, 48)
-        self._window_close.setIcon(icon("xmark", "#bdcbe0"))
-        self._window_close.setIconSize(QSize(13, 13))
-        self._window_close.setToolTip("Close")
-        self._window_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._window_close = _CaptionButton("close")
         self._window_close.clicked.connect(self.close)
 
         for control in (
@@ -250,27 +220,25 @@ class MainWindow(QMainWindow):
             self._window_maximize,
             self._window_close,
         ):
-            window_controls.addWidget(control)
-        header_layout.addLayout(window_controls)
+            caption_buttons.addWidget(control)
+        caption_layout.addWidget(window_controls, 0, Qt.AlignmentFlag.AlignTop)
 
         shell_layout.addWidget(header)
-
-        content = QWidget(central)
-        content.setObjectName("app_content")
-        main_layout = QVBoxLayout(content)
+        body = QWidget()
+        main_layout = QVBoxLayout(body)
         self._main_layout = main_layout
-        main_layout.setContentsMargins(22, 12, 22, 16)
-        main_layout.setSpacing(10)
-        shell_layout.addWidget(content, 1)
+        main_layout.setContentsMargins(18, 9, 18, 14)
+        main_layout.setSpacing(9)
+        shell_layout.addWidget(body, 1)
 
-        # The feature list contains only the pages used directly during normal work.
+        # Keep the original page mapping and support overflow on narrow displays.
         self.menu = AnimatedTabBar()
         self.menu.setObjectName("top_navigation")
         self.menu.setDocumentMode(True)
         self.menu.setDrawBase(False)
         self.menu.setExpanding(False)
         self.menu.setMovable(False)
-        self.menu.setUsesScrollButtons(False)
+        self.menu.setUsesScrollButtons(True)
         self.menu.setElideMode(Qt.TextElideMode.ElideNone)
         self.menu.setShape(QTabBar.Shape.RoundedNorth)
         for glyph, label in (
@@ -282,11 +250,13 @@ class MainWindow(QMainWindow):
         ):
             self.menu.addTab(icon(glyph, "#7787a4"), label)
         self.menu.setIconSize(ICON_SIZE)
+        self._refresh_nav_icons()
         self.menu.setMinimumHeight(38)
-        self.menu.setMinimumWidth(610)
+        self.menu.setMinimumWidth(0)
         self.menu.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        navigation_row = QWidget()
+        navigation_row = QFrame()
+        navigation_row.setObjectName("navigation_row")
         navigation_layout = QHBoxLayout(navigation_row)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
         navigation_layout.setSpacing(12)
@@ -294,7 +264,7 @@ class MainWindow(QMainWindow):
 
         self.donate_button = QPushButton("Buy me a coffee")
         self.donate_button.setObjectName("nav_donate_button")
-        self.donate_button.setIcon(icon("mug-hot", "#513915"))
+        self.donate_button.setIcon(icon("mug-hot", desktop_palette().muted))
         self.donate_button.setIconSize(ICON_SIZE)
         self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.donate_button.setMinimumHeight(34)
@@ -302,7 +272,7 @@ class MainWindow(QMainWindow):
         navigation_layout.addWidget(self.donate_button, 0, Qt.AlignmentFlag.AlignRight)
         main_layout.addWidget(navigation_row)
 
-        # Pages are kept in one stack; Profiles open from the title bar.
+        # Keep the original page mapping; the header profile menu also switches profiles.
         self.pages = AnimatedStackedWidget()
         self.pages.setObjectName("content_stack")
 
@@ -379,17 +349,11 @@ class MainWindow(QMainWindow):
 
         # Initialize sidebar avatar
         self._refresh_profile_selector()
-        self.apply_theme(self.settings.get_ui_theme())
         self._apply_language()
 
         self.gyro_shortcut_requested.connect(self.controllers_page.toggle_selected_gyro)
         self._register_gyro_shortcut()
 
-        # Add quiet, animated hover feedback to the finished desktop interface.
-        # The controller/input logic and button click handlers remain unchanged.
-        self._button_hover_animations = ButtonHoverAnimations(self)
-
-        self._cursor_spotlight = CursorSpotlight(central)
         self._status_toast = StatusToast(self)
         for widget in (self, *self.findChildren(QWidget)):
             widget.setMouseTracking(True)
@@ -413,12 +377,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_main_layout"):
             compact = self.width() < 1000
             self._main_layout.setContentsMargins(
-                12 if compact else 22,
-                10 if compact else 16,
-                12 if compact else 22,
-                10 if compact else 16,
+                10 if compact else 18,
+                6 if compact else 9,
+                10 if compact else 18,
+                8 if compact else 14,
             )
-            self._main_layout.setSpacing(7 if compact else 10)
+            self._main_layout.setSpacing(6 if compact else 9)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -453,7 +417,7 @@ class MainWindow(QMainWindow):
             )
 
             theme = self.settings.get_ui_theme()
-            border_hex = "#3b5269" if theme == "dark" else "#c8d5e6"
+            border_hex = desktop_palette(theme).control_border
             red = int(border_hex[1:3], 16)
             green = int(border_hex[3:5], 16)
             blue = int(border_hex[5:7], 16)
@@ -471,10 +435,18 @@ class MainWindow(QMainWindow):
             # Older Windows builds may not expose every DWM attribute.
             logger.debug("Native Windows window styling is unavailable", exc_info=True)
 
-    def hideEvent(self, event) -> None:
-        if hasattr(self, "_cursor_spotlight"):
-            self._cursor_spotlight.hide_spotlight()
-        super().hideEvent(event)
+    def apply_theme(self, theme_name: str) -> None:
+        if not hasattr(self, "donate_button"):
+            return
+        self.donate_button.setIcon(icon("mug-hot", desktop_palette(theme_name).muted))
+        self._refresh_profile_chevron()
+        self._refresh_nav_icons()
+        if self.isVisible():
+            self._apply_native_window_chrome()
+
+    def _toggle_theme(self) -> None:
+        theme = "light" if self.theme_manager.current_theme == "dark" else "dark"
+        self.settings_page.set_theme_from_header(theme)
 
     def _show_status_notification(
         self, title: str, message: str, kind: str = "success"
@@ -495,9 +467,7 @@ class MainWindow(QMainWindow):
                 watched.setMouseTracking(True)
             elif event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton and not self.isMaximized():
-                    edges = self._window_resize_edges(
-                        event.globalPosition().toPoint()
-                    )
+                    edges = self._window_resize_edges(event.globalPosition().toPoint(), watched)
                     handle = self.windowHandle()
                     if edges and handle is not None and handle.startSystemResize(edges):
                         event.accept()
@@ -505,28 +475,18 @@ class MainWindow(QMainWindow):
             elif event.type() == QEvent.Type.MouseMove:
                 global_position = event.globalPosition().toPoint()
                 if not self.isMaximized() and not event.buttons():
-                    edges = self._window_resize_edges(global_position)
+                    edges = self._window_resize_edges(global_position, watched)
                     cursor = self._resize_cursor_for_edges(edges)
                     if cursor is not None:
                         self.setCursor(cursor)
                     else:
                         self.unsetCursor()
-
-                central = self.centralWidget()
-                local_position = central.mapFromGlobal(global_position)
-                if central.rect().contains(local_position):
-                    self._cursor_spotlight.set_target(local_position)
-                else:
-                    self._cursor_spotlight.hide_spotlight()
-            elif event.type() == QEvent.Type.Leave:
-                central = self.centralWidget()
-                local_position = central.mapFromGlobal(QCursor.pos())
-                if not central.rect().contains(local_position):
-                    self._cursor_spotlight.hide_spotlight()
         return super().eventFilter(watched, event)
 
-    def _window_resize_edges(self, position):
-        """Return native resize edges for a small hit area around the window."""
+    def _window_resize_edges(self, position, target=None):
+        """Return resize edges without intercepting the edge-aligned caption buttons."""
+        if target is not None and target.property("captionButton"):
+            return Qt.Edges()
         frame = self.frameGeometry()
         margin = 8
         edges = Qt.Edges()
@@ -566,6 +526,8 @@ class MainWindow(QMainWindow):
         while isinstance(current, QWidget):
             if current is self:
                 return True
+            if current.isWindow():
+                return False  # Do not intercept pointer events in owned dialogs and menus.
             current = current.parentWidget()
         return False
 
@@ -649,61 +611,46 @@ class MainWindow(QMainWindow):
     # Menu
     # --------------------
 
+    def _refresh_nav_icons(self) -> None:
+        colors = desktop_palette()
+        for index, glyph in enumerate(("gamepad", "keyboard", "chart-line", "id-card", "sliders")):
+            tint = colors.accent_text if index == self.menu.currentIndex() else colors.muted
+            self.menu.setTabIcon(index, icon(glyph, tint))
+
     def _on_menu_index_changed(self, index: int) -> None:
         if 0 <= index < len(self.NAV_PAGE_INDICES):
             self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
+            self._refresh_nav_icons()
 
-    def _header_icon_color(self) -> str:
-        return "#c8d4e5" if self.settings.get_ui_theme() == "dark" else "#526176"
-
-    def apply_theme(self, theme_name: str) -> None:
-        """Refresh header-specific artwork when the application theme changes."""
-        if theme_name not in ("dark", "light"):
+    def _sync_caption_controls(self) -> None:
+        if not hasattr(self, "_window_close"):
             return
-        color = "#c8d4e5" if theme_name == "dark" else "#526176"
-        if hasattr(self, "_window_minimize"):
-            self._window_minimize.setIcon(icon("window-minimize", color))
-            self._window_close.setIcon(icon("xmark", color))
-            self._window_maximize.setIcon(
-                icon("window-restore" if self.isMaximized() else "window-maximize", color)
-            )
-        donate_button = getattr(self, "donate_button", None)
-        if donate_button is not None:
-            donate_color = "#e6d5a7" if theme_name == "dark" else "#896c36"
-            donate_button.setIcon(icon("mug-hot", donate_color))
-        theme_switch = getattr(self, "_theme_switch", None)
-        if theme_switch is not None:
-            theme_switch.set_mode(theme_name, animate=True)
-        if self.isVisible():
-            self._apply_native_window_chrome()
+        language = self.settings.get_ui_language()
+        self._window_maximize.glyph = "restore" if self.isMaximized() else "maximize"
+        for button, label in (
+            (self._window_minimize, "Minimize"),
+            (self._window_maximize, "Restore" if self.isMaximized() else "Maximize"),
+            (self._window_close, "Close"),
+        ):
+            button.setToolTip(tr(label, language))
+            button.setAccessibleName(tr(label, language))
+            button.update()
 
-    def _on_theme_switch_changed(self, theme_name: str) -> None:
-        """Persist a theme selected from the compact header control."""
-        if theme_name not in ("dark", "light"):
-            return
-        self.settings.set_ui_theme(theme_name)
-        self.settings.save()
-        combo = getattr(getattr(self, "settings_page", None), "combo_theme", None)
-        if combo is not None:
-            previous = combo.blockSignals(True)
-            combo.setCurrentText(theme_name)
-            combo.blockSignals(previous)
-        self.theme_manager.apply_theme(theme_name)
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.unsetCursor()
+            self._sync_caption_controls()
+        elif event.type() == QEvent.Type.DevicePixelRatioChange and hasattr(self, "_sidebar_avatar"):
+            self._refresh_profile_selector()
 
     def _toggle_window_maximized(self) -> None:
-        color = self._header_icon_color()
         if self.isMaximized():
             self.showNormal()
             handle = self.windowHandle()
-            self._on_screen_changed(
-                handle.screen() if handle is not None else self.screen()
-            )
-            self._window_maximize.setIcon(icon("window-maximize", color))
-            self._window_maximize.setToolTip("Maximize")
+            self._on_screen_changed(handle.screen() if handle is not None else self.screen())
         else:
             self.showMaximized()
-            self._window_maximize.setIcon(icon("window-restore", color))
-            self._window_maximize.setToolTip("Restore")
 
     # --------------------
     # Tray
@@ -784,6 +731,7 @@ class MainWindow(QMainWindow):
         self._refresh_profile_selector()
         self.controller_emulation_page.reload_controller_layouts()
         self.settings_page.reload_from_settings()
+        self._apply_language()
         # Reload theme in case it changed
         try:
             theme = self.settings.get_ui_theme()
@@ -827,26 +775,29 @@ class MainWindow(QMainWindow):
         self._refresh_profile_selector()
         self._refresh_tray_menu()
 
+    def _refresh_profile_chevron(self) -> None:
+        glyph = icon("chevron-down", desktop_palette().muted)
+        self._profile_dropdown_chevron.setPixmap(glyph.pixmap(QSize(12, 12), self.devicePixelRatioF()))
+        self._profile_dropdown_chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
     def _refresh_profile_selector(self) -> None:
-        """Update the active profile chip and its available-profile menu."""
+        """Update the profile chip; the popup is populated on demand."""
         name = self.profile_manager.get_active_profile_name()
-        try:
-            language = self.settings.get_ui_language()
-        except Exception:
-            language = "eng"
-        if name:
-            img_path = (
-                None if name.casefold() == "default"
-                else self.profile_manager.get_profile_image_path(name)
-            )
-            self._sidebar_avatar.set_image(img_path)
-            self._sidebar_profile_name.setText(name)
-            self._sidebar_profile_label.setText(tr("Active profile", language))
-        else:
-            self._sidebar_avatar.set_image(None)
-            self._sidebar_profile_name.setText("")
-            self._sidebar_profile_label.setText(tr("No profile active", language))
-        self._refresh_profile_menu()
+        language = self.settings.get_ui_language()
+        image_path = self.profile_manager.get_profile_image_path(name) if name else None
+        thumbnail = profile_thumbnail(image_path, 26, self.devicePixelRatioF())
+        self._sidebar_avatar.setPixmap(thumbnail)
+        self._sidebar_avatar.setVisible(not thumbnail.isNull())
+        available = 170 - (33 if not thumbnail.isNull() else 0)
+        title = name or tr("Profiles", language)
+        self._sidebar_profile_name.setText(self._sidebar_profile_name.fontMetrics().elidedText(
+            title, Qt.TextElideMode.ElideRight, available,
+        ))
+        self._sidebar_profile_label.setText(tr("Active profile" if name else "No profile active", language))
+        label = tr("Switch active profile", language)
+        description = f"{label}: {name}" if name else label
+        self._avatar_container.setToolTip(f"<qt>{escape(description)}</qt>")
+        self._avatar_container.setAccessibleName(description)
 
     def _refresh_profile_menu(self) -> None:
         menu = getattr(self, "_profile_selector_menu", None)
@@ -860,19 +811,20 @@ class MainWindow(QMainWindow):
             name = profile.get("name", "")
             if not name:
                 continue
-            action = QAction(name, menu)
+            display_name = menu.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, 285)
+            action = QAction(display_name.replace("&", "&&"), menu)
+            action.setToolTip(f"<qt>{escape(name)}</qt>")
+            action.setProperty("_i18n_dynamic", True)
             action.setCheckable(True)
             action.setChecked(name == active_name)
             if name == active_name:
                 font = action.font()
                 font.setWeight(QFont.Weight.DemiBold)
                 action.setFont(font)
-            image_path = (
-                None if name.casefold() == "default"
-                else self.profile_manager.get_profile_image_path(name)
-            )
-            if image_path and Path(image_path).is_file():
-                action.setIcon(QIcon(image_path))
+            thumbnail = profile_thumbnail(self.profile_manager.get_profile_image_path(name), 18,
+                                          self.devicePixelRatioF())
+            if not thumbnail.isNull():
+                action.setIcon(QIcon(thumbnail))
             action.triggered.connect(
                 lambda checked=False, selected=name: self._switch_profile(selected)
             )
@@ -902,15 +854,11 @@ class MainWindow(QMainWindow):
             language = "eng"
         try:
             apply_translations(self, language)
-            self.profiles_page.refresh_list()
-            self._sidebar_profile_label.setText(
-                tr(
-                    "Active profile"
-                    if self.profile_manager.get_active_profile_name()
-                    else "No profile active",
-                    language,
-                )
-            )
+            self.controller_emulation_page.hidhide_card.apply_language(language)
+            self.profiles_page.apply_language()
+            self.theme_switch.set_language(language)
+            self._refresh_profile_selector()
+            self._sync_caption_controls()
         finally:
             self._applying_language = False
 
@@ -1009,30 +957,35 @@ class _DraggableTitleBar(QWidget):
     def __init__(self, window, parent=None):
         super().__init__(parent)
         self._window = window
+        self._press_position = None
         self._drag_offset = None
         self._native_move_started = False
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_position = event.globalPosition().toPoint()
+            self._drag_offset = self._press_position - self._window.frameGeometry().topLeft()
+            self._native_move_started = False
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._native_move_started:
+            event.accept()
+            return
+        if self._press_position is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            cursor_position = event.globalPosition().toPoint()
+            if (cursor_position - self._press_position).manhattanLength() < QApplication.startDragDistance():
+                event.accept()
+                return
             handle = self._window.windowHandle()
+            self._press_position = None
             if handle is not None and handle.startSystemMove():
                 self._native_move_started = True
                 event.accept()
                 return
-            if not self._window.isMaximized():
-                self._drag_offset = (
-                    event.globalPosition().toPoint()
-                    - self._window.frameGeometry().topLeft()
-                )
-                event.accept()
-                return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if getattr(self, "_native_move_started", False):
-            event.accept()
-            return
-        if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
+        if self._drag_offset is not None and not self._window.isMaximized() and event.buttons() & Qt.MouseButton.LeftButton:
             cursor_position = event.globalPosition().toPoint()
             target_position = cursor_position - self._drag_offset
 
@@ -1064,71 +1017,48 @@ class _DraggableTitleBar(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        self._press_position = None
         self._drag_offset = None
         self._native_move_started = False
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_position = self._drag_offset = None
             self._window._toggle_window_maximized()
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
 
 
-# ------------------------------------------------------------------
-# Sidebar avatar widget
-# ------------------------------------------------------------------
+class _CaptionButton(QPushButton):
+    """Standard caption shapes; Qt still paints focus, hover and pressed states."""
 
-class _SidebarAvatar(QLabel):
-    """Circular avatar displayed at the top of the sidebar."""
-
-    def __init__(self, size: int = 64, parent=None):
-        super().__init__(parent)
-        self._size = size
-        self.setFixedSize(size, size)
-        self.setStyleSheet("background: transparent;")
-        self._pixmap: QPixmap | None = None
-        self.setVisible(False)
-
-    def set_image(self, path: str | None) -> None:
-        if path and Path(path).is_file():
-            pixmap = QPixmap(path)
-            self._pixmap = pixmap if not pixmap.isNull() else None
-        else:
-            self._pixmap = None
-        self.setVisible(self._pixmap is not None)
-        self.update()
+    def __init__(self, glyph: str):
+        super().__init__()
+        self.glyph = glyph
+        self.setObjectName(f"window_{glyph}")
+        self.setProperty("captionButton", True)
+        self.setFixedSize(41, 34)
 
     def paintEvent(self, event) -> None:
-        s = self._size
-        if self._pixmap is None or self._pixmap.isNull():
-            return
-
-        scaled = self._pixmap.scaled(
-            s, s, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-        )
-        x = (scaled.width() - s) // 2
-        y = (scaled.height() - s) // 2
-        cropped = scaled.copy(x, y, s, s)
-
-        mask = QPixmap(s, s)
-        mask.fill(QColor(0, 0, 0, 0))
-        m = QPainter(mask)
-        m.setRenderHint(QPainter.Antialiasing)
-        m.setBrush(QBrush(QColor(0, 0, 0)))
-        m.setPen(Qt.NoPen)
-        m.drawEllipse(0, 0, s, s)
-        m.end()
-        cropped.setMask(mask.mask())
-
+        super().paintEvent(event)
+        colors = desktop_palette()
+        high_contrast = self.glyph == "close" and (self.underMouse() or self.isDown())
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.drawPixmap(0, 0, cropped)
-        painter.setBrush(Qt.NoBrush)
-        theme = QApplication.instance().property("vpadTheme")
-        ring = "#8f9cf4" if theme == "dark" else "#656dc8"
-        painter.setPen(QPen(QColor(ring), 1.5))
-        painter.drawEllipse(1, 1, s - 2, s - 2)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.2))
+        painter.translate(self.width() / 2, self.height() / 2)
+        if self.glyph == "minimize":
+            painter.drawLine(QPointF(-5, 2), QPointF(5, 2))
+        elif self.glyph == "maximize":
+            painter.drawRect(QRectF(-4.5, -4.5, 9, 9))
+        elif self.glyph == "restore":
+            painter.drawRect(QRectF(-5.5, -2.5, 8, 8))
+            painter.drawPolyline(QPolygonF([QPointF(-2.5, -3), QPointF(-2.5, -5.5),
+                                             QPointF(5.5, -5.5), QPointF(5.5, 2.5), QPointF(3, 2.5)]))
+        else:
+            painter.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5))
+            painter.drawLine(QPointF(4.5, -4.5), QPointF(-4.5, 4.5))
         painter.end()
 

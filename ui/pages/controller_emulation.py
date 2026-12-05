@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, Signal, Slot, QTimer, QThread, QObject, QUrl, QEasingCurve, QSize,
-    QPropertyAnimation,
+    QPropertyAnimation, QVariantAnimation,
 )
-from PySide6.QtGui import QDesktopServices, QColor
+from PySide6.QtGui import QDesktopServices, QColor, QPainter
 
 from ui.pages.modal.add_controller import AddControllerDialog
 from ui.pages.modal.controller_layout import ControllerLayoutDialog
@@ -32,6 +32,7 @@ from core.dualsense_lightbar import (
     resolve_lightbar_color,
 )
 from ui.i18n import tr
+from ui.desktop_palette import desktop_palette
 from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
 from ui.animations import animations_enabled
@@ -113,6 +114,8 @@ class HidHideDeviceRow(QFrame):
 
         self.name = QLabel(str(state.get("label") or "Controller"))
         self.name.setObjectName("hidhideDeviceName")
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setProperty("_i18n_dynamic", True)
         self.name.setWordWrap(True)
         text_box.addWidget(self.name)
 
@@ -125,15 +128,20 @@ class HidHideDeviceRow(QFrame):
             identity = str(vendor)
         self.meta = QLabel(identity)
         self.meta.setObjectName("hidhideDeviceMeta")
+        self.meta.setTextFormat(Qt.TextFormat.PlainText)
+        self.meta.setProperty("_i18n_dynamic", True)
+        self.meta.setWordWrap(True)
         text_box.addWidget(self.meta)
         root.addLayout(text_box, 1)
 
         self.state_label = QLabel()
         self.state_label.setObjectName("hidhideDeviceState")
+        self.state_label.setProperty("_i18n_dynamic", True)
         root.addWidget(self.state_label)
 
         self.button = QPushButton()
         self.button.setObjectName("hidhideDeviceButton")
+        self.button.setProperty("_i18n_dynamic", True)
         self.button.setMinimumHeight(32)
         self.button.setIconSize(SMALL_ICON_SIZE)
         self.button.clicked.connect(self._request_toggle)
@@ -141,20 +149,24 @@ class HidHideDeviceRow(QFrame):
 
         self.set_state(self.hidden)
 
+    def apply_language(self, language: str) -> None:
+        self._language = language
+        self.set_state(self.hidden)
+
+    def apply_theme(self, theme_name: str) -> None:
+        self.button.setIcon(icon("eye" if self.hidden else "eye-slash", desktop_palette(theme_name).accent_text))
+
     def set_state(self, hidden: bool):
         self.hidden = bool(hidden)
-        if self.hidden:
-            self.state_label.setText("Hidden")
-            self.state_label.setProperty("state", "hidden")
-            self.button.setText("Unhide")
-            self.button.setIcon(icon("eye", "#85c1ff"))
-            self.button.setToolTip("Remove this controller from the HidHide blacklist")
-        else:
-            self.state_label.setText("Visible")
-            self.state_label.setProperty("state", "visible")
-            self.button.setText("Hide")
-            self.button.setIcon(icon("eye-slash", "#85c1ff"))
-            self.button.setToolTip("Hide this controller from other applications")
+        language = getattr(self, "_language", "eng")
+        self.state_label.setText(tr("Hidden" if self.hidden else "Visible", language))
+        self.state_label.setProperty("state", "hidden" if self.hidden else "visible")
+        self.button.setText(tr("Unhide" if self.hidden else "Hide", language))
+        self.button.setToolTip(tr(
+            "Remove this controller from the HidHide blacklist" if self.hidden
+            else "Hide this controller from other applications", language,
+        ))
+        self.apply_theme(None)
         self.state_label.style().unpolish(self.state_label)
         self.state_label.style().polish(self.state_label)
 
@@ -200,6 +212,47 @@ class _HidHideHeader(QWidget):
         super().mouseReleaseEvent(event)
 
 
+class _HidHideToggle(QPushButton):
+    """Keyboard-accessible disclosure button with a short chevron rotation."""
+
+    def __init__(self):
+        super().__init__()
+        self._angle = 0.0
+        self._glyph = icon("chevron-right", desktop_palette().accent_text)
+        self._motion = QVariantAnimation(self)
+        self._motion.setDuration(170)
+        self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._motion.valueChanged.connect(self._set_angle)
+
+    def _set_angle(self, angle: float) -> None:
+        self._angle = angle
+        self.update()
+
+    def set_expanded(self, expanded: bool) -> None:
+        self.setChecked(expanded)
+        target = 90.0 if expanded else 0.0
+        self._motion.stop()
+        if animations_enabled() and self.isVisible():
+            self._motion.setStartValue(self._angle)
+            self._motion.setEndValue(target)
+            self._motion.start()
+        else:
+            self._set_angle(target)
+
+    def set_tint(self, tint: str) -> None:
+        self._glyph = icon("chevron-right", tint)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(self.width() / 2, self.height() / 2)
+        painter.rotate(self._angle)
+        painter.drawPixmap(-7, -7, self._glyph.pixmap(QSize(14, 14), self.devicePixelRatioF()))
+        painter.end()
+
+
 class HidHideCard(QFrame):
     """Professional HidHide control with per-controller hide/unhide state."""
 
@@ -218,12 +271,12 @@ class HidHideCard(QFrame):
         self._states: list[dict] = []
 
         self.setObjectName("hidhideCard")
-        self.setFrameShape(QFrame.NoFrame)
+        self.setFrameShape(QFrame.StyledPanel)
         self.setMinimumHeight(0)
         self._expanded = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 4, 0, 4)
+        root.setContentsMargins(10, 7, 10, 7)
         root.setSpacing(5)
 
         header_widget = _HidHideHeader(self)
@@ -241,19 +294,19 @@ class HidHideCard(QFrame):
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         header.addWidget(title)
 
-        self.status = QLabel("Click HidHide to detect the driver.")
+        self.status = QLabel()
         self.status.setObjectName("hidhideStatus")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setProperty("_i18n_dynamic", True)
         self.status.setWordWrap(True)
         self.status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         header.addWidget(self.status, 1)
 
-        self.toggle_button = QPushButton()
+        self.toggle_button = _HidHideToggle()
         self.toggle_button.setObjectName("hidhideToggle")
         self.toggle_button.setFixedSize(30, 30)
         self.toggle_button.setIconSize(SMALL_ICON_SIZE)
-        self.toggle_button.setIcon(icon("chevron-right", "#a9cfff"))
-        self.toggle_button.setToolTip("Expand HidHide controls")
-        self.toggle_button.setAccessibleName("Expand HidHide controls")
+        self.toggle_button.setCheckable(True)
         self.toggle_button.clicked.connect(self._toggle_expanded)
         header.addWidget(self.toggle_button)
         root.addWidget(header_widget)
@@ -264,18 +317,20 @@ class HidHideCard(QFrame):
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(8)
 
-        self.detail = QLabel(
-            "Hide each physical controller independently. VPadConnect stays whitelisted so it can continue reading hidden controllers."
-        )
+        self.detail = QLabel()
         self.detail.setObjectName("hidhideDetail")
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setProperty("_i18n_dynamic", True)
         self.detail.setWordWrap(True)
         content_layout.addWidget(self.detail)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
 
-        self.detect_button = QPushButton("HidHide")
+        self.detect_button = QPushButton()
         self.detect_button.setObjectName("hidhidePrimary")
+        self.detect_button.setProperty("uiRole", "primary")
+        self.detect_button.setProperty("_i18n_dynamic", True)
         self.detect_button.setMinimumHeight(36)
         self.detect_button.setIcon(icon("shield-halved", "#ffffff"))
         self.detect_button.setIconSize(SMALL_ICON_SIZE)
@@ -291,7 +346,7 @@ class HidHideCard(QFrame):
         self.unhide_all_button.clicked.connect(self._unhide_all)
         actions.addWidget(self.unhide_all_button)
 
-        self.open_link_button = QPushButton("Open Link")
+        self.open_link_button = QPushButton("Open HidHide releases")
         self.open_link_button.setObjectName("hidhideSecondary")
         self.open_link_button.setMinimumHeight(36)
         self.open_link_button.setIcon(icon("arrow-up-right-from-square", "#85c1ff"))
@@ -312,117 +367,48 @@ class HidHideCard(QFrame):
         root.addWidget(self._content)
         self._content.setVisible(False)
 
-        self._apply_style()
+        self._language = "eng"
+        self._set_status("Expand to check for the HidHide driver.")
+        self._set_detail("Hide a physical controller from other apps while keeping it accessible to VPadConnect.")
+        self._set_detect_text("Check for HidHide")
+        self._sync_toggle()
+        self.apply_theme()
         # Keep the collapsed card sized to its header so the vertical splitter
         # can reclaim the space instead of leaving hidden content underneath.
         self.setMaximumHeight(self._collapsed_card_height())
 
-    def _apply_style(self, theme_name: str | None = None):
-        app = QApplication.instance()
-        theme = theme_name or (
-            app.property("vpadTheme") if app is not None else "dark"
-        )
-        dark = theme != "light"
-        if dark:
-            card_bg, card_border = "#172338", "#30435f"
-            primary_text, secondary_text = "#eaf1ff", "#91a2bc"
-            row_bg, row_border = "#1d2b40", "#314762"
-            meta_text = "#a3b4cb"
-            header_hover, header_expanded = "#20354d", "#1c3047"
-            toggle_bg, toggle_text, toggle_border = "#203a55", "#a9cfff", "#3b638d"
-            secondary_button_bg, secondary_button_text = "#1d2d43", "#a9cfff"
-            visible_text, visible_bg = "#58677e", "#e2e8f0"
-        else:
-            card_bg, card_border = "#f7f9fd", "#d7e1f0"
-            primary_text, secondary_text = "#263650", "#61728d"
-            row_bg, row_border = "#ffffff", "#dce5f2"
-            meta_text = "#6d7c94"
-            header_hover, header_expanded = "#edf3fc", "#e7f0fb"
-            toggle_bg, toggle_text, toggle_border = "#e5effb", "#285b8d", "#c2d5ec"
-            secondary_button_bg, secondary_button_text = "#edf3fb", "#315f91"
-            visible_text, visible_bg = "#58677e", "#e9eef6"
+    def apply_theme(self, theme_name: str | None = None) -> None:
+        tint = desktop_palette(theme_name).accent_text
+        self.toggle_button.set_tint(tint)
+        self.unhide_all_button.setIcon(icon("eye", tint))
+        self.open_link_button.setIcon(icon("arrow-up-right-from-square", tint))
 
-        self.setStyleSheet(f"""
-            QFrame#hidhideCard {{
-                background: transparent;
-                border: none;
-                border-radius: 0;
-            }}
-            QLabel#hidhideTitle {{
-                color: {primary_text};
-                font-size: 15px;
-                font-weight: 700;
-            }}
-            QWidget#hidhideHeader {{ border-radius: 8px; }}
-            QWidget#hidhideHeader:hover {{ background: {header_hover}; }}
-            QWidget#hidhideHeader[expanded="true"] {{ background: {header_expanded}; }}
-            QLabel#hidhideStatus {{
-                color: {secondary_text};
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QLabel#hidhideDetail {{ color: {secondary_text}; font-size: 11px; }}
-            QFrame#hidhideDeviceRow {{
-                background: {row_bg};
-                border: 1px solid {row_border};
-                border-radius: 9px;
-            }}
-            QLabel#hidhideDeviceName {{
-                color: {primary_text};
-                font-size: 12px;
-                font-weight: 700;
-            }}
-            QLabel#hidhideDeviceMeta {{ color: {meta_text}; font-size: 10px; }}
-            QLabel#hidhideDeviceState {{
-                font-size: 10px; font-weight: 700; padding: 4px 7px;
-                border-radius: 7px;
-            }}
-            QLabel#hidhideDeviceState[state="hidden"] {{
-                color: #087653; background: #d9f4e8;
-            }}
-            QLabel#hidhideDeviceState[state="visible"] {{
-                color: {visible_text}; background: {visible_bg};
-            }}
-            QPushButton#hidhideToggle {{
-                background: transparent; color: {toggle_text};
-                border: none; border-radius: 15px;
-                font-size: 16px; font-weight: 700; padding: 0;
-            }}
-            QPushButton#hidhideToggle:hover {{ background: {header_hover}; }}
-            QPushButton#hidhidePrimary {{
-                background: #3478d4; color: white; border: 0;
-                border-radius: 8px; padding: 7px 18px; font-weight: 700;
-            }}
-            QPushButton#hidhidePrimary:hover {{ background: #4388e5; }}
-            QPushButton#hidhidePrimary:pressed {{ background: #2863b6; }}
-            QPushButton#hidhidePrimary:disabled {{ background: #9ba7b8; color: white; }}
-            QPushButton#hidhideSecondary, QPushButton#hidhideDeviceButton {{
-                background: {secondary_button_bg}; color: {secondary_button_text};
-                border: 1px solid {toggle_border}; border-radius: 8px;
-                padding: 7px 14px; font-weight: 600;
-            }}
-            QPushButton#hidhideSecondary:hover, QPushButton#hidhideDeviceButton:hover {{
-                background: {header_expanded};
-            }}
-            QPushButton#hidhideSecondary:disabled, QPushButton#hidhideDeviceButton:disabled {{
-                color: #8b95a5; border-color: {card_border};
-            }}
-        """)
+    def _sync_toggle(self) -> None:
+        text = tr("Collapse HidHide controls" if self._expanded else "Expand HidHide controls", self._language)
+        self.toggle_button.setToolTip(text)
+        self.toggle_button.setAccessibleName(text)
 
-        self.toggle_button.setIcon(icon("chevron-down" if self._expanded else "chevron-right",
-                                        toggle_text))
-    def apply_theme(self, theme_name: str) -> None:
-        self._apply_style(theme_name)
+    def apply_language(self, language: str) -> None:
+        self._language = language
+        self._set_status(self._status_source, **self._status_args)
+        self._set_detail(self._detail_source)
+        self._set_detect_text(self._detect_source)
+        self._sync_toggle()
+        for row in self._rows.values():
+            row.apply_language(language)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
 
     def _collapsed_card_height(self) -> int:
         margins = self.layout().contentsMargins()
-        return max(
-            38,
-            self.header_widget.sizeHint().height()
-            + margins.top()
-            + margins.bottom()
-            + 2,
-        )
+        header = self.header_widget
+        width = max(1, self.width() - margins.left() - margins.right())
+        return max(38, header.sizeHint().height(), header.layout().heightForWidth(width)) + margins.top() + margins.bottom()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
 
     def _toggle_expanded(self) -> None:
         self._expanded = not self._expanded
@@ -430,12 +416,8 @@ class HidHideCard(QFrame):
         self.header_widget.style().unpolish(self.header_widget)
         self.header_widget.style().polish(self.header_widget)
         self.header_widget.update()
-        self.toggle_button.setIcon(
-            icon("chevron-down" if self._expanded else "chevron-right", "#a9cfff")
-        )
-        action = "Collapse" if self._expanded else "Expand"
-        self.toggle_button.setToolTip(f"{action} HidHide controls")
-        self.toggle_button.setAccessibleName(f"{action} HidHide controls")
+        self.toggle_button.set_expanded(self._expanded)
+        self._sync_toggle()
 
         if self._content_animation is not None:
             self._content_animation.stop()
@@ -493,13 +475,25 @@ class HidHideCard(QFrame):
             if grandparent is not None:
                 grandparent.updateGeometry()
 
-    def _set_status(self, text: str):
-        self.status.setText(text)
+    def _set_status(self, source: str, **values):
+        self._status_source, self._status_args = source, values
+        text = tr(source, self._language)
+        self.status.setText(text.format(**values) if values else text)
+        if not self._expanded and self._content_animation is None:
+            self.setMaximumHeight(self._collapsed_card_height())
+
+    def _set_detail(self, source: str):
+        self._detail_source = source
+        self.detail.setText(tr(source, self._language))
+
+    def _set_detect_text(self, source: str):
+        self._detect_source = source
+        self.detect_button.setText(tr(source, self._language))
 
     def _animate_loader(self):
         spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
         glyph = spinner[self._loader_index % len(spinner)]
-        self.detect_button.setText(f"Detecting HidHide {glyph}")
+        self.detect_button.setText(f"{tr(self._detect_source, self._language)} {glyph}")
         self._loader_index += 1
 
     def _clear_rows(self):
@@ -524,6 +518,7 @@ class HidHideCard(QFrame):
         for state in states:
             key = self._device_key(state["hid"])
             row = HidHideDeviceRow(state, self)
+            row.apply_language(self._language)
             row.toggle_requested.connect(self._toggle_device)
             self.devices_layout.addWidget(row)
             self._rows[key] = row
@@ -532,16 +527,13 @@ class HidHideCard(QFrame):
         if states:
             hidden = sum(bool(state.get("hidden")) for state in states)
             self._set_status(
-                f"HidHide ready • {len(states)} controller(s) detected • {hidden} hidden."
+                "{count} connected · {hidden} hidden", count=len(states), hidden=hidden,
             )
-            self.detail.setText(
-                "Use each controller's button to hide or unhide it independently. Unhide All only removes HidHide rules for the currently connected controllers."
+            self._set_detail(
+                "Hide or unhide each controller individually. Unhide All applies only to currently connected controllers."
             )
         else:
-            self._set_status("HidHide detected, but no supported controller is connected.")
-            self.detail.setText(
-                "Connect a DualShock 4, DualSense, or UnoJoy controller and click HidHide again."
-            )
+            self._show_no_devices()
 
     def _start_worker(self, action: str, devices: list[dict] | None = None):
         if self._busy:
@@ -551,7 +543,9 @@ class HidHideCard(QFrame):
         self.detect_button.setEnabled(False)
         self.unhide_all_button.setEnabled(False)
         self._loader_index = 0
-        self._loader_timer.start()
+        self._set_detect_text("Working…")
+        if animations_enabled():
+            self._loader_timer.start()
 
         self._thread = QThread(self)
         self._worker = HidHideWorker(self.manager, action, devices or [])
@@ -574,6 +568,7 @@ class HidHideCard(QFrame):
         self._busy = False
         self._loader_timer.stop()
         self.detect_button.setEnabled(True)
+        self._set_detect_text("Check for HidHide")
         self.unhide_all_button.setEnabled(bool(self._states))
         for row in self._rows.values():
             row.set_busy(False)
@@ -603,12 +598,13 @@ class HidHideCard(QFrame):
             self._clear_rows()
             self._states = []
             self.unhide_all_button.setVisible(False)
-            self._set_status("HidHide detected, but no supported controller is connected.")
-            self.detail.setText(
-                "Connect a DualShock 4, DualSense, or UnoJoy controller and click HidHide again."
-            )
+            self._show_no_devices()
             return
         self._start_worker("states", devices)
+
+    def _show_no_devices(self):
+        self._set_status("No supported controllers connected.")
+        self._set_detail("Connect a DualShock 4, DualSense, or UnoJoy controller, then check again.")
 
     def _on_worker_finished(self, result):
         self._finish_busy()
@@ -620,60 +616,48 @@ class HidHideCard(QFrame):
                 self._clear_rows()
                 self.unhide_all_button.setVisible(False)
                 self._set_status("HidHide not found on this PC.")
-                self.detail.setText(
-                    "Install HidHide from the official Nefarius releases. After installation, click HidHide again to detect it."
-                )
+                self._set_detail("Install HidHide from Nefarius, then check again.")
                 self.open_link_button.setVisible(True)
-                self.detect_button.setText("HidHide")
                 return
 
             self.open_link_button.setVisible(False)
             if detection.message and detection.message != "HidHide detected.":
-                self._set_status("HidHide detected, but the configuration interface is unavailable.")
-                self.detail.setText(detection.message)
-                self.detect_button.setText("HidHide")
+                self._set_status("HidHide is installed, but its configuration interface is unavailable.")
+                self._set_detail(detection.message)
                 return
 
             version = f" • {detection.version}" if detection.version else ""
-            self._set_status(f"HidHide detected{version} • reading connected controllers…")
-            self.detail.setText(
-                "Reading the current HidHide blacklist and resolving each connected controller."
-            )
+            self._set_status("Reading connected controllers…{version}", version=version)
+            self._set_detail("Reading the HidHide blacklist for connected controllers.")
             self._refresh_states()
             return
 
         if action == "states":
             states = payload if isinstance(payload, list) else []
             self._populate_devices(states)
-            self.detect_button.setText("Refresh HidHide")
+            self._set_detect_text("Refresh HidHide")
             return
 
         if action == "device":
             if not isinstance(payload, dict):
-                self._set_status("HidHide operation completed, but the device state could not be refreshed.")
+                self._set_status("HidHide finished, but the device state could not be refreshed.")
                 return
             operation = payload.get("operation")
             target = payload.get("target") or {}
             label = str(target.get("friendlyName") or target.get("product") or "Controller")
             if operation == "hide":
-                self._set_status(f"Hidden • {label}")
-                self.detail.setText(
-                    "This controller is now hidden from non-whitelisted applications. VPadConnect remains allowed to access it."
-                )
+                self._set_status("Hidden · {device}", device=label)
+                self._set_detail("VPadConnect can still read this controller.")
             else:
-                self._set_status(f"Visible • {label}")
-                self.detail.setText(
-                    "This controller has been removed from the HidHide blacklist."
-                )
+                self._set_status("Visible · {device}", device=label)
+                self._set_detail("This controller is no longer on the HidHide blacklist.")
             self._refresh_states()
             return
 
         if action == "unhide_all":
             removed = payload.get("removed", []) if isinstance(payload, dict) else []
-            self._set_status(f"Unhidden {len(removed)} controller rule(s).")
-            self.detail.setText(
-                "HidHide rules for the currently connected supported controllers were removed."
-            )
+            self._set_status("Removed rules: {count}", count=len(removed))
+            self._set_detail("HidHide rules for currently connected controllers were removed.")
             self._refresh_states()
             return
 
@@ -682,16 +666,13 @@ class HidHideCard(QFrame):
 
         if action == "error":
             self._set_status("HidHide configuration failed.")
-            self.detail.setText(str(payload))
-            self.detect_button.setText("HidHide")
+            self._set_detail(str(payload))
 
     def start_detection(self):
         if self._busy:
             return
         self._set_status("Detecting HidHide…")
-        self.detail.setText(
-            "Checking the official HidHide installation and configuration interface."
-        )
+        self._set_detail("Checking the HidHide driver and configuration interface.")
         self._start_worker("detect")
 
     def shutdown(self):
@@ -1267,19 +1248,18 @@ class ControllerEmulation(QWidget):
         gamepad_layout.setSpacing(8)
 
         lbl_dashboard = QLabel("Controller Emulation")
-        lbl_dashboard.setObjectName("controllerPageTitle")
+        lbl_dashboard.setProperty("uiRole", "pageTitle")
         lbl_dashboard.setAlignment(Qt.AlignLeft)
-        self._page_title = lbl_dashboard
 
         page_subtitle = QLabel(
             "Manage physical controllers and mobile devices from one place."
         )
+        page_subtitle.setProperty("uiRole", "muted")
         page_subtitle.setWordWrap(True)
-        self._page_subtitle = page_subtitle
 
         emu_label = QLabel("Connected and configured devices")
+        emu_label.setProperty("uiRole", "sectionTitle")
         emu_label.setAlignment(Qt.AlignLeft)
-        self._device_section_label = emu_label
 
         self.emu_list = QListWidget()
         self.emu_list.setObjectName("controllerMappingsList")
@@ -1293,59 +1273,23 @@ class ControllerEmulation(QWidget):
         add_btn.setIconSize(ICON_SIZE)
         add_btn.setToolTip("Add a physical HID controller and configure its virtual output.")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_btn.setMinimumHeight(62)
+        add_btn.setProperty("uiRole", "primary")
+        add_btn.setMinimumHeight(44)
         add_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         add_btn.clicked.connect(self.open_add_controller_dialog)
-        add_btn.setStyleSheet("""
-            QPushButton#addControllerAction {
-                background:#286fd0;
-                color:#ffffff;
-                border:1px solid #4b91ed;
-                border-radius:12px;
-                padding:10px 20px;
-                font-size:15px;
-                font-weight:800;
-                text-align:left;
-            }
-            QPushButton#addControllerAction:hover {
-                background:#347fdf;
-                border-color:#6aa7f5;
-            }
-            QPushButton#addControllerAction:pressed {
-                background:#205cae;
-            }
-        """)
 
         mobile_btn = QPushButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
-        mobile_btn.setIcon(icon("plus", "#e4fffb"))
+        mobile_btn.setIcon(icon("mobile-screen-button", desktop_palette().accent_text))
         mobile_btn.setIconSize(ICON_SIZE)
         mobile_btn.setToolTip(
             "Connect a phone or tablet using a secure QR-code pairing session."
         )
         mobile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        mobile_btn.setMinimumHeight(62)
+        mobile_btn.setMinimumHeight(44)
         mobile_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         mobile_btn.clicked.connect(self._start_mobile_pairing)
-        mobile_btn.setStyleSheet("""
-            QPushButton#mobileCompanionAction {
-                background:#174b52;
-                color:#e4fffb;
-                border:1px solid #2e7f83;
-                border-radius:12px;
-                padding:10px 20px;
-                font-size:15px;
-                font-weight:800;
-                text-align:left;
-            }
-            QPushButton#mobileCompanionAction:hover {
-                background:#1d6268;
-                border-color:#4aa5a1;
-            }
-            QPushButton#mobileCompanionAction:pressed {
-                background:#123d43;
-            }
-        """)
+        self._mobile_button = mobile_btn
 
         gamepad_layout.addWidget(lbl_dashboard)
         gamepad_layout.addWidget(page_subtitle)
@@ -1381,53 +1325,10 @@ class ControllerEmulation(QWidget):
         self.content_splitter.setStretchFactor(0, 5)
         self.content_splitter.setStretchFactor(1, 1)
         self.content_splitter.setSizes([520, 58])
-        self.content_splitter.setStyleSheet(
-            "QSplitter::handle:vertical { "
-            "background: rgba(133, 193, 255, 38%); "
-            "height: 7px; margin: 1px 120px; border-radius: 3px; } "
-            "QSplitter::handle:vertical:hover { "
-            "background: rgba(133, 193, 255, 85%); }"
-        )
         layout_dashboard.addWidget(self.content_splitter, 1)
-        self.apply_theme()
 
     def apply_theme(self, theme_name: str | None = None) -> None:
-        app = QApplication.instance()
-        theme = theme_name or (
-            app.property("vpadTheme") if app is not None else "dark"
-        )
-        dark = theme != "light"
-        title = "#eaf1ff" if dark else "#253650"
-        muted = "#91a2bc" if dark else "#65758f"
-        section = "#dce8f8" if dark else "#354965"
-        list_bg = "#101a2b" if dark else "#eaf1fb"
-        list_border = "#2b3e59" if dark else "#d3e0f0"
-        self._page_title.setStyleSheet(
-            f"font-size:22px; font-weight:800; color:{title}; padding:4px 2px;"
-        )
-        self._page_subtitle.setStyleSheet(f"color:{muted}; font-size:12px;")
-        self._device_section_label.setStyleSheet(
-            f"font-size:14px; font-weight:750; color:{section}; padding:6px 2px 2px;"
-        )
-        self.emu_list.setStyleSheet(f"""
-            QListWidget#controllerMappingsList {{
-                background: {list_bg}; color: {title};
-                border: 1px solid {list_border}; border-radius: 12px;
-                padding: 8px; outline: none;
-            }}
-            QListWidget#controllerMappingsList::item {{
-                padding: 0; margin: 2px 0;
-                background: transparent; border: none;
-            }}
-        """)
-        self.content_splitter.setStyleSheet(
-            "QSplitter::handle:vertical { "
-            f"background: {'rgba(133, 193, 255, 38%)' if dark else 'rgba(64, 116, 177, 32%)'}; "
-            "height: 7px; margin: 1px 120px; border-radius: 3px; } "
-            "QSplitter::handle:vertical:hover { "
-            f"background: {'rgba(133, 193, 255, 85%)' if dark else 'rgba(64, 116, 177, 70%)'}; }}"
-        )
-        self.hidhide_card.apply_theme(theme)
+        self._mobile_button.setIcon(icon("mobile-screen-button", desktop_palette(theme_name).accent_text))
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)
@@ -1504,8 +1405,8 @@ class ControllerEmulation(QWidget):
         return list(reversed(labels)), list(reversed(paths))
 
     def open_add_controller_dialog(self):
-        dialog = AddControllerDialog(self)
-        dialog.emu_list.addItem("Emulate Xbox")
+        dialog = AddControllerDialog(self, language=self.settings.get_ui_language())
+        dialog.add_output("Emulate Xbox")
         dialog.emu_list.setCurrentRow(0)
         hid_path_list: list[dict] = []
 

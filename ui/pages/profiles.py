@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QPixmap, QPainter, QBrush, QPen, QColor
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -30,86 +30,25 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from ui.i18n import tr
+from ui.desktop_palette import desktop_palette
 from ui.icons import ICON_SIZE, SMALL_ICON_SIZE, icon
+from ui.profile_thumbnail import profile_thumbnail
 
 
 class CircularAvatar(QLabel):
-    """A label that displays a circular cropped image."""
+    """Display an actual profile image and reclaim its space when unavailable."""
 
-    def __init__(self, size: int = 80, parent=None):
+    def __init__(self, size: int = 64, parent=None):
         super().__init__(parent)
-        self._avatar_size = size
+        self._image_path = None
         self.setFixedSize(size, size)
-        self.setText("")
-        self.setStyleSheet("background: transparent;")
-        self._pixmap: QPixmap | None = None
-        self._initial = "?"
-
-    def set_initial(self, value: str) -> None:
-        self._initial = (value.strip()[:1] or "?").upper()
-        self.update()
+        self.hide()
 
     def set_image(self, path: str | None) -> None:
-        """Load an image and display it as a circle."""
-        if path and Path(path).is_file():
-            self._pixmap = QPixmap(path)
-        else:
-            self._pixmap = None
-        self.update()
-
-    def clear_image(self) -> None:
-        self._pixmap = None
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        if self._pixmap is None or self._pixmap.isNull():
-            # Draw a placeholder circle with initial
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.Antialiasing)
-            size = self._avatar_size
-            painter.setBrush(QBrush(QColor("#3a3a5a")))
-            painter.setPen(QPen(QColor("#555577"), 2))
-            painter.drawEllipse(1, 1, size - 2, size - 2)
-            painter.setPen(QColor("#aaaaBB"))
-            font = QFont()
-            font.setPixelSize(size // 3)
-            font.setBold(True)
-            painter.setFont(font)
-            painter.drawText(self.rect(), Qt.AlignCenter, self._initial)
-            painter.end()
-            return
-
-        # Circular crop
-        size = self._avatar_size
-        scaled = self._pixmap.scaled(
-            size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-        )
-        # Center crop
-        x = (scaled.width() - size) // 2
-        y = (scaled.height() - size) // 2
-        cropped = scaled.copy(x, y, size, size)
-
-        # Create circular mask
-        mask = QPixmap(size, size)
-        mask.fill(QColor(0, 0, 0, 0))
-        painter_mask = QPainter(mask)
-        painter_mask.setRenderHint(QPainter.Antialiasing)
-        painter_mask.setBrush(QBrush(QColor(0, 0, 0)))
-        painter_mask.setPen(Qt.NoPen)
-        painter_mask.drawEllipse(0, 0, size, size)
-        painter_mask.end()
-
-        cropped.setMask(mask.mask())
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.drawPixmap(0, 0, cropped)
-
-        # Border ring
-        painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor("#5a5af0"), 2))
-        painter.drawEllipse(1, 1, size - 2, size - 2)
-        painter.end()
+        self._image_path = path
+        pixmap = profile_thumbnail(path, self.width(), self.devicePixelRatioF())
+        self.setPixmap(pixmap)
+        self.setVisible(not pixmap.isNull())
 
 
 class ProfilesPage(QWidget):
@@ -130,12 +69,12 @@ class ProfilesPage(QWidget):
         super().__init__()
         self.pm = profile_manager
         self.settings = settings_manager
-        self._current_image_path: str = ""
-        self._language = self.settings.get_ui_language()
-
+        self._current_image_path = ""
         self._build_ui()
         self._connect_signals()
         self.refresh_list()
+        self.apply_theme()
+        self.apply_language()
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -203,7 +142,8 @@ class ProfilesPage(QWidget):
 
         self.profile_list = QListWidget()
         self.profile_list.setObjectName("profiles_list")
-        self.profile_list.setFont(QFont("Segoe UI", 11))
+        self.profile_list.setProperty("_i18n_dynamic", True)
+        self.profile_list.setIconSize(ICON_SIZE)
         left_layout.addWidget(self.profile_list, 1)
 
         portable_row = QHBoxLayout()
@@ -242,11 +182,9 @@ class ProfilesPage(QWidget):
         hero_layout.setContentsMargins(18, 16, 18, 16)
         hero_layout.setSpacing(18)
 
-        avatar_col = QVBoxLayout()
-        avatar_col.setSpacing(7)
-        self.avatar = CircularAvatar(100)
+        self.avatar = CircularAvatar()
         self.avatar.setObjectName("profileAvatar")
-        avatar_col.addWidget(self.avatar, alignment=Qt.AlignmentFlag.AlignHCenter)
+        hero_layout.addWidget(self.avatar, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         image_actions = QHBoxLayout()
         image_actions.setSpacing(5)
@@ -263,23 +201,22 @@ class ProfilesPage(QWidget):
         self.btn_remove_image.setFixedSize(28, 28)
         self.btn_remove_image.setToolTip("Remove profile image")
         image_actions.addWidget(self.btn_remove_image)
-        avatar_col.addLayout(image_actions)
-        hero_layout.addLayout(avatar_col)
+        image_actions.addStretch(1)
 
         identity = QVBoxLayout()
         identity.setSpacing(7)
         self.detail_title = QLabel("Select a profile")
         self.detail_title.setObjectName("profileName")
         self.detail_title.setProperty("_i18n_dynamic", True)
+        self.detail_title.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_title.setWordWrap(True)
         identity.addWidget(self.detail_title)
 
         self.detail_status = QLabel("")
         self.detail_status.setObjectName("profileStatus")
         self.detail_status.setProperty("_i18n_dynamic", True)
-        identity.addWidget(self.detail_status)
-
-        identity.addStretch(1)
+        identity.addWidget(self.detail_status, alignment=Qt.AlignmentFlag.AlignLeft)
+        identity.addLayout(image_actions)
         hero_layout.addLayout(identity, 1)
         right_layout.addWidget(hero)
 
@@ -350,8 +287,9 @@ class ProfilesPage(QWidget):
         activate_row.addStretch(1)
         self.btn_load = QPushButton("Activate Profile")
         self.btn_load.setObjectName("profiles_activate_btn")
-        self.btn_load.setFixedWidth(190)
-        self.btn_load.setFixedHeight(40)
+        self.btn_load.setMinimumWidth(166)
+        self.btn_load.setMinimumHeight(36)
+        self.btn_load.setProperty("_i18n_dynamic", True)
         self.btn_load.setEnabled(False)
         activate_row.addWidget(self.btn_load)
         right_layout.addLayout(activate_row)
@@ -363,6 +301,39 @@ class ProfilesPage(QWidget):
         splitter.setStretchFactor(1, 5)
         splitter.setSizes([250, 560])
         root.addWidget(splitter)
+
+    def apply_theme(self, theme_name: str | None = None) -> None:
+        colors = desktop_palette(theme_name)
+        for button, glyph in (
+            (self.btn_import, "file-import"), (self.btn_export, "file-export"),
+            (self.btn_duplicate, "copy"), (self.btn_rename, "pen"),
+            (self.btn_set_image, "camera"), (self.btn_save_desc, "floppy-disk"),
+            (self.btn_remove_image, "xmark"),
+        ):
+            button.setIcon(icon(glyph, colors.muted))
+        self.btn_delete.setIcon(icon("trash", "#ffffff"))
+        active = self.pm.get_active_profile_name()
+        for row in range(self.profile_list.count()):
+            item = self.profile_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == active:
+                item.setIcon(icon("circle-check", colors.success))
+
+    def apply_language(self) -> None:
+        """Refresh dynamic labels without reselecting or discarding edits."""
+        remove_label = self._t("Remove profile image")
+        self.btn_remove_image.setToolTip(remove_label)
+        self.btn_remove_image.setAccessibleName(remove_label)
+        self.detail_desc.setPlaceholderText(self._t("Add a short description for this profile…"))
+        active = self.pm.get_active_profile_name()
+        for row in range(self.profile_list.count()):
+            item = self.profile_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == active:
+                item.setToolTip(self._t("Active profile"))
+        name = self._selected_profile_name()
+        if name is not None and (data := self.pm.get_profile(name)) is not None:
+            self._update_detail_labels(data, name == active)
+        else:
+            self._clear_detail()
 
     def _t(self, text: str) -> str:
         return tr(text, self.settings.get_ui_language())
@@ -409,15 +380,8 @@ class ProfilesPage(QWidget):
                 font = item.font()
                 font.setBold(True)
                 item.setFont(font)
+                item.setIcon(icon("circle-check", desktop_palette().success))
                 item.setToolTip(self._t("Active profile"))
-            item.setText(name)
-            item.setIcon(
-                icon(
-                    "circle-check" if name == active else "id-card",
-                    "#70d5ae" if name == active else "#7486a6",
-                )
-            )
-
             self.profile_list.addItem(item)
 
         if self.profile_list.count():
@@ -441,51 +405,34 @@ class ProfilesPage(QWidget):
         active_name = self.pm.get_active_profile_name()
 
         self.detail_title.setText(name)
-        self.avatar.set_initial(name)
-
-        if name == active_name:
-            self.detail_status.setText(self._t("Active profile"))
-            self.detail_status.setProperty("active", True)
-        else:
-            self.detail_status.setText("")
-            self.detail_status.setProperty("active", False)
-        self.detail_status.style().unpolish(self.detail_status)
-        self.detail_status.style().polish(self.detail_status)
-
-        # Description
+        self._update_detail_labels(data, name == active_name)
         self.detail_desc.setPlainText(meta.get("description", "") or "")
         self.btn_save_desc.setEnabled(False)
 
-        # Timestamps
-        self.detail_created.setText(
-            f"{self._t('Created')}: {meta.get('created', '—') or '—'}"
-        )
-        self.detail_modified.setText(
-            f"{self._t('Modified')}: {meta.get('modified', '—') or '—'}"
-        )
-
-        # Image
         img_path = self.pm.get_profile_image_path(name)
         self._current_image_path = img_path or ""
         self.avatar.set_image(img_path)
+        self.btn_set_image.setEnabled(True)
         self.btn_remove_image.setEnabled(bool(img_path))
 
-        # Settings summary
+    def _update_detail_labels(self, data: dict, active: bool) -> None:
+        meta = data.get("_meta", {})
+        self.detail_status.setText(self._t("Active profile"))
+        self.detail_status.setProperty("active", active)
+        self.detail_status.setVisible(active)
+        self.detail_status.style().unpolish(self.detail_status)
+        self.detail_status.style().polish(self.detail_status)
+        self.detail_created.setText(f"{self._t('Created')}: {meta.get('created', '—') or '—'}")
+        self.detail_modified.setText(f"{self._t('Modified')}: {meta.get('modified', '—') or '—'}")
         self.detail_summary.setPlainText(self._format_summary(data))
-
-        self.btn_load.setEnabled(True)
-        self.btn_load.setIcon(
-            icon("check" if name == active_name else "bolt", "#ffffff")
-        )
+        self.btn_load.setEnabled(not active)
+        self.btn_load.setIcon(icon("check" if active else "bolt", "#ffffff"))
         self.btn_load.setIconSize(SMALL_ICON_SIZE)
-        self.btn_load.setText(
-            self._t("Active") if name == active_name else self._t("Activate Profile")
-        )
+        self.btn_load.setText(self._t("Active" if active else "Activate Profile"))
 
     def _clear_detail(self) -> None:
         self.detail_title.setText(self._t("Select a profile"))
-        self.detail_status.setText("")
-        self.detail_status.setProperty("active", False)
+        self.detail_status.hide()
         self.detail_desc.setPlainText("")
         self.btn_save_desc.setEnabled(False)
         self.detail_created.setText(f"{self._t('Created')}: —")
@@ -495,8 +442,8 @@ class ProfilesPage(QWidget):
         self.btn_load.setIcon(icon("bolt", "#ffffff"))
         self.btn_load.setIconSize(SMALL_ICON_SIZE)
         self.btn_load.setText(self._t("Activate Profile"))
-        self.avatar.clear_image()
-        self.avatar.set_initial("?")
+        self.avatar.set_image(None)
+        self.btn_set_image.setEnabled(False)
         self.btn_remove_image.setEnabled(False)
         self._current_image_path = ""
 
@@ -572,6 +519,7 @@ class ProfilesPage(QWidget):
         if self.pm.duplicate_profile(source, name):
             self.refresh_list()
             self._select_profile(name)
+            self.profile_changed.emit()
         else:
             QMessageBox.critical(
                 self, "Error", f'Failed to duplicate profile "{source}".'
@@ -645,7 +593,6 @@ class ProfilesPage(QWidget):
 
         if self.pm.delete_profile(name):
             self.refresh_list()
-            self._clear_detail()
             self.profile_changed.emit()
         else:
             QMessageBox.critical(
@@ -773,7 +720,7 @@ class ProfilesPage(QWidget):
 
         if self.pm.remove_profile_image(name):
             self._current_image_path = ""
-            self.avatar.clear_image()
+            self.avatar.set_image(None)
             self.btn_remove_image.setEnabled(False)
             self.profile_changed.emit()
 
