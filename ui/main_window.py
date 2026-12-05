@@ -298,7 +298,6 @@ class MainWindow(QMainWindow):
         self.donate_button.setIconSize(ICON_SIZE)
         self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.donate_button.setMinimumHeight(34)
-        self.donate_button.setStyleSheet("QPushButton#nav_donate_button { color: #25202a; background: #f4c37b; border: 1px solid #ffdda2; border-radius: 9px; padding: 6px 14px; font-weight: 800; } QPushButton#nav_donate_button:hover { background: #ffdaa0; }")
         self.donate_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://reymit.ir/arvinnotdev")))
         navigation_layout.addWidget(self.donate_button, 0, Qt.AlignmentFlag.AlignRight)
         main_layout.addWidget(navigation_row)
@@ -668,6 +667,10 @@ class MainWindow(QMainWindow):
             self._window_maximize.setIcon(
                 icon("window-restore" if self.isMaximized() else "window-maximize", color)
             )
+        donate_button = getattr(self, "donate_button", None)
+        if donate_button is not None:
+            donate_color = "#e6d5a7" if theme_name == "dark" else "#896c36"
+            donate_button.setIcon(icon("mug-hot", donate_color))
         theme_switch = getattr(self, "_theme_switch", None)
         if theme_switch is not None:
             theme_switch.set_mode(theme_name, animate=True)

@@ -1279,3 +1279,16 @@ QGroupBox {
     color: #dce5f1;
     font-weight: 650;
 }
+
+QPushButton#nav_donate_button {
+    color: #eadfbd;
+    background: #403c34;
+    border: 1px solid #665d48;
+    border-radius: 9px;
+    padding: 6px 14px;
+    font-weight: 700;
+}
+QPushButton#nav_donate_button:hover {
+    background: #4d473b;
+    border-color: #8b7951;
+}
