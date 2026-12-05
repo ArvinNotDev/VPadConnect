@@ -45,8 +45,8 @@ State map_input(const RawInput& r,const Settings& s) {
 namespace {
 constexpr int kTapMoveThreshold=26;
 constexpr int kSecondTapDistance=72;
-constexpr std::uint64_t kTapMaxMs=280,kDoubleTapMs=250,kDragHoldMs=150;
-constexpr std::uint64_t kClickMs=100,kDoubleClickGapMs=200;
+constexpr std::uint64_t kTapMaxMs=280,kDoubleTapMs=150,kDragHoldMs=150;
+constexpr std::uint64_t kClickMs=100,kDoubleClickGapMs=160;
 }
 void TouchTracker::schedule_click(bool right,std::uint64_t now_ms,std::uint64_t delay_ms) {
  for(auto& pulse:click_pulses_) {

@@ -665,6 +665,10 @@ class MainWindow(QMainWindow):
         self.donate_button.setIcon(icon("mug-hot", desktop_palette(theme_name).muted))
         self._refresh_profile_chevron()
         self._refresh_nav_icons()
+        status_toast = getattr(self, "_status_toast", None)
+        if status_toast is not None:
+            status_toast.apply_theme(theme_name)
+            status_toast.reposition()
         if self.isVisible():
             self._apply_native_window_chrome()
 
