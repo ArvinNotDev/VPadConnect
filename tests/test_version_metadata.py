@@ -34,6 +34,8 @@ def test_vita_displays_semver_and_uses_supported_package_app_version():
 
     assert 'set(VPADCONNECT_VERSION "0.3.0")' in cmake
     assert 'set(VITA_VERSION "00.30")' in cmake
+    assert r'\${VPADCONNECT_VERSION}' not in cmake
+    assert '${VPADCONNECT_VERSION}' in cmake
     assert 'VPADCONNECT_VERSION' in source
     assert 'VPadConnect Vita v0.3.0 - native controller and touchpad' in livearea
 
