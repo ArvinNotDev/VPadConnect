@@ -9,17 +9,19 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import (
+    QAbstractAnimation,
     QEvent,
     QEasingCurve,
     QParallelAnimationGroup,
     QPoint,
     QPropertyAnimation,
     QRect,
+    QRectF,
     Qt,
     QObject,
     Property,
 )
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -200,17 +202,107 @@ class AnimatedTabBar(QTabBar):
         painter.drawRoundedRect(rect, 1.5, 1.5)
 
 
+class GlossyActionButton(QPushButton):
+    """A glossy action button with a moving diagonal light sweep on hover."""
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(text, parent)
+        self._shine_position = -1.2
+        self._shine_hovered = False
+        self._shine_animation = QPropertyAnimation(
+            self, b"shinePosition", self
+        )
+        self._shine_animation.setDuration(1250)
+        self._shine_animation.setStartValue(-1.2)
+        self._shine_animation.setEndValue(1.2)
+        self._shine_animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._shine_animation.setLoopCount(-1)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def get_shine_position(self) -> float:
+        return self._shine_position
+
+    def set_shine_position(self, value: float) -> None:
+        self._shine_position = float(value)
+        self.update()
+
+    shinePosition = Property(float, get_shine_position, set_shine_position)
+
+    def enterEvent(self, event) -> None:
+        self._shine_hovered = True
+        if animations_enabled():
+            self._shine_animation.stop()
+            self._shine_animation.setDirection(
+                QAbstractAnimation.Direction.Forward
+            )
+            self._shine_animation.start()
+        else:
+            self.set_shine_position(0.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._shine_hovered = False
+        self._shine_animation.stop()
+        self.set_shine_position(1.35)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        surface = QPainterPath()
+        surface.addRoundedRect(
+            QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0),
+            10.0,
+            10.0,
+        )
+        painter.setClipPath(surface)
+
+        if self._shine_hovered:
+            band_width = max(48, int(self.width() * 0.42))
+            center = (
+                (self._shine_position + 1.2) / 2.4
+            ) * (self.width() + 2 * band_width) - band_width
+            beam = QLinearGradient(
+                center - band_width, 0,
+                center + band_width, self.height(),
+            )
+            beam.setColorAt(0.0, QColor(255, 255, 255, 0))
+            beam.setColorAt(0.40, QColor(255, 255, 255, 0))
+            beam.setColorAt(0.50, QColor(255, 255, 255, 48))
+            beam.setColorAt(0.60, QColor(255, 255, 255, 0))
+            beam.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_Screen
+            )
+            painter.fillPath(surface, beam)
+        else:
+            gloss = QLinearGradient(0, 0, 0, max(1, self.height() * 0.52))
+            gloss.setColorAt(0.0, QColor(255, 255, 255, 26))
+            gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.fillPath(surface, gloss)
+
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_SourceOver
+        )
+        painter.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(surface)
+        painter.end()
+
+
 class AnimatedStackedWidget(QStackedWidget):
     """A page stack with a brief snapshot cross-fade and low-distance slide."""
 
-    TRANSITION_MS = 245
-    SLIDE_DISTANCE = 14
+    TRANSITION_MS = 320
+    SLIDE_DISTANCE = 28
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._active_transition = None
 
-    def setCurrentIndex(self, index: int) -> None:
+    def setCurrentIndex(self, index: int, direction: int | None = None) -> None:
         if index == self.currentIndex():
             return
 
@@ -247,7 +339,8 @@ class AnimatedStackedWidget(QStackedWidget):
             return
 
         target_pos = new_page.pos()
-        direction = 1 if index > old_index else -1
+        if direction not in (-1, 1):
+            direction = 1 if index > old_index else -1
 
         # The old page is a lightweight pixmap overlay; live page widgets remain
         # normally rendered underneath it throughout the transition.
@@ -279,13 +372,13 @@ class AnimatedStackedWidget(QStackedWidget):
         outgoing.setDuration(self.TRANSITION_MS)
         outgoing.setStartValue(overlay.pos())
         outgoing.setEndValue(overlay.pos() - QPoint(direction * self.SLIDE_DISTANCE, 0))
-        outgoing.setEasingCurve(QEasingCurve.Type.OutCubic)
+        outgoing.setEasingCurve(QEasingCurve.Type.InCubic)
 
         incoming = QPropertyAnimation(new_page, b"pos", group)
         incoming.setDuration(self.TRANSITION_MS)
         incoming.setStartValue(new_page.pos())
         incoming.setEndValue(target_pos)
-        incoming.setEasingCurve(QEasingCurve.Type.OutCubic)
+        incoming.setEasingCurve(QEasingCurve.Type.OutQuint)
 
         transition = {
             "group": group,

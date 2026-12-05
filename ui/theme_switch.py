@@ -18,7 +18,7 @@ class ThemeSwitch(QToolButton):
     def __init__(self, theme: str, language: str, parent=None):
         super().__init__(parent)
         self.setObjectName("theme_switch")
-        self.setFixedSize(52, 52)
+        self.setFixedSize(36, 36)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._theme = "light" if theme == "light" else "dark"
 
@@ -113,8 +113,8 @@ class ThemeSwitch(QToolButton):
             painter.rotate(angle)
             painter.scale(scale, scale)
             glyph = icon("moon" if theme == "dark" else "sun", colors.accent_text)
-            pixmap = glyph.pixmap(QSize(24, 24), self.devicePixelRatioF())
-            painter.drawPixmap(-12, -12, pixmap)
+            pixmap = glyph.pixmap(QSize(19, 19), self.devicePixelRatioF())
+            painter.drawPixmap(-9, -9, pixmap)
             painter.restore()
         painter.end()
 

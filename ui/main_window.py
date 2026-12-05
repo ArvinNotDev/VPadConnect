@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl, QSize, Signal, QTimer
-from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor
+from PySide6.QtGui import QDesktopServices, QIcon, QAction, QActionGroup, QPainter, QPen, QColor, QFont, QPolygonF, QCursor, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 
 from ui.theme_manager import ThemeManager
 from ui.animations import AnimatedStackedWidget, AnimatedTabBar, ButtonHoverAnimations, animations_enabled
@@ -44,6 +45,41 @@ from core.vigem import is_vigem_installed
 from core.dev_logging import configure_developer_logging
 
 logger = logging.getLogger("vpadconnect.main_window")
+
+
+class _CarbonBackground(QWidget):
+    """Paint a seamless, tiled carbon-fiber texture across the whole app canvas."""
+
+    TILE_SIZE = 64
+
+    def __init__(self, parent: QWidget, theme: str) -> None:
+        super().__init__(parent)
+        self._theme = "light" if theme == "light" else "dark"
+        self._tile = QPixmap()
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setGeometry(parent.rect())
+        self.set_theme(self._theme)
+        self.lower()
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = "light" if theme == "light" else "dark"
+        svg_path = resource_path("ui", "themes", f"carbon-{self._theme}.svg")
+        renderer = QSvgRenderer(str(svg_path))
+        tile = QPixmap(self.TILE_SIZE, self.TILE_SIZE)
+        tile.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(tile)
+        renderer.render(painter, QRectF(0, 0, self.TILE_SIZE, self.TILE_SIZE))
+        painter.end()
+        self._tile = tile
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(desktop_palette(self._theme).canvas))
+        if not self._tile.isNull():
+            painter.drawTiledPixmap(self.rect(), self._tile)
+        painter.end()
 
 
 class MainWindow(QMainWindow):
@@ -114,6 +150,9 @@ class MainWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
         self.setCentralWidget(central)
+        self._carbon_background = _CarbonBackground(
+            central, self.settings.get_ui_theme()
+        )
 
         # The caption is separate from app navigation. The unused space remains draggable.
         header = _DraggableTitleBar(self)
@@ -250,6 +289,7 @@ class MainWindow(QMainWindow):
 
         shell_layout.addWidget(header)
         body = QWidget()
+        body.setObjectName("app_body")
         main_layout = QVBoxLayout(body)
         self._main_layout = main_layout
         main_layout.setContentsMargins(20, 13, 20, 17)
@@ -363,6 +403,7 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(self.pages, 1)
 
+        self._previous_navigation_index = max(0, self.menu.currentIndex())
         self.menu.currentChanged.connect(self._on_menu_index_changed)
         self.menu.setCurrentIndex(self.IDX_CONTROLLER_EMULATION)
         self.pages.setCurrentIndex(0)
@@ -409,6 +450,9 @@ class MainWindow(QMainWindow):
                 8 if compact else 14,
             )
             self._main_layout.setSpacing(6 if compact else 9)
+        central = self.centralWidget()
+        if central is not None and hasattr(self, "_carbon_background"):
+            self._carbon_background.setGeometry(central.rect())
         self._position_theme_switch()
 
     def _position_theme_switch(self) -> None:
@@ -417,9 +461,9 @@ class MainWindow(QMainWindow):
         central = self.centralWidget()
         if switch is None or central is None:
             return
-        margin = 24
-        x = max(12, central.width() - switch.width() - margin)
-        y = max(12, central.height() - switch.height() - margin)
+        margin = 8
+        x = max(4, central.width() - switch.width() - margin)
+        y = max(4, central.height() - switch.height() - margin)
         switch.move(x, y)
         switch.raise_()
 
@@ -479,6 +523,8 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "donate_button"):
             return
         self.donate_button.setIcon(icon("mug-hot", desktop_palette(theme_name).muted))
+        if hasattr(self, "_carbon_background"):
+            self._carbon_background.set_theme(theme_name)
         self._refresh_profile_chevron()
         self._refresh_nav_icons()
         if self.isVisible():
@@ -710,7 +756,12 @@ class MainWindow(QMainWindow):
 
     def _on_menu_index_changed(self, index: int) -> None:
         if 0 <= index < len(self.NAV_PAGE_INDICES):
-            self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
+            previous = self._previous_navigation_index
+            direction = 1 if index > previous else -1
+            self._previous_navigation_index = index
+            self.pages.setCurrentIndex(
+                self.NAV_PAGE_INDICES[index], direction=direction
+            )
             self._refresh_nav_icons()
 
     def _sync_caption_controls(self) -> None:

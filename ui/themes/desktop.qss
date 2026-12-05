@@ -2,11 +2,9 @@
 QWidget { font-family: "Segoe UI", sans-serif; font-size: 13px; color: @text@; }
 QWidget:disabled { color: @disabled@; }
 QMainWindow { background: @canvas@; }
-QWidget#app_root {
-    background-color: @canvas@;
-    background-image: url("@carbon@");
-    background-repeat: repeat;
-}
+QWidget#app_root { background-color: @canvas@; }
+QWidget#app_body { background: transparent; }
+QStackedWidget#content_stack > QWidget { background: transparent; }
 QDialog, QMessageBox { background: @chrome@; }
 QLabel { background: transparent; }
 QLabel[uiRole="pageTitle"], QLabel#profilesPageTitle, QLabel#profileName,
@@ -25,9 +23,7 @@ QToolTip { color: @text@; background: @surface@; border: 1px solid @control_bord
     padding: 5px 8px; }
 
 QWidget#app_header {
-    background-color: @chrome@;
-    background-image: url("@carbon@");
-    background-repeat: repeat;
+    background: transparent;
     border-bottom: 1px solid @border@;
     min-height: 56px;
 }
@@ -133,9 +129,9 @@ QLabel#sidebar_profile_label {
     color: @muted@; font-size: 10px; font-weight: 650;
 }
 QToolButton#theme_switch {
-    min-height: 0; min-width: 0; width: 52px; height: 52px;
+    min-height: 0; min-width: 0; width: 36px; height: 36px;
     padding: 0; border: 1px solid @control_border@;
-    border-radius: 26px; background: @surface@;
+    border-radius: 18px; background: @surface@;
 }
 QToolButton#theme_switch:hover {
     background: @hover@; border-color: @accent_text@;

@@ -5,13 +5,13 @@
         <path d="M-32 16L16-32 M-16 32L32-16 M0 48L48 0 M16 64L64 16 M32 80L80 32"
               stroke="#020812" stroke-width="9" opacity=".30"/>
         <path d="M-32 16L16-32 M-16 32L32-16 M0 48L48 0 M16 64L64 16 M32 80L80 32"
-              stroke="#9dbbd8" stroke-width="4.5" opacity=".075"/>
+              stroke="#9dbbd8" stroke-width="4.5" opacity=".14"/>
         <path d="M-32 48L16 96 M-16 32L32 80 M0 16L48 64 M16 0L64 48 M32-16L80 32"
               stroke="#020812" stroke-width="9" opacity=".26"/>
         <path d="M-32 48L16 96 M-16 32L32 80 M0 16L48 64 M16 0L64 48 M32-16L80 32"
-              stroke="#7e9bb8" stroke-width="4.5" opacity=".055"/>
+              stroke="#7e9bb8" stroke-width="4.5" opacity=".12"/>
         <path d="M-24 8L8-24 M8 56L56 8 M24 72L72 24"
-              stroke="#b1c8df" stroke-width="1" opacity=".08"/>
+              stroke="#b1c8df" stroke-width="1" opacity=".13"/>
       </g>
     </pattern>
   </defs>

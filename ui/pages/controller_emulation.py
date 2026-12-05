@@ -35,7 +35,7 @@ from ui.i18n import tr
 from ui.desktop_palette import desktop_palette
 from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
-from ui.animations import animations_enabled
+from ui.animations import animations_enabled, GlossyActionButton
 from ui.animations import AnimatedDialog
 from ui.icons import ICON_SIZE, SMALL_ICON_SIZE, battery_icon_name, icon
 
@@ -1267,7 +1267,7 @@ class ControllerEmulation(QWidget):
 
         self.hidhide_card = HidHideCard(self)
 
-        add_btn = QPushButton("Add Controller")
+        add_btn = GlossyActionButton("Add Controller")
         add_btn.setObjectName("addControllerAction")
         add_btn.setIcon(icon("plus", "#ffffff"))
         add_btn.setIconSize(ICON_SIZE)
@@ -1279,9 +1279,10 @@ class ControllerEmulation(QWidget):
         add_btn.clicked.connect(self.open_add_controller_dialog)
         add_btn.setStyleSheet("""
             QPushButton#addControllerAction {
-                background: #286fd0;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #4b98f4, stop:0.42 #2d7ddd, stop:1 #1d59ae);
                 color: #ffffff;
-                border: 1px solid #4b91ed;
+                border: 1px solid #70b0ff;
                 border-radius: 12px;
                 padding: 10px 20px;
                 font-size: 15px;
@@ -1289,15 +1290,16 @@ class ControllerEmulation(QWidget):
                 text-align: left;
             }
             QPushButton#addControllerAction:hover {
-                background: #347fdf;
-                border-color: #6aa7f5;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #68adff, stop:0.45 #3889ed, stop:1 #2368c6);
+                border-color: #9acaff;
             }
             QPushButton#addControllerAction:pressed {
                 background: #205cae;
             }
         """)
 
-        mobile_btn = QPushButton("Remote Companion")
+        mobile_btn = GlossyActionButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
         mobile_btn.setIcon(icon("mobile-screen-button", desktop_palette().accent_text))
         mobile_btn.setIconSize(ICON_SIZE)
@@ -1311,9 +1313,10 @@ class ControllerEmulation(QWidget):
         self._mobile_button = mobile_btn
         mobile_btn.setStyleSheet("""
             QPushButton#mobileCompanionAction {
-                background: #174b52;
-                color: #e4fffb;
-                border: 1px solid #2e7f83;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #278b8a, stop:0.44 #17696b, stop:1 #10494f);
+                color: #eaffff;
+                border: 1px solid #50aaa8;
                 border-radius: 12px;
                 padding: 10px 20px;
                 font-size: 15px;
@@ -1321,8 +1324,9 @@ class ControllerEmulation(QWidget):
                 text-align: left;
             }
             QPushButton#mobileCompanionAction:hover {
-                background: #1d6268;
-                border-color: #4aa5a1;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #3ba9a7, stop:0.45 #218083, stop:1 #15585f);
+                border-color: #7bd0ca;
             }
             QPushButton#mobileCompanionAction:pressed {
                 background: #123d43;
