@@ -4,7 +4,7 @@ from math import hypot
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QToolButton, QWidget
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QToolButton, QWidget
 
 from ui.animations import animations_enabled
 from ui.desktop_palette import desktop_palette
@@ -18,9 +18,20 @@ class ThemeSwitch(QToolButton):
     def __init__(self, theme: str, language: str, parent=None):
         super().__init__(parent)
         self.setObjectName("theme_switch")
-        self.setFixedSize(46, 42)
+        self.setFixedSize(52, 52)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._theme = "light" if theme == "light" else "dark"
+
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setOffset(0, 2)
+        self._shadow.setBlurRadius(7)
+        self.setGraphicsEffect(self._shadow)
+        self._hover_progress = 0.0
+        self._hover_motion = QVariantAnimation(self)
+        self._hover_motion.setDuration(190)
+        self._hover_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_motion.valueChanged.connect(self._set_hover_progress)
+        self._set_hover_progress(0.0)
         self._previous_theme = self._theme
         self._language = language
         self._motion = QVariantAnimation(self)
@@ -30,6 +41,32 @@ class ThemeSwitch(QToolButton):
         self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._motion.valueChanged.connect(lambda _value: self.update())
         self.set_language(language)
+
+    def _set_hover_progress(self, value) -> None:
+        self._hover_progress = float(value)
+        color = QColor(desktop_palette().accent_text)
+        color.setAlpha(round(30 + 95 * self._hover_progress))
+        self._shadow.setColor(color)
+        self._shadow.setBlurRadius(7 + 13 * self._hover_progress)
+        self._shadow.setOffset(0, 2 + 2 * self._hover_progress)
+        self.update()
+
+    def _animate_hover(self, hovered: bool) -> None:
+        if not animations_enabled():
+            self._set_hover_progress(1.0 if hovered else 0.0)
+            return
+        self._hover_motion.stop()
+        self._hover_motion.setStartValue(self._hover_progress)
+        self._hover_motion.setEndValue(1.0 if hovered else 0.0)
+        self._hover_motion.start()
+
+    def enterEvent(self, event) -> None:
+        self._animate_hover(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._animate_hover(False)
+        super().leaveEvent(event)
 
     def set_language(self, language: str) -> None:
         self._language = language
@@ -47,6 +84,7 @@ class ThemeSwitch(QToolButton):
         self._motion.stop()
         self._previous_theme, self._theme = self._theme, theme
         self.set_language(self._language)
+        self._set_hover_progress(self._hover_progress)
         if animations_enabled() and self.isVisible():
             self._motion.start()
         self.update()
@@ -75,8 +113,8 @@ class ThemeSwitch(QToolButton):
             painter.rotate(angle)
             painter.scale(scale, scale)
             glyph = icon("moon" if theme == "dark" else "sun", colors.accent_text)
-            pixmap = glyph.pixmap(QSize(22, 22), self.devicePixelRatioF())
-            painter.drawPixmap(-11, -11, pixmap)
+            pixmap = glyph.pixmap(QSize(24, 24), self.devicePixelRatioF())
+            painter.drawPixmap(-12, -12, pixmap)
             painter.restore()
         painter.end()
 

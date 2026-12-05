@@ -147,18 +147,33 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(brand_title)
         header_layout.addStretch(1)
 
+        self.donate_button = QPushButton("Buy me a coffee")
+        self.donate_button.setObjectName("header_donate_button")
+        self.donate_button.setIcon(icon("mug-hot", desktop_palette().muted))
+        self.donate_button.setIconSize(ICON_SIZE)
+        self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.donate_button.setMinimumHeight(38)
+        self.donate_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://reymit.ir/arvinnotdev"))
+        )
+        header_layout.addWidget(
+            self.donate_button, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+
         self._avatar_container = QPushButton()
         self._avatar_container.setObjectName("profile_chip")
         self._avatar_container.setFlat(False)
         self._avatar_container.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._avatar_container.setFixedWidth(224)
-        self._avatar_container.setMinimumHeight(44)
+        self._avatar_container.setFixedWidth(240)
+        self._avatar_container.setMinimumHeight(48)
         avatar_layout = QHBoxLayout(self._avatar_container)
-        avatar_layout.setContentsMargins(10, 4, 10, 4)
-        avatar_layout.setSpacing(7)
+        avatar_layout.setContentsMargins(12, 6, 12, 6)
+        avatar_layout.setSpacing(9)
 
         self._sidebar_avatar = QLabel()
-        self._sidebar_avatar.setFixedSize(26, 26)
+        self._sidebar_avatar.setObjectName("profile_avatar")
+        self._sidebar_avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._sidebar_avatar.setFixedSize(30, 30)
         self._sidebar_avatar.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
@@ -198,11 +213,15 @@ class MainWindow(QMainWindow):
         self._profile_action_group = QActionGroup(self._profile_selector_menu)
         self._profile_action_group.setExclusive(True)
         self._avatar_container.setMenu(self._profile_selector_menu)
-        header_layout.addWidget(self._avatar_container)
-        self.theme_switch = ThemeSwitch(self.settings.get_ui_theme(), self.settings.get_ui_language())
-        self.theme_switch.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        # A floating theme control stays anchored to the app canvas rather than
+        # taking space in the title bar or the navigation row.
+        self.theme_switch = ThemeSwitch(
+            self.settings.get_ui_theme(),
+            self.settings.get_ui_language(),
+            central,
+        )
         self.theme_switch.clicked.connect(self._toggle_theme)
-        header_layout.addWidget(self.theme_switch)
 
         # Caption buttons are flush to the top and right, independent of header padding.
         window_controls = QWidget(header)
@@ -268,17 +287,12 @@ class MainWindow(QMainWindow):
         navigation_layout.setSpacing(12)
         navigation_layout.addWidget(self.menu, 1)
 
-        self.donate_button = QPushButton("Buy me a coffee")
-        self.donate_button.setObjectName("nav_donate_button")
-        self.donate_button.setIcon(icon("mug-hot", desktop_palette().muted))
-        self.donate_button.setIconSize(ICON_SIZE)
-        self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.donate_button.setMinimumHeight(40)
-        self.donate_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://reymit.ir/arvinnotdev")))
-        navigation_layout.addWidget(self.donate_button, 0, Qt.AlignmentFlag.AlignRight)
+        navigation_layout.addWidget(
+            self._avatar_container, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         main_layout.addWidget(navigation_row)
 
-        # Keep the original page mapping; the header profile menu also switches profiles.
+        # Keep the original page mapping; the profile selector remains in the navigation row.
         self.pages = AnimatedStackedWidget()
         self.pages.setObjectName("content_stack")
 
@@ -395,9 +409,23 @@ class MainWindow(QMainWindow):
                 8 if compact else 14,
             )
             self._main_layout.setSpacing(6 if compact else 9)
+        self._position_theme_switch()
+
+    def _position_theme_switch(self) -> None:
+        """Keep the floating theme switch in the lower-right corner of the canvas."""
+        switch = getattr(self, "theme_switch", None)
+        central = self.centralWidget()
+        if switch is None or central is None:
+            return
+        margin = 24
+        x = max(12, central.width() - switch.width() - margin)
+        y = max(12, central.height() - switch.height() - margin)
+        switch.move(x, y)
+        switch.raise_()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._position_theme_switch()
         self._apply_native_window_chrome()
         handle = self.windowHandle()
         if handle is not None:
@@ -534,6 +562,8 @@ class MainWindow(QMainWindow):
                     local_position = central.mapFromGlobal(global_position)
                     if central.rect().contains(local_position):
                         self._cursor_spotlight.set_target(local_position)
+                        if hasattr(self, "theme_switch"):
+                            self.theme_switch.raise_()
                     else:
                         self._cursor_spotlight.hide_spotlight()
             elif event.type() == QEvent.Type.Leave:
@@ -846,10 +876,16 @@ class MainWindow(QMainWindow):
         name = self.profile_manager.get_active_profile_name()
         language = self.settings.get_ui_language()
         image_path = self.profile_manager.get_profile_image_path(name) if name else None
-        thumbnail = profile_thumbnail(image_path, 26, self.devicePixelRatioF())
-        self._sidebar_avatar.setPixmap(thumbnail)
-        self._sidebar_avatar.setVisible(not thumbnail.isNull())
-        available = 170 - (33 if not thumbnail.isNull() else 0)
+        thumbnail = profile_thumbnail(image_path, 30, self.devicePixelRatioF())
+        if thumbnail.isNull():
+            placeholder = icon("user", desktop_palette().accent_text)
+            self._sidebar_avatar.setPixmap(
+                placeholder.pixmap(QSize(18, 18), self.devicePixelRatioF())
+            )
+        else:
+            self._sidebar_avatar.setPixmap(thumbnail)
+        self._sidebar_avatar.setVisible(True)
+        available = 176
         title = name or tr("Profiles", language)
         self._sidebar_profile_name.setText(self._sidebar_profile_name.fontMetrics().elidedText(
             title, Qt.TextElideMode.ElideRight, available,
@@ -1100,7 +1136,7 @@ class _CaptionButton(QPushButton):
         self.glyph = glyph
         self.setObjectName(f"window_{glyph}")
         self.setProperty("captionButton", True)
-        self.setFixedSize(48, 56)
+        self.setFixedSize(44, 42)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -1111,15 +1147,15 @@ class _CaptionButton(QPushButton):
         painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.35))
         painter.translate(self.width() / 2, self.height() / 2)
         if self.glyph == "minimize":
-            painter.drawLine(QPointF(-7, 2), QPointF(7, 2))
+            painter.drawLine(QPointF(-6, 2), QPointF(6, 2))
         elif self.glyph == "maximize":
-            painter.drawRect(QRectF(-6.5, -6.5, 13, 13))
+            painter.drawRect(QRectF(-5.5, -5.5, 11, 11))
         elif self.glyph == "restore":
             painter.drawRect(QRectF(-5.5, -2.5, 8, 8))
             painter.drawPolyline(QPolygonF([QPointF(-2.5, -3), QPointF(-2.5, -5.5),
                                              QPointF(5.5, -5.5), QPointF(5.5, 2.5), QPointF(3, 2.5)]))
         else:
-            painter.drawLine(QPointF(-6.5, -6.5), QPointF(6.5, 6.5))
-            painter.drawLine(QPointF(6.5, -6.5), QPointF(-6.5, 6.5))
+            painter.drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5))
+            painter.drawLine(QPointF(5.5, -5.5), QPointF(-5.5, 5.5))
         painter.end()
 

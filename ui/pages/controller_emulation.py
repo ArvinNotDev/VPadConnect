@@ -1277,6 +1277,25 @@ class ControllerEmulation(QWidget):
         add_btn.setMinimumHeight(62)
         add_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         add_btn.clicked.connect(self.open_add_controller_dialog)
+        add_btn.setStyleSheet("""
+            QPushButton#addControllerAction {
+                background: #286fd0;
+                color: #ffffff;
+                border: 1px solid #4b91ed;
+                border-radius: 12px;
+                padding: 10px 20px;
+                font-size: 15px;
+                font-weight: 800;
+                text-align: left;
+            }
+            QPushButton#addControllerAction:hover {
+                background: #347fdf;
+                border-color: #6aa7f5;
+            }
+            QPushButton#addControllerAction:pressed {
+                background: #205cae;
+            }
+        """)
 
         mobile_btn = QPushButton("Remote Companion")
         mobile_btn.setObjectName("mobileCompanionAction")
@@ -1290,6 +1309,25 @@ class ControllerEmulation(QWidget):
         mobile_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         mobile_btn.clicked.connect(self._start_mobile_pairing)
         self._mobile_button = mobile_btn
+        mobile_btn.setStyleSheet("""
+            QPushButton#mobileCompanionAction {
+                background: #174b52;
+                color: #e4fffb;
+                border: 1px solid #2e7f83;
+                border-radius: 12px;
+                padding: 10px 20px;
+                font-size: 15px;
+                font-weight: 800;
+                text-align: left;
+            }
+            QPushButton#mobileCompanionAction:hover {
+                background: #1d6268;
+                border-color: #4aa5a1;
+            }
+            QPushButton#mobileCompanionAction:pressed {
+                background: #123d43;
+            }
+        """)
 
         gamepad_layout.addWidget(lbl_dashboard)
         gamepad_layout.addWidget(page_subtitle)
