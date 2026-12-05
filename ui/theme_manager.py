@@ -35,6 +35,7 @@ class ThemeManager:
                 _Stylesheet(base).substitute(
                     **asdict(colors),
                     arrow=(self.base_path / f"arrow-{theme_name}.svg").resolve().as_posix(),
+                    carbon=(self.base_path / f"carbon-{theme_name}.svg").resolve().as_posix(),
                 ) if base else self._read(self.base_path / f"{theme_name}.qss")
             )
         self.base_qss = self._composed[theme_name]

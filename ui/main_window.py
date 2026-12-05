@@ -118,11 +118,12 @@ class MainWindow(QMainWindow):
         # The caption is separate from app navigation. The unused space remains draggable.
         header = _DraggableTitleBar(self)
         header.setObjectName("app_header")
+        header.setMinimumHeight(56)
         caption_layout = QHBoxLayout(header)
         caption_layout.setContentsMargins(0, 0, 0, 0)
         caption_layout.setSpacing(0)
         header_layout = QHBoxLayout()
-        header_layout.setContentsMargins(16, 7, 8, 7)
+        header_layout.setContentsMargins(16, 0, 8, 0)
         header_layout.setSpacing(8)
         caption_layout.addLayout(header_layout, 1)
 
@@ -205,6 +206,7 @@ class MainWindow(QMainWindow):
 
         # Caption buttons are flush to the top and right, independent of header padding.
         window_controls = QWidget(header)
+        window_controls.setFixedHeight(56)
         caption_buttons = QHBoxLayout(window_controls)
         caption_buttons.setContentsMargins(0, 0, 0, 0)
         caption_buttons.setSpacing(0)
@@ -222,7 +224,10 @@ class MainWindow(QMainWindow):
             self._window_close,
         ):
             caption_buttons.addWidget(control)
-        caption_layout.addWidget(window_controls, 0, Qt.AlignmentFlag.AlignTop)
+        caption_layout.addWidget(
+            window_controls, 0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
 
         shell_layout.addWidget(header)
         body = QWidget()
@@ -1095,7 +1100,7 @@ class _CaptionButton(QPushButton):
         self.glyph = glyph
         self.setObjectName(f"window_{glyph}")
         self.setProperty("captionButton", True)
-        self.setFixedSize(50, 42)
+        self.setFixedSize(48, 56)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -1106,15 +1111,15 @@ class _CaptionButton(QPushButton):
         painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.35))
         painter.translate(self.width() / 2, self.height() / 2)
         if self.glyph == "minimize":
-            painter.drawLine(QPointF(-6, 2), QPointF(6, 2))
+            painter.drawLine(QPointF(-7, 2), QPointF(7, 2))
         elif self.glyph == "maximize":
-            painter.drawRect(QRectF(-5.5, -5.5, 11, 11))
+            painter.drawRect(QRectF(-6.5, -6.5, 13, 13))
         elif self.glyph == "restore":
             painter.drawRect(QRectF(-5.5, -2.5, 8, 8))
             painter.drawPolyline(QPolygonF([QPointF(-2.5, -3), QPointF(-2.5, -5.5),
                                              QPointF(5.5, -5.5), QPointF(5.5, 2.5), QPointF(3, 2.5)]))
         else:
-            painter.drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5))
-            painter.drawLine(QPointF(5.5, -5.5), QPointF(-5.5, 5.5))
+            painter.drawLine(QPointF(-6.5, -6.5), QPointF(6.5, 6.5))
+            painter.drawLine(QPointF(6.5, -6.5), QPointF(-6.5, 6.5))
         painter.end()
 

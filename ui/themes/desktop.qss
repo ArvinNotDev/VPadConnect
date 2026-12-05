@@ -1,7 +1,12 @@
 /* Shared desktop rules. Semantic colors and the arrow asset are resolved by ThemeManager. */
 QWidget { font-family: "Segoe UI", sans-serif; font-size: 13px; color: @text@; }
 QWidget:disabled { color: @disabled@; }
-QMainWindow, QWidget#app_root { background: @canvas@; }
+QMainWindow { background: @canvas@; }
+QWidget#app_root {
+    background-color: @canvas@;
+    background-image: url("@carbon@");
+    background-repeat: repeat;
+}
 QDialog, QMessageBox { background: @chrome@; }
 QLabel { background: transparent; }
 QLabel[uiRole="pageTitle"], QLabel#profilesPageTitle, QLabel#profileName,
@@ -19,24 +24,30 @@ QDialog#addControllerDialog QLabel#sectionTitle {
 QToolTip { color: @text@; background: @surface@; border: 1px solid @control_border@;
     padding: 5px 8px; }
 
-QWidget#app_header { background: @chrome@; border-bottom: 1px solid @border@; min-height: 54px; }
+QWidget#app_header {
+    background-color: @chrome@;
+    background-image: url("@carbon@");
+    background-repeat: repeat;
+    border-bottom: 1px solid @border@;
+    min-height: 56px;
+}
 QLabel#brand_title { font-size: 18px; font-weight: 750; }
 QFrame#navigation_row {
-    background: @chrome@; border: 1px solid @border@; border-radius: 12px;
+    background: transparent; border: none;
 }
 QStackedWidget#content_stack {
-    background: @surface@; border: 1px solid @border@; border-radius: 14px;
+    background: transparent; border: none;
 }
 QTabBar::tab {
-    color: @muted@; background: transparent; border: 1px solid transparent;
+    color: @muted@; background: transparent; border: none;
     margin: 2px 3px 4px 3px; padding: 9px 15px; min-height: 32px;
-    border-radius: 8px; font-weight: 650;
+    border-radius: 0; font-weight: 650;
 }
-QTabBar::tab:hover { color: @text@; background: @hover@; }
+QTabBar::tab:hover { color: @text@; background: transparent; border: none; }
 QTabBar::tab:selected {
-    color: @accent_text@; background: @selected@; border-color: @border@;
+    color: @accent_text@; background: transparent; border: none;
 }
-QTabBar::tab:focus { border-color: @focus@; }
+QTabBar::tab:focus { border: none; outline: none; }
 QTabBar::tab:disabled { color: @disabled@; }
 QTabBar#settings_navigation::tab { margin-bottom: 2px; }
 QTabBar QToolButton { background: @chrome@; border: 1px solid @border@; border-radius: 5px; }
@@ -80,35 +91,40 @@ QPushButton#profiles_delete_btn:disabled, QPushButton#settings_danger:disabled {
     color: @disabled@; border-color: @border@; background: @inset@;
 }
 QPushButton#addControllerAction {
-    min-height: 54px; padding: 9px 20px; font-size: 15px;
-    font-weight: 750; border-radius: 10px; text-align: left;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 @primary@, stop:1 @primary_hover@);
+    min-height: 62px; padding: 10px 20px; font-size: 15px;
+    font-weight: 800; border-radius: 12px; text-align: left;
+    color: #ffffff; background: #286fd0; border: 1px solid #4b91ed;
 }
 QPushButton#addControllerAction:hover {
-    background: @primary_hover@; border-color: @focus@;
+    background: #347fdf; border-color: #6aa7f5;
 }
+QPushButton#addControllerAction:pressed { background: #205cae; }
 QPushButton#mobileCompanionAction {
-    min-height: 54px; padding: 9px 20px; font-size: 15px;
-    font-weight: 700; border-radius: 10px; text-align: left;
-    color: @accent_text@; background: @selected@; border-color: @focus@;
+    min-height: 62px; padding: 10px 20px; font-size: 15px;
+    font-weight: 800; border-radius: 12px; text-align: left;
+    color: #e4fffb; background: #174b52; border: 1px solid #2e7f83;
 }
 QPushButton#mobileCompanionAction:hover {
-    color: @text@; background: @hover@; border-color: @accent_text@;
+    background: #1d6268; border-color: #4aa5a1;
 }
+QPushButton#mobileCompanionAction:pressed { background: #123d43; }
 QPushButton#nav_donate_button { color: @muted@; background: transparent; border-color: transparent; }
 QPushButton#nav_donate_button:hover { color: @text@; background: @hover@; }
 QPushButton#nav_donate_button:pressed { background: @pressed@; }
 QPushButton#nav_donate_button:focus { border-color: @focus@; }
 QPushButton[captionButton="true"] {
-    min-height: 0; padding: 0; border: 1px solid transparent;
-    border-radius: 8px; background: transparent;
+    min-height: 0; padding: 0; border: none;
+    border-radius: 0; background: transparent;
 }
-QPushButton[captionButton="true"]:hover { background: @hover@; }
-QPushButton[captionButton="true"]:pressed { background: @pressed@; }
-QPushButton[captionButton="true"]:focus { border-color: @focus@; }
-QPushButton#window_close:hover { color: white; background: @danger_hover@; }
-QPushButton#window_close:pressed { color: white; background: @danger@; }
+QPushButton#window_minimize:hover, QPushButton#window_maximize:hover {
+    background: @hover@;
+}
+QPushButton#window_minimize:pressed, QPushButton#window_maximize:pressed {
+    background: @pressed@;
+}
+QPushButton[captionButton="true"]:focus { border: none; }
+QPushButton#window_close:hover { color: white; background: #e81123; }
+QPushButton#window_close:pressed { color: white; background: #c50f1f; }
 QPushButton#profile_chip {
     background: @surface@; padding: 0 11px; text-align: left;
     border-radius: 9px; min-height: 42px;
