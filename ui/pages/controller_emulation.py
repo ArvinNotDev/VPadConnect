@@ -2437,8 +2437,21 @@ class ControllerEmulation(QWidget):
                 widget.set_running(True)
                 widget.set_connection_state(True)
                 self._ensure_reconnect_timer()
+                active_record = self._mapping_records.get(key) or record or {}
+                controller_name = self._controller_display_name(active_record)
+                self.notification_requested.emit(
+                    "Controller emulation started",
+                    f"{controller_name} is now mapped to a virtual Xbox controller.",
+                    "success",
+                )
             else:
                 widget.set_running(False)
+                self.notification_requested.emit(
+                    "Controller emulation unavailable",
+                    "Could not start emulation. Check that the controller is connected "
+                    "and the ViGEmBus driver is available.",
+                    "error",
+                )
 
         else:
             record = self._mapping_records.get(key)
@@ -2446,17 +2459,35 @@ class ControllerEmulation(QWidget):
             if record is not None and actual_path and not record.get("waiting"):
                 # Keep the physical HID reader alive. The stopped Mapper now
                 # decodes only battery reports until emulation is started again.
+                controller_name = self._controller_display_name(record)
                 self._stop_mapping(actual_path, keep_polling=True)
                 record["emulating"] = False
                 record["battery_state"] = None
                 widget.set_running(False)
                 widget.set_connection_state(True)
+                self.notification_requested.emit(
+                    "Controller emulation stopped",
+                    f"{controller_name} is no longer mapped to a virtual Xbox controller.",
+                    "info",
+                )
             else:
+                was_emulating = bool(actual_path and actual_path in self.mappers)
+                controller_name = (
+                    self._controller_display_name(record)
+                    if record is not None
+                    else str(display_name or "Controller")
+                )
                 self._mapping_records.pop(key, None)
                 if actual_path:
                     self._stop_mapping(actual_path)
                 widget.set_running(False)
                 widget.set_connection_state(False)
+                if was_emulating:
+                    self.notification_requested.emit(
+                        "Controller emulation stopped",
+                        f"{controller_name} is no longer mapped to a virtual Xbox controller.",
+                        "info",
+                    )
             self._maybe_stop_reconnect_timer()
 
     def _sync_mapping_states(self) -> None:
@@ -2650,12 +2681,23 @@ class ControllerEmulation(QWidget):
 
         key = id(item)
         record = self._mapping_records.pop(key, None)
+        was_emulating = bool(
+            record and record.get("emulating", False) and not record.get("waiting")
+        )
+        controller_name = self._controller_display_name(record) if record else "Controller"
         stored = item.data(Qt.UserRole) or (None, None, None)
         device = stored[0] or (record or {}).get("last_device")
         path = (record or {}).get("path") or (device or {}).get("path")
         if path:
             self._stop_mapping(path)
             self._stop_lightbar_output(path)
+
+        if was_emulating:
+            self.notification_requested.emit(
+                "Controller mapping removed",
+                f"The mapping for {controller_name} has been removed from VPadConnect.",
+                "info",
+            )
 
         for i in range(self.emu_list.count()):
             if self.emu_list.item(i) is item:

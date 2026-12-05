@@ -47,6 +47,7 @@ class WebRemotePage(QWidget):
     FIXED_PORT = 8765
     vigem_recheck_requested = Signal()
     server_state_changed = Signal(bool, str)
+    notification_requested = Signal(str, str, str)
     mobile_session_added = Signal(object)
     mobile_session_removed = Signal(str)
 
@@ -64,6 +65,8 @@ class WebRemotePage(QWidget):
         self._last_client_count = -1
         self._last_clients = ()
         self._server_busy = False
+        self._notify_server_lifecycle = False
+        self._suppress_notifications = False
         self._mobile_sessions: dict[str, dict] = {}
         self._mobile_pairing_flows = 0
         self._auto_started_by_mobile = False
@@ -410,24 +413,28 @@ class WebRemotePage(QWidget):
         if self.web_server.running:
             self._refresh_countdown()
 
-    def _toggle_server(self) -> None:
+    def _toggle_server(self, _checked: bool = False, *, notify: bool = True) -> None:
         if self._server_busy:
             return
         if self.web_server.running:
+            self._notify_server_lifecycle = bool(notify)
             self._server_busy = True
             self.start_button.setEnabled(False)
             self.start_button.setText(tr("Stopping…", self._language))
             target = self._stop_server_worker
         else:
-            self.start_server(request_firewall_consent=True)
+            self.start_server(request_firewall_consent=True, notify=notify)
             return
         self._server_worker = threading.Thread(target=target, name="VPadConnectWebSetup", daemon=True)
         self._server_worker.start()
 
-    def start_server(self, *, request_firewall_consent: bool = False) -> None:
-        """Start the existing HTTPS control server, including for app startup."""
+    def start_server(
+        self, *, request_firewall_consent: bool = False, notify: bool = False
+    ) -> None:
+        """Start the HTTPS server; automatic starts stay quiet unless requested."""
         if self._server_busy or self.web_server.running:
             return
+        self._notify_server_lifecycle = bool(notify)
         self._server_busy = True
         self.start_button.setEnabled(False)
         self.start_button.setText(tr("Starting…", self._language))
@@ -456,19 +463,35 @@ class WebRemotePage(QWidget):
             self._signals.stopped.emit()
 
     def _on_server_started(self) -> None:
+        notify_user = self._notify_server_lifecycle and not self._suppress_notifications
+        self._notify_server_lifecycle = False
         self._server_busy = False
         self._set_running(True)
         self._render_qr()
         self._refresh_countdown()
         self.server_state_changed.emit(True, "")
         self._notify_status_changed()
+        if notify_user:
+            self.notification_requested.emit(
+                "Web Companion is ready",
+                f"Secure Web Companion is running on port {self.FIXED_PORT}.",
+                "success",
+            )
         self._maybe_stop_auto_server()
 
     def _on_server_start_failed(self, message: str) -> None:
+        notify_user = self._notify_server_lifecycle and not self._suppress_notifications
+        self._notify_server_lifecycle = False
         self._server_busy = False
         self._auto_started_by_mobile = False
         self._set_running(False)
         self.server_state_changed.emit(False, message)
+        if notify_user and not self.isVisible():
+            self.notification_requested.emit(
+                "Web Companion could not start",
+                f"Could not start the secure server on port {self.FIXED_PORT}. {message}",
+                "error",
+            )
         if self.isVisible():
             QMessageBox.critical(
                 self, tr("Could not start Web Companion", self._language),
@@ -476,10 +499,18 @@ class WebRemotePage(QWidget):
             )
 
     def _on_server_stopped(self) -> None:
+        notify_user = self._notify_server_lifecycle and not self._suppress_notifications
+        self._notify_server_lifecycle = False
         self._server_busy = False
         self._set_running(False)
         self.server_state_changed.emit(False, "")
         self._notify_status_changed()
+        if notify_user:
+            self.notification_requested.emit(
+                "Web Companion stopped",
+                "The secure Web Companion server has stopped accepting connections.",
+                "info",
+            )
 
     def _set_running(self, running: bool) -> None:
         self.status_badge.setText(tr("●  RUNNING" if running else "●  STOPPED", self._language))
@@ -673,12 +704,29 @@ class WebRemotePage(QWidget):
         self._mobile_sessions[session_id] = dict(session)
         self.mobile_session_added.emit(dict(session))
         self._notify_status_changed()
+        if not self._suppress_notifications:
+            device_name = str(session.get("name") or "Mobile device").strip()
+            self.notification_requested.emit(
+                "Mobile companion connected",
+                f"{device_name or 'Mobile device'} is connected and ready to use.",
+                "success",
+            )
 
     def _on_mobile_session_removed(self, session: dict) -> None:
         session_id = str(session.get("session_id") or "")
+        removed_session = None
         if session_id:
-            self._mobile_sessions.pop(session_id, None)
+            removed_session = self._mobile_sessions.pop(session_id, None)
             self.mobile_session_removed.emit(session_id)
+        if removed_session is not None and not self._suppress_notifications:
+            device_name = str(
+                removed_session.get("name") or session.get("name") or "Mobile device"
+            ).strip()
+            self.notification_requested.emit(
+                "Mobile companion disconnected",
+                f"{device_name or 'Mobile device'} has disconnected.",
+                "info",
+            )
         try:
             self.web_server.controllers_page.refresh_list()
         except Exception:
@@ -754,9 +802,11 @@ class WebRemotePage(QWidget):
             and not self._server_busy
         ):
             self._auto_started_by_mobile = False
-            self._toggle_server()
+            self._toggle_server(notify=False)
 
     def shutdown(self) -> None:
+        self._suppress_notifications = True
+        self._notify_server_lifecycle = False
         self._refresh_timer.stop()
         self.web_server.stop()
 

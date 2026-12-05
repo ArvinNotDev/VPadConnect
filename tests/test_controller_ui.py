@@ -58,6 +58,15 @@ def test_known_status_notifications_have_fallback_body_text():
         ("Touchpad settings saved", "success"),
         ("Controller layout saved", "success"),
         ("Layout saved to settings", "warning"),
+        ("Controller emulation started", "success"),
+        ("Controller emulation stopped", "info"),
+        ("Controller mapping removed", "info"),
+        ("Controller emulation unavailable", "error"),
+        ("Web Companion is ready", "success"),
+        ("Web Companion stopped", "info"),
+        ("Web Companion could not start", "error"),
+        ("Mobile companion connected", "success"),
+        ("Mobile companion disconnected", "info"),
     ):
         payload = WindowsNotificationService.normalize_payload(title, None, kind)
         assert payload is not None and payload[0] == title and payload[1]
