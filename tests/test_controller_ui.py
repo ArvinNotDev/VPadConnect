@@ -25,6 +25,33 @@ def qapp():
     yield app
 
 
+
+@pytest.mark.parametrize(
+    ("title", "kind", "expected_message"),
+    [
+        (
+            "Controller disconnected",
+            "warning",
+            "The controller connection was lost. Reconnect it to continue.",
+        ),
+        (
+            "Controller reconnected",
+            "success",
+            "The controller is connected again and ready to use.",
+        ),
+    ],
+)
+def test_controller_transition_toasts_never_have_an_empty_body(
+    qapp, title, kind, expected_message
+):
+    payload = StatusToast.normalize_payload(title, " \x00\u200b ", kind)
+
+    assert payload is not None
+    assert payload[0] == title
+    assert payload[1] == expected_message
+    assert payload[2] == kind
+
+
 def _native_input_stubs():
     pyautogui = types.ModuleType("pyautogui")
     pyautogui.PAUSE = 0.0
