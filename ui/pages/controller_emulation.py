@@ -1244,11 +1244,16 @@ class EmuListItemWidget(QWidget):
         if connected:
             self._update_status_style(self._running)
             return
+
         self._update_status_style(False)
-        self.battery_icon.setPixmap(
-            icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
-        )
-        self.lbl_battery.setText(tr("Waiting for reconnect…", current_language()))
+        # Connection-state refreshes can run while a page is hidden or a HID
+        # worker is being re-registered. Preserve a valid reading here; the
+        # confirmed disconnect handler explicitly clears it.
+        if self._battery is None:
+            self.battery_icon.setPixmap(
+                icon(battery_icon_name(None), "#536b86" if getattr(self, "_theme", "dark") == "light" else "#91a2bc").pixmap(BATTERY_ICON_SIZE)
+            )
+            self.lbl_battery.setText(tr("Waiting for reconnect…", current_language()))
 
     def is_running(self) -> bool:
         return self._running
@@ -1572,6 +1577,41 @@ class ControllerEmulation(QWidget):
     def apply_theme(self, theme_name: str | None = None) -> None:
         # Keep the icon color consistent with the button's fixed teal surface.
         self._mobile_button.setIcon(icon("mobile-screen-button", "#eaffff"))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._restore_battery_indicators()
+
+    def _restore_battery_indicators(self) -> None:
+        """Reapply cached HID battery telemetry whenever this page is shown."""
+        cached_states = getattr(self.controllers_page, "battery_states", {})
+        for record in self._mapping_records.values():
+            if record.get("waiting"):
+                continue
+
+            path = record.get("path")
+            widget = record.get("widget")
+            if path is None or widget is None:
+                continue
+
+            battery = cached_states.get(path)
+            if battery is None:
+                mapper = self.mappers.get(path) or self._battery_monitors.get(path)
+                battery = getattr(mapper, "_last_battery", None)
+
+            if battery is None:
+                continue
+
+            try:
+                percent, charging = int(battery[0]), bool(battery[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+
+            controller_type = self._controller_type(record.get("last_device") or {})
+            if controller_type in {"Dualsense", "Dualshock4"} and not 1 <= percent <= 100:
+                continue
+
+            widget.set_battery(percent, charging)
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)

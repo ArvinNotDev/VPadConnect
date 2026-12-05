@@ -352,3 +352,56 @@ def test_custom_hotkey_commands_hide_console_windows(monkeypatch):
         assert run.call_args.kwargs["creationflags"] == getattr(
             module.subprocess, "CREATE_NO_WINDOW", 0
         )
+
+
+def test_controller_emulation_restores_cached_battery_when_page_is_shown(qapp):
+    from types import SimpleNamespace
+
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        device = {"vendor_id": 0x054C, "product_id": 0x0CE6}
+        widget = module.EmuListItemWidget("DualSense", "Emulate Xbox", device)
+        widget.set_battery(None)
+
+        page = SimpleNamespace(
+            controllers_page=SimpleNamespace(
+                battery_states={"dual-sense-path": (72, True)}
+            ),
+            _mapping_records={
+                1: {
+                    "path": "dual-sense-path",
+                    "widget": widget,
+                    "waiting": False,
+                    "last_device": device,
+                }
+            },
+            mappers={},
+            _battery_monitors={},
+        )
+
+        module.ControllerEmulation._restore_battery_indicators(page)
+
+        assert widget._battery == (72, True)
+        assert "72%" in widget.lbl_battery.text()
+
+        widget.deleteLater()
+        _flush_deferred_deletes(qapp)
+
+
+def test_controller_connection_refresh_does_not_erase_valid_battery(qapp):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.controller_emulation")
+        widget = module.EmuListItemWidget(
+            "DualSense",
+            "Emulate Xbox",
+            {"vendor_id": 0x054C, "product_id": 0x0CE6},
+        )
+        widget.set_battery(64, True)
+
+        widget.set_connection_state(False)
+
+        assert widget._battery == (64, True)
+        assert "64%" in widget.lbl_battery.text()
+
+        widget.deleteLater()
+        _flush_deferred_deletes(qapp)
