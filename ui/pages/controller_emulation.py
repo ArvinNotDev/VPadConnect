@@ -289,7 +289,7 @@ class HidHideCard(QFrame):
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(10)
 
-        title = QLabel("HidHide")
+        title = QLabel("HidHide controls")
         title.setObjectName("hidhideTitle")
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         header.addWidget(title)
@@ -316,6 +316,14 @@ class HidHideCard(QFrame):
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(8)
+
+        self.install_status = QLabel()
+        self.install_status.setObjectName("hidhideInstallStatus")
+        self.install_status.setProperty("_i18n_dynamic", True)
+        self.install_status.setWordWrap(True)
+        content_layout.addWidget(
+            self.install_status, 0, Qt.AlignmentFlag.AlignLeft
+        )
 
         self.detail = QLabel()
         self.detail.setObjectName("hidhideDetail")
@@ -368,8 +376,11 @@ class HidHideCard(QFrame):
         self._content.setVisible(False)
 
         self._language = "eng"
-        self._set_status("Expand to check for the HidHide driver.")
-        self._set_detail("Hide a physical controller from other apps while keeping it accessible to VPadConnect.")
+        self._set_install_status("Not checked yet", "unknown")
+        self._set_status("Not checked yet")
+        self._set_detail(
+            "Check HidHide to verify the configuration tool and read the current cloak state."
+        )
         self._set_detect_text("Check for HidHide")
         self._sync_toggle()
         self.apply_theme()
@@ -393,11 +404,40 @@ class HidHideCard(QFrame):
         self._set_status(self._status_source, **self._status_args)
         self._set_detail(self._detail_source)
         self._set_detect_text(self._detect_source)
+        self._set_install_status(self._install_status_source, self._install_status_state)
         self._sync_toggle()
         for row in self._rows.values():
             row.apply_language(language)
         if not self._expanded and self._content_animation is None:
             self.setMaximumHeight(self._collapsed_card_height())
+
+    def _set_install_status(self, source: str, state: str) -> None:
+        self._install_status_source = source
+        self._install_status_state = state
+        self.install_status.setText(tr(source, self._language))
+        self.install_status.setProperty("state", state)
+        self.install_status.style().unpolish(self.install_status)
+        self.install_status.style().polish(self.install_status)
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Set the disclosure state without creating another HidHide manager."""
+        expanded = bool(expanded)
+        if expanded == self._expanded:
+            return
+        if not self.isVisible():
+            self._expanded = expanded
+            self.header_widget.setProperty("expanded", expanded)
+            self.header_widget.style().unpolish(self.header_widget)
+            self.header_widget.style().polish(self.header_widget)
+            self.toggle_button.set_expanded(expanded)
+            self._sync_toggle()
+            self._content.setVisible(expanded)
+            self.setMaximumHeight(
+                16777215 if expanded else self._collapsed_card_height()
+            )
+            self._refresh_splitter_layout()
+            return
+        self._toggle_expanded()
 
     def _collapsed_card_height(self) -> int:
         margins = self.layout().contentsMargins()
@@ -539,6 +579,7 @@ class HidHideCard(QFrame):
         if self._busy:
             return
         self._busy = True
+        self._active_action = action
         self.open_link_button.setVisible(False)
         self.detect_button.setEnabled(False)
         self.unhide_all_button.setEnabled(False)
@@ -590,6 +631,21 @@ class HidHideCard(QFrame):
         if not devices:
             self._refresh_states()
             return
+
+        answer = QMessageBox.question(
+            self,
+            tr("Unhide all connected controllers?", self._language),
+            tr(
+                "This removes HidHide blacklist entries for every currently connected "
+                "supported controller. Those devices will become visible to games and "
+                "other applications. Continue?",
+                self._language,
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         self._start_worker("unhide_all", devices)
 
     def _refresh_states(self):
@@ -615,6 +671,7 @@ class HidHideCard(QFrame):
             if not detection.installed:
                 self._clear_rows()
                 self.unhide_all_button.setVisible(False)
+                self._set_install_status("HidHide CLI not found", "missing")
                 self._set_status("HidHide not found on this PC.")
                 self._set_detail("Install HidHide from Nefarius, then check again.")
                 self.open_link_button.setVisible(True)
@@ -622,10 +679,19 @@ class HidHideCard(QFrame):
 
             self.open_link_button.setVisible(False)
             if detection.message and detection.message != "HidHide detected.":
+                self._set_install_status(
+                    "HidHide CLI found · configuration unavailable", "warning"
+                )
                 self._set_status("HidHide is installed, but its configuration interface is unavailable.")
                 self._set_detail(detection.message)
                 return
 
+            self._set_install_status(
+                "HidHide CLI detected · cloaking enabled"
+                if detection.cloak_enabled
+                else "HidHide CLI detected · cloaking disabled",
+                "enabled" if detection.cloak_enabled else "inactive",
+            )
             version = f" • {detection.version}" if detection.version else ""
             self._set_status("Reading connected controllers…{version}", version=version)
             self._set_detail("Reading the HidHide blacklist for connected controllers.")
@@ -665,6 +731,8 @@ class HidHideCard(QFrame):
             return
 
         if action == "error":
+            if getattr(self, "_active_action", None) == "detect":
+                self._set_install_status("HidHide detection failed", "warning")
             self._set_status("HidHide configuration failed.")
             self._set_detail(str(payload))
 

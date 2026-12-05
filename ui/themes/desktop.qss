@@ -48,9 +48,21 @@ QTabBar::tab:hover { color: @text@; background: transparent; border: none; }
 QTabBar::tab:selected {
     color: @accent_text@; background: transparent; border: none;
 }
-QTabBar::tab:focus { border: none; outline: none; }
+QTabBar::tab:focus { border: 1px solid @focus@; outline: none; }
 QTabBar::tab:disabled { color: @disabled@; }
-QTabBar#settings_navigation::tab { margin-bottom: 2px; }
+QTabBar#top_navigation::tab {
+    padding: 8px 13px; margin: 2px 3px 4px; min-height: 32px;
+    border: 1px solid transparent; border-radius: 8px; font-size: 12px;
+}
+QTabBar#top_navigation::tab:hover { color: @text@; background: @hover@; }
+QTabBar#top_navigation::tab:selected {
+    color: @accent_text@; background: @selected@; border-color: @border@;
+}
+QTabBar#top_navigation::tab:focus { border-color: @focus@; }
+QTabBar#settings_navigation::tab { margin-bottom: 2px; padding: 8px 14px; border-radius: 8px; }
+QTabBar#settings_navigation::tab:selected {
+    color: @accent_text@; background: @selected@; border: 1px solid @border@;
+}
 QTabBar QToolButton { background: @chrome@; border: 1px solid @border@; border-radius: 5px; }
 QTabBar QToolButton:hover { background: @hover@; }
 
@@ -216,7 +228,45 @@ QLabel#profileStatus, QLabel#about_badge, QLabel#about_version {
 QLabel#profileStatus[active="true"] { color: @success@; background: @success_fill@; }
 QTextEdit#profileSettingsSummary { font-family: Consolas, monospace; }
 
-QFrame#hidhideCard { background: transparent; border: none; }
+QWidget#hidhidePageContent { background: transparent; }
+QFrame#hidhideHero, QFrame#hidhideInfoCard {
+    background: @chrome@; border: 1px solid @border@; border-radius: 12px;
+}
+QLabel#hidhidePageTitle { font-size: 23px; font-weight: 750; color: @text@; }
+QLabel#hidhideOptionalBadge {
+    color: @accent_text@; background: @selected@; border: 1px solid @border@;
+    border-radius: 6px; padding: 5px 9px; font-size: 10px; font-weight: 750;
+}
+QLabel#hidhidePageSubtitle, QLabel#hidhideInfoBody,
+QLabel#hidhideWarningBody, QLabel#hidhideSectionDescription,
+QLabel#hidhideDetectionNote { color: @muted@; }
+QLabel#hidhideInfoTitle, QLabel#hidhideWarningTitle,
+QLabel#hidhideSectionTitle { color: @text@; font-weight: 750; }
+QLabel#hidhideSectionTitle { font-size: 16px; }
+QFrame#hidhideWarning {
+    background: @inset@; border: 1px solid @border@; border-radius: 10px;
+}
+QLabel#hidhideWarningTitle { color: @accent_text@; }
+QLabel#hidhideDetectionNote { font-size: 11px; padding: 2px 3px; }
+QFrame#hidhideCard {
+    background: @surface@; border: 1px solid @border@; border-radius: 12px;
+}
+QLabel#hidhideInstallStatus {
+    border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 700;
+}
+QLabel#hidhideInstallStatus[state="unknown"] {
+    color: @muted@; background: @inset@; border: 1px solid @border@;
+}
+QLabel#hidhideInstallStatus[state="missing"],
+QLabel#hidhideInstallStatus[state="warning"] {
+    color: @danger@; background: @inset@; border: 1px solid @border@;
+}
+QLabel#hidhideInstallStatus[state="enabled"] {
+    color: @success@; background: @success_fill@; border: 1px solid @border@;
+}
+QLabel#hidhideInstallStatus[state="inactive"] {
+    color: @muted@; background: @inset@; border: 1px solid @border@;
+}
 QWidget#hidhideHeader { background: transparent; border-radius: 7px; }
 QWidget#hidhideHeader:hover, QWidget#hidhideHeader[expanded="true"] { background: @hover@; }
 QLabel#hidhideTitle, QLabel#hidhideDeviceName { font-weight: 700; }
@@ -232,4 +282,20 @@ QPushButton#hidhideToggle:focus { border-color: @focus@; }
 QSplitter#controllerContentSplitter::handle:vertical { background: @border@; margin: 2px 90px; }
 QSplitter#controllerContentSplitter::handle:vertical:hover { background: @focus@; }
 QListWidget#controllerMappingsList::item { padding: 0; margin: 2px 0; background: transparent; }
+QWidget#hotkeyPage { background: transparent; }
+QLabel#hotkeyPageSubtitle { color: @muted@; }
+QLabel#hotkeyControllerStatus, QLabel#inputTestConnectionStatus {
+    color: @muted@; background: @inset@; border: 1px solid @border@;
+    border-radius: 7px; padding: 5px 9px; font-size: 11px; font-weight: 700;
+}
+QLabel#hotkeyControllerStatus[state="active"],
+QLabel#inputTestConnectionStatus[state="active"] {
+    color: @success@; background: @success_fill@; border-color: @border@;
+}
+QLabel#hotkeyEmptyState {
+    color: @muted@; background: @chrome@; border: 1px dashed @border@;
+    border-radius: 10px; padding: 22px 18px;
+}
+QListWidget#hotkeyControllerList { min-height: 180px; }
+QPushButton#hotkeyConfigureButton { min-width: 150px; }
 QDialog#addControllerDialog QListWidget::item { min-height: 25px; }

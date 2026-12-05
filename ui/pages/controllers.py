@@ -11,6 +11,7 @@ from core.vigem import is_vigem_installed
 from ui.vigem_gate import VigemGate
 from ui.icons import SMALL_ICON_SIZE, battery_icon_name, icon
 from ui.animations import AnimatedDialog
+from ui.i18n import tr
 
 BATTERY_ICON_SIZE = QSize(22, 22)
 
@@ -1048,6 +1049,11 @@ class ControllersPage(QWidget):
             self._vibration_enabled = bool(settings.get_vibration_enabled())
         except Exception:
             self._vibration_enabled = True
+        try:
+            language = settings.get_ui_language() if settings is not None else "eng"
+            self._language = language if language in ("eng", "fa", "es") else "eng"
+        except Exception:
+            self._language = "eng"
 
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(0, 0, 0, 0)
@@ -1058,10 +1064,22 @@ class ControllersPage(QWidget):
 
         title = QLabel("XInput Controller Test")
         title.setObjectName("inputTestTitle")
+        title.setProperty("uiRole", "pageTitle")
+        self.connection_status = QLabel()
+        self.connection_status.setObjectName("inputTestConnectionStatus")
+        self.connection_status.setProperty("_i18n_dynamic", True)
+        self.connection_status.setProperty("state", "idle")
+        self.connection_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_row = QHBoxLayout()
+        header_row.addWidget(title)
+        header_row.addStretch(1)
+        header_row.addWidget(self.connection_status)
+
         subtitle = QLabel(
             "Live controller state is visualized without interrupting normal input forwarding."
         )
         subtitle.setObjectName("inputTestSubtitle")
+        subtitle.setProperty("uiRole", "muted")
 
         self.scroll = QScrollArea()
         self.scroll.setObjectName("inputTestScroll")
@@ -1077,7 +1095,7 @@ class ControllersPage(QWidget):
         self.cards_layout.addStretch(1)
         self.scroll.setWidget(self.cards_container)
 
-        layout.addWidget(title)
+        layout.addLayout(header_row)
         layout.addWidget(subtitle)
         shortcut_row = QHBoxLayout()
         shortcut_row.addWidget(QLabel("Gyro shortcut target"))
@@ -1113,6 +1131,7 @@ class ControllersPage(QWidget):
         self._cards = {}
         self.battery_updated.connect(self._store_battery)
         self._gyro_shortcut_available = False
+        self._update_connection_status()
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_list)
@@ -1153,6 +1172,27 @@ class ControllersPage(QWidget):
         )
         for card in self._cards.values():
             card.apply_theme(theme)
+
+    def apply_language(self, language: str) -> None:
+        self._language = language if language in ("eng", "fa", "es") else "eng"
+        self._update_connection_status()
+
+    def _update_connection_status(self) -> None:
+        count = len(self._cards)
+        if count == 0:
+            label = tr("No active controllers", self._language)
+            state = "idle"
+        elif count == 1:
+            label = tr("1 active controller", self._language)
+            state = "active"
+        else:
+            label = tr("{count} active controllers", self._language).format(count=count)
+            state = "active"
+
+        self.connection_status.setText(label)
+        self.connection_status.setProperty("state", state)
+        self.connection_status.style().unpolish(self.connection_status)
+        self.connection_status.style().polish(self.connection_status)
 
     def set_vigem_available(self, available: bool) -> None:
         self.vigem_gate.set_vigem_available(available)
@@ -1237,6 +1277,7 @@ class ControllersPage(QWidget):
                 card.set_battery(*battery)
 
         self.empty_label.setVisible(not self._cards)
+        self._update_connection_status()
         self._refresh_gyro_targets(active)
 
     def _refresh_gyro_targets(self, active: dict) -> None:

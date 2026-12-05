@@ -29,6 +29,7 @@ from ui.icons import ICON_SIZE, icon
 from ui.notifications import StatusToast
 from ui.pages.controller_emulation import ControllerEmulation
 from ui.pages.controllers import ControllersPage
+from ui.pages.hidhide import HidHidePage
 from ui.pages.settings import SettingsPage
 from ui.pages.web_remote import WebRemotePage
 from ui.pages.hotkey import HotkeyPage
@@ -323,24 +324,10 @@ class MainWindow(QMainWindow):
         )
         self.pages.addWidget(self.controller_emulation_page)
 
-        # HidHide is optional. Its existing controls are presented on a dedicated page.
-        self.hidhide_page = QWidget(self.pages)
-        hidhide_layout = QVBoxLayout(self.hidhide_page)
-        hidhide_layout.setContentsMargins(8, 8, 8, 8)
-        hidhide_layout.setSpacing(10)
-        self.hidhide_title = QLabel("HidHide (Optional)")
-        self.hidhide_title.setProperty("uiRole", "pageTitle")
-        self.hidhide_description = QLabel(
-            "HidHide is an optional Windows driver utility. It can hide a physical "
-            "controller from games while keeping it visible to VPadConnect, helping "
-            "prevent duplicate input when a virtual controller is also active. "
-            "VPadConnect works without HidHide; install it only if you need this behavior."
+        # Reuse the existing HidHide card and manager on a dedicated feature page.
+        self.hidhide_page = HidHidePage(
+            self.controller_emulation_page.hidhide_card, parent=self.pages
         )
-        self.hidhide_description.setProperty("uiRole", "muted")
-        self.hidhide_description.setWordWrap(True)
-        hidhide_layout.addWidget(self.hidhide_title)
-        hidhide_layout.addWidget(self.hidhide_description)
-        hidhide_layout.addWidget(self.controller_emulation_page.hidhide_card, 1)
         self.pages.addWidget(self.hidhide_page)
 
         # Keep Web Companion as an internal service owned by the main window.
@@ -974,24 +961,9 @@ class MainWindow(QMainWindow):
             language = "eng"
         try:
             apply_translations(self, language)
-            self.controller_emulation_page.hidhide_card.apply_language(language)
-            if language == "fa":
-                self.hidhide_title.setText("HidHide (اختیاری)")
-                self.hidhide_description.setText(
-                    "HidHide یک ابزار و درایور اختیاری برای ویندوز است. با آن می‌توان "
-                    "دستهٔ فیزیکی را از دید بازی‌ها مخفی کرد، در حالی که VPadConnect "
-                    "همچنان به آن دسترسی دارد؛ این کار از دریافت ورودی تکراری هنگام "
-                    "استفاده هم‌زمان از دستهٔ مجازی جلوگیری می‌کند. VPadConnect بدون "
-                    "HidHide هم کار می‌کند و فقط در صورت نیاز به این قابلیت آن را نصب کنید."
-                )
-            else:
-                self.hidhide_title.setText("HidHide (Optional)")
-                self.hidhide_description.setText(
-                    "HidHide is an optional Windows driver utility. It can hide a physical "
-                    "controller from games while keeping it visible to VPadConnect, helping "
-                    "prevent duplicate input when a virtual controller is also active. "
-                    "VPadConnect works without HidHide; install it only if you need this behavior."
-                )
+            self.hidhide_page.apply_language(language)
+            self.controllers_page.apply_language(language)
+            self.hotkey_page.apply_language(language)
             self.profiles_page.apply_language()
             self.theme_switch.set_language(language)
             self._refresh_profile_selector()

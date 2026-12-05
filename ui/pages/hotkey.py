@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from core import emulator
 from ui.animations import AnimatedDialog
+from ui.i18n import tr
 
 
 class PressTwoButtonsAtTheSameTime(AnimatedDialog):
@@ -621,75 +622,190 @@ class HotkeyDialog(AnimatedDialog):
 
 
 class HotkeyPage(QWidget):
-    """
-    Page listing emulated controllers, allowing selection of one for hotkey management.
-
-    Hotkeys are shared across all controllers through a common hotkey manager.
-    """
+    """Controller picker for the application's shared hotkey assignments."""
 
     def __init__(self, hotkey):
         super().__init__()
-
+        self.setObjectName("hotkeyPage")
         self.hotkey = hotkey
         self.x360_instances = {}
+        self._language = "eng"
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
 
-        title = QLabel(
-            "Choose a controller to define hotkeys on.\n"
-            "(Hotkeys will be applied to all controllers.)"
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(12)
+        title = QLabel("Controller hotkeys")
+        title.setObjectName("hotkeyPageTitle")
+        title.setProperty("uiRole", "pageTitle")
+        heading_row.addWidget(title)
+        heading_row.addStretch(1)
+
+        self.controller_status = QLabel()
+        self.controller_status.setObjectName("hotkeyControllerStatus")
+        self.controller_status.setProperty("_i18n_dynamic", True)
+        self.controller_status.setProperty("state", "idle")
+        heading_row.addWidget(self.controller_status)
+        layout.addLayout(heading_row)
+
+        subtitle = QLabel(
+            "Choose an emulated controller to edit your shortcuts. "
+            "Hotkey assignments are shared across all connected controllers."
         )
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-weight:bold; font-size: 12px;")
+        subtitle.setObjectName("hotkeyPageSubtitle")
+        subtitle.setProperty("uiRole", "muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+
+        self.empty_label = QLabel(
+            "No active emulated controllers. Start controller emulation to configure hotkeys."
+        )
+        self.empty_label.setObjectName("hotkeyEmptyState")
+        self.empty_label.setProperty("_i18n_dynamic", True)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty_label)
 
         self.list_widget = QListWidget()
+        self.list_widget.setObjectName("hotkeyControllerList")
+        self.list_widget.setAlternatingRowColors(False)
+        layout.addWidget(self.list_widget, 1)
 
-        layout.addWidget(title)
-        layout.addWidget(self.list_widget)
+        action_row = QHBoxLayout()
+        action_row.addStretch(1)
+        self.configure_button = QPushButton("Configure Hotkeys")
+        self.configure_button.setObjectName("hotkeyConfigureButton")
+        self.configure_button.setProperty("uiRole", "primary")
+        self.configure_button.setMinimumHeight(36)
+        self.configure_button.setEnabled(False)
+        action_row.addWidget(self.configure_button)
+        layout.addLayout(action_row)
+
+        self.list_widget.currentItemChanged.connect(
+            lambda _current, _previous: self._update_page_state()
+        )
+        self.list_widget.itemDoubleClicked.connect(self.open_hotkey_dialog)
+        self.configure_button.clicked.connect(self._configure_selected_controller)
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.timeout.connect(self.refresh_list)
         self.refresh_timer.start(1000)
-
-        self.list_widget.itemDoubleClicked.connect(self.open_hotkey_dialog)
+        self._update_page_state()
 
     def add_x360_instance(self, instance) -> None:
-        """
-        Register a new emulated controller instance.
-
-        The instance must expose `device_path` to be tracked.
-        """
+        """Register an emulated controller instance by its device path."""
         if hasattr(instance, "device_path"):
             self.x360_instances[instance.device_path] = instance
         self.refresh_list()
 
-    def refresh_list(self) -> None:
-        """
-        Refresh controller list from `emulator.ListOfAllControllers`.
-        """
-        self.list_widget.clear()
+    def apply_language(self, language: str) -> None:
+        """Refresh dynamic page status without rebuilding the controller list."""
+        self._language = language if language in ("eng", "fa", "es") else "eng"
+        self._update_page_state()
 
+    def _update_page_state(self) -> None:
+        count = self.list_widget.count()
+        if count == 0:
+            status = tr("No active controllers", self._language)
+            self.empty_label.setText(
+                tr(
+                    "No active emulated controllers. Start controller emulation to configure hotkeys.",
+                    self._language,
+                )
+            )
+            self.empty_label.setVisible(True)
+            self.controller_status.setProperty("state", "idle")
+        else:
+            status_key = (
+                "1 active emulated controller"
+                if count == 1
+                else "{count} active emulated controllers"
+            )
+            status = tr(status_key, self._language).format(count=count)
+            self.empty_label.setVisible(False)
+            self.controller_status.setProperty("state", "active")
+
+        self.controller_status.setText(status)
+        self.controller_status.style().unpolish(self.controller_status)
+        self.controller_status.style().polish(self.controller_status)
+
+        item = self.list_widget.currentItem()
+        path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.configure_button.setEnabled(
+            path in self.x360_instances if path is not None else False
+        )
+
+    def refresh_list(self) -> None:
+        """Reconcile connected controllers while preserving the current selection."""
         with emulator.ListOfAllControllers.lock:
             active_paths = list(emulator.ListOfAllControllers.controllers_path)
             active_names = list(emulator.ListOfAllControllers.controllers_name)
 
-        keys_to_remove = [path for path in self.x360_instances if path not in active_paths]
-        for path in keys_to_remove:
-            del self.x360_instances[path]
+        active_pairs = [
+            (active_paths[index], name)
+            for index, name in enumerate(active_names)
+            if index < len(active_paths) and active_paths[index] is not None
+        ]
+        active_paths_set = {path for path, _name in active_pairs}
 
-        for i, name in enumerate(active_names):
-            item = QListWidgetItem(name)
-            if i < len(active_paths):
-                item.setData(Qt.UserRole, active_paths[i])
-            self.list_widget.addItem(item)
+        for path in list(self.x360_instances):
+            if path not in active_paths_set:
+                del self.x360_instances[path]
+
+        selected = self.list_widget.currentItem()
+        selected_path = (
+            selected.data(Qt.ItemDataRole.UserRole) if selected is not None else None
+        )
+
+        self.list_widget.blockSignals(True)
+        try:
+            items_by_path = {}
+            for row in range(self.list_widget.count() - 1, -1, -1):
+                item = self.list_widget.item(row)
+                path = item.data(Qt.ItemDataRole.UserRole)
+                if path not in active_paths_set:
+                    self.list_widget.takeItem(row)
+                else:
+                    items_by_path[path] = item
+
+            for index, (path, name) in enumerate(active_pairs):
+                item = items_by_path.get(path)
+                if item is None:
+                    item = QListWidgetItem()
+                    self.list_widget.insertItem(index, item)
+                else:
+                    current_row = self.list_widget.row(item)
+                    if current_row != index:
+                        self.list_widget.takeItem(current_row)
+                        self.list_widget.insertItem(index, item)
+
+                item.setText(name)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                item.setData(Qt.ItemDataRole.UserRole + 1000, name)
+        finally:
+            self.list_widget.blockSignals(False)
+
+        if selected_path is not None:
+            for row in range(self.list_widget.count()):
+                item = self.list_widget.item(row)
+                if item.data(Qt.ItemDataRole.UserRole) == selected_path:
+                    self.list_widget.setCurrentItem(item)
+                    break
+            else:
+                self.list_widget.setCurrentRow(-1)
+
+        self._update_page_state()
+
+    def _configure_selected_controller(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is not None:
+            self.open_hotkey_dialog(item)
 
     def open_hotkey_dialog(self, item: QListWidgetItem) -> None:
-        """
-        Open HotkeyDialog for the double-clicked controller item.
-        """
-        device_path = item.data(Qt.UserRole)
+        """Open the existing hotkey editor for the selected emulated controller."""
+        device_path = item.data(Qt.ItemDataRole.UserRole)
         if device_path not in self.x360_instances:
             return
 
