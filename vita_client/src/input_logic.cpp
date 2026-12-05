@@ -167,7 +167,7 @@ TouchUpdate TouchTracker::update(const TouchPoint* points,size_t count,float sen
     const auto ends=a.ended_ms>b.ended_ms?a.ended_ms-b.ended_ms:b.ended_ms-a.ended_ms;
     valid=valid&&starts<=150&&ends<=180;
    }
-   if(valid)schedule_click(true,now_ms);
+   if(valid) { schedule_click(true,now_ms); }
    pending_tap_=false;
   } else if(previous_count==1) {
    const auto& last=tracks_[0];

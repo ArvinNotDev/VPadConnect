@@ -2,7 +2,6 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
-#include <cstdint>
 namespace vpad {
 struct RawInput {
  bool cross=false,circle=false,square=false,triangle=false,up=false,down=false,left=false,right=false,l=false,r=false,select=false,start=false;

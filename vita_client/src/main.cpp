@@ -222,11 +222,11 @@ void draw_play(const LinkStatus& ls) {
  text(58,124,WHITE,1.08f,"Controller + Touch Mouse");
  text(58,154,link_color(ls),0.76f,"%s",link_label(ls).c_str());
  text(58,184,MUTED,0.68f,"Your physical buttons and both sticks are forwarded to the PC.");
- box(58,210,390,78,PANEL2);
+ box(58,210,390,90,PANEL2);
  text(82,242,BLUE,0.82f,"FRONT TOUCH");
  text(82,269,WHITE,0.68f,"Move mouse  |  Tap for left click");
   label("Double tap: double-click   Double tap + hold: drag   Two fingers: scroll",82,284,MUTED,0.48f);
- box(470,210,420,78,PANEL2);
+ box(470,210,420,90,PANEL2);
  text(494,242,GREEN,0.82f,"VITA CONTROLS");
  text(494,269,WHITE,0.68f,"Buttons + D-pad + L/R + both analog sticks");
  box(58,310,832,76,PANEL2);
@@ -239,12 +239,12 @@ void draw_play(const LinkStatus& ls) {
 }
 void draw_touchpad(const LinkStatus& ls) {
  header("TOUCHPAD");box(18,69,924,428,C(20,28,42));
- text(36,98,WHITE,0.85f,settings.rear_mouse_mode?"Front and rear touch move the mouse.":"Front touch moves the mouse; rear touch controls its assigned buttons.");
- label("One finger: move / tap     Two fingers: scroll / right-click     Double tap + hold: drag",36,109,MUTED,0.49f);
- box(36,116,888,297,C(15,22,34));
- for(int i=0;i<5;i++)box(36+i*222,116,1,297,C(35,47,66));
- for(int i=1;i<5;i++)box(36,116+i*59,888,1,C(35,47,66));
- text(52,145,BLUE,0.7f,"Mouse surface");
+ text(36,95,WHITE,0.76f,settings.rear_mouse_mode?"Front and rear touch move the mouse.":"Front touch moves the mouse; rear touch controls its assigned buttons.");
+ label("One finger: move / tap     Two fingers: scroll / right-click     Double tap + hold: drag",36,115,MUTED,0.49f);
+ box(36,130,888,283,C(15,22,34));
+ for(int i=0;i<5;i++)box(36+i*222,130,1,283,C(35,47,66));
+ for(int i=1;i<5;i++)box(36,130+i*56,888,1,C(35,47,66));
+ text(52,158,BLUE,0.7f,"Mouse surface");
  box(36,422,888,58,PANEL2);
  text(61,458,WHITE,0.72f,"LEFT CLICK");text(310,458,WHITE,0.72f,"RIGHT CLICK");text(560,458,WHITE,0.72f,"MIDDLE");text(803,458,GOLD,0.72f,"EXIT");
  text(40,493,link_color(ls),0.58f,"%s   %s",link_label(ls).c_str(),ls.message.c_str());

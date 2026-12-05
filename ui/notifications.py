@@ -63,7 +63,7 @@ class StatusToast(QFrame):
         self._icon = QLabel(self)
         self._icon.setObjectName("toastIcon")
         self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon.setFixedSize(ICON_SIZE + 10, ICON_SIZE + 10)
+        self._icon.setFixedSize(ICON_SIZE.width() + 10, ICON_SIZE.height() + 10)
         row.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
 
         copy = QVBoxLayout()
