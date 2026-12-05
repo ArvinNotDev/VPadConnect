@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         self._tracked_screens = []
         self._screen_signal_connected = False
         self._screen_adjusting = False
+        self._native_maximize_leave_tracking = False
         self._preferred_window_size = QSize(self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
 
         # Keep a compact frameless shell, using Qt's native system move/resize
@@ -545,8 +546,52 @@ class MainWindow(QMainWindow):
             return 2  # HTCAPTION: let Windows perform native move/snap handling.
         return None
 
+    def _set_native_maximize_hover(self, hovered: bool) -> None:
+        button = getattr(self, "_window_maximize", None)
+        if button is not None:
+            button.set_native_hover(hovered)
+
+    def _track_native_nonclient_leave(self) -> None:
+        """Request WM_NCMOUSELEAVE so native caption hover can be cleared reliably."""
+        if self._native_maximize_leave_tracking:
+            return
+
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _TrackMouseEvent(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("hwndTrack", wintypes.HWND),
+                    ("dwHoverTime", wintypes.DWORD),
+                ]
+
+            tracking = _TrackMouseEvent()
+            tracking.cbSize = ctypes.sizeof(_TrackMouseEvent)
+            tracking.dwFlags = 0x00000002 | 0x00000010  # TME_LEAVE | TME_NONCLIENT
+            tracking.hwndTrack = wintypes.HWND(int(self.winId()))
+            tracking.dwHoverTime = 0
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            track_mouse_event = user32.TrackMouseEvent
+            track_mouse_event.argtypes = [ctypes.POINTER(_TrackMouseEvent)]
+            track_mouse_event.restype = wintypes.BOOL
+            self._native_maximize_leave_tracking = bool(
+                track_mouse_event(ctypes.byref(tracking))
+            )
+            if not self._native_maximize_leave_tracking:
+                logger.debug(
+                    "Could not track native caption mouse leave: %s",
+                    ctypes.get_last_error(),
+                )
+        except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+            self._native_maximize_leave_tracking = False
+            logger.debug("Native caption hover tracking is unavailable", exc_info=True)
+
     def nativeEvent(self, event_type, message):
-        """Expose the custom title bar to native Windows Snap and caption handling."""
+        """Expose native Snap handling and mirror non-client hover into the Qt button."""
         if sys.platform == "win32":
             try:
                 import ctypes
@@ -565,7 +610,16 @@ class MainWindow(QMainWindow):
                 native_message = ctypes.cast(
                     int(message), ctypes.POINTER(_NativeMessage)
                 ).contents
-                if native_message.message == 0x0084:  # WM_NCHITTEST
+                message_id = int(native_message.message)
+                if message_id == 0x00A0:  # WM_NCMOUSEMOVE
+                    is_maximize_button = int(native_message.wParam) == 9  # HTMAXBUTTON
+                    self._set_native_maximize_hover(is_maximize_button)
+                    if is_maximize_button:
+                        self._track_native_nonclient_leave()
+                elif message_id == 0x02A2:  # WM_NCMOUSELEAVE
+                    self._native_maximize_leave_tracking = False
+                    self._set_native_maximize_hover(False)
+                elif message_id == 0x0084:  # WM_NCHITTEST
                     packed = int(native_message.lParam)
                     point = QPoint(
                         ctypes.c_short(packed & 0xFFFF).value,
@@ -740,6 +794,9 @@ class MainWindow(QMainWindow):
                     if edges and handle is not None and handle.startSystemResize(edges):
                         event.accept()
                         return True
+            elif event.type() == QEvent.Type.WindowDeactivate:
+                self._native_maximize_leave_tracking = False
+                self._set_native_maximize_hover(False)
             elif event.type() == QEvent.Type.MouseMove:
                 global_position = event.globalPosition().toPoint()
                 if not self.isMaximized() and not event.buttons():
@@ -1490,14 +1547,22 @@ class _DraggableTitleBar(QWidget):
 
 
 class _CaptionButton(QPushButton):
-    """Standard caption shapes; Qt still paints focus, hover and pressed states."""
+    """Caption control with Qt hover plus native Windows non-client hover support."""
 
     def __init__(self, glyph: str):
         super().__init__()
         self.glyph = glyph
+        self._native_hover = False
         self.setObjectName(f"window_{glyph}")
         self.setProperty("captionButton", True)
         self.setFixedSize(44, 42)
+
+    def set_native_hover(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if self._native_hover == hovered:
+            return
+        self._native_hover = hovered
+        self.update()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -1505,6 +1570,14 @@ class _CaptionButton(QPushButton):
         high_contrast = self.glyph == "close" and (self.underMouse() or self.isDown())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if (
+            self.glyph in {"maximize", "restore"}
+            and self._native_hover
+            and not self.underMouse()
+        ):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(colors.hover))
+            painter.drawRect(self.rect())
         painter.setPen(QPen(QColor("white" if high_contrast else colors.text), 1.35))
         painter.translate(self.width() / 2, self.height() / 2)
         if self.glyph == "minimize":
@@ -1519,5 +1592,3 @@ class _CaptionButton(QPushButton):
             painter.drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5))
             painter.drawLine(QPointF(5.5, -5.5), QPointF(-5.5, 5.5))
         painter.end()
-
-
