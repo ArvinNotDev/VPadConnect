@@ -69,6 +69,7 @@ class HidHideWorker(QObject):
                     "target": target,
                     "added": added,
                     "hidden": True,
+                    "cloak_enabled": self.manager.cloak_state(),
                 })
             elif self.action == "unhide":
                 device = self.devices[0]
@@ -79,10 +80,14 @@ class HidHideWorker(QObject):
                     "target": target,
                     "removed": removed,
                     "hidden": False,
+                    "cloak_enabled": self.manager.cloak_state(),
                 })
             elif self.action == "unhide_all":
                 removed = self.manager.unhide_all_hid_devices(self.devices)
-                result = ("unhide_all", {"removed": removed})
+                result = ("unhide_all", {
+                    "removed": removed,
+                    "cloak_enabled": self.manager.cloak_state(),
+                })
             elif self.action == "cleanup":
                 removed = self.manager.unhide_our_devices()
                 result = ("cleanup", {"removed": removed})
@@ -711,6 +716,14 @@ class HidHideCard(QFrame):
             operation = payload.get("operation")
             target = payload.get("target") or {}
             label = str(target.get("friendlyName") or target.get("product") or "Controller")
+            cloak_enabled = payload.get("cloak_enabled")
+            if isinstance(cloak_enabled, bool):
+                self._set_install_status(
+                    "HidHide CLI detected · cloaking enabled"
+                    if cloak_enabled
+                    else "HidHide CLI detected · cloaking disabled",
+                    "enabled" if cloak_enabled else "inactive",
+                )
             if operation == "hide":
                 self._set_status("Hidden · {device}", device=label)
                 self._set_detail("VPadConnect can still read this controller.")
@@ -722,6 +735,14 @@ class HidHideCard(QFrame):
 
         if action == "unhide_all":
             removed = payload.get("removed", []) if isinstance(payload, dict) else []
+            cloak_enabled = payload.get("cloak_enabled") if isinstance(payload, dict) else None
+            if isinstance(cloak_enabled, bool):
+                self._set_install_status(
+                    "HidHide CLI detected · cloaking enabled"
+                    if cloak_enabled
+                    else "HidHide CLI detected · cloaking disabled",
+                    "enabled" if cloak_enabled else "inactive",
+                )
             self._set_status("Removed rules: {count}", count=len(removed))
             self._set_detail("HidHide rules for currently connected controllers were removed.")
             self._refresh_states()
