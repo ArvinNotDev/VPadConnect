@@ -27,6 +27,7 @@ from ui.desktop_palette import desktop_palette
 from ui.profile_thumbnail import profile_thumbnail
 from ui.theme_switch import ThemeSwitch, ThemeTransitionOverlay
 from ui.icons import ICON_SIZE, icon
+from ui.tray_icon import create_tray_icon
 from core.windows_notifications import WindowsNotificationService
 from ui.pages.controller_emulation import ControllerEmulation
 from ui.pages.controllers import ControllersPage
@@ -978,31 +979,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _create_compact_tray_icon(source_icon: QIcon) -> QIcon:
-        """Build padded multi-size variants so the notification-area mark stays restrained."""
-        compact = QIcon()
-        for size in (16, 20, 24, 32, 40, 48, 64):
-            canvas = QPixmap(size, size)
-            canvas.fill(Qt.GlobalColor.transparent)
-            source = source_icon.pixmap(QSize(size, size))
-            if source.isNull():
-                continue
-            artwork_size = max(10, round(size * 0.76))
-            artwork = source.scaled(
-                artwork_size,
-                artwork_size,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            painter = QPainter(canvas)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            painter.drawPixmap(
-                (size - artwork.width()) // 2,
-                (size - artwork.height()) // 2,
-                artwork,
-            )
-            painter.end()
-            compact.addPixmap(canvas)
-        return compact if not compact.isNull() else source_icon
+        """Return a tightly cropped, near-edge-to-edge multi-DPI tray icon."""
+        return create_tray_icon(source_icon)
 
     def _init_tray_icon(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
