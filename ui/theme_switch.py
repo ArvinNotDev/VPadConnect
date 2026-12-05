@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -46,7 +46,7 @@ class ThemeSwitchButton(QWidget):
             return
 
         target = 1.0 if mode == "light" else 0.0
-        if mode == self._mode and self._animation.state() == self._animation.State.Running:
+        if mode == self._mode and self._animation.state() == QAbstractAnimation.State.Running:
             return
         self._mode = mode
         self._update_accessibility()
