@@ -432,7 +432,7 @@ def _hotkey_records(manager) -> list[tuple[str, str, list[str]]]:
 class _HotkeyMappingRow(QFrame):
     """Compact mapping card used by both the Hotkeys overview and editor."""
 
-    def __init__(self, action: str, buttons: list[str], parent=None):
+    def __init__(self, action: str, buttons: list[str], on_remove=None, parent=None):
         super().__init__(parent)
         self.setObjectName("hotkeyMappingRow")
         self.setMinimumHeight(48)
@@ -450,6 +450,16 @@ class _HotkeyMappingRow(QFrame):
         self.combo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.combo_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.combo_label)
+
+        self.remove_button = None
+        if on_remove is not None:
+            self.remove_button = QPushButton("×")
+            self.remove_button.setObjectName("hotkeyInlineRemoveButton")
+            self.remove_button.setToolTip(tr("Remove shortcut", current_language()))
+            self.remove_button.setAccessibleName(tr("Remove shortcut", current_language()))
+            self.remove_button.setFixedSize(30, 30)
+            self.remove_button.clicked.connect(on_remove)
+            layout.addWidget(self.remove_button)
 
 
 class HotkeyDialog(AnimatedDialog):
@@ -932,7 +942,11 @@ class HotkeyPage(QWidget):
         for pattern, action, buttons in records:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, pattern)
-            row = _HotkeyMappingRow(tr(action, self._language).capitalize(), buttons)
+            row = _HotkeyMappingRow(
+                tr(action, self._language).capitalize(),
+                buttons,
+                on_remove=lambda _checked=False, key=pattern: self._remove_summary_hotkey(key),
+            )
             item.setSizeHint(row.sizeHint())
             self.summary_list.addItem(item)
             self.summary_list.setItemWidget(item, row)
@@ -942,6 +956,19 @@ class HotkeyPage(QWidget):
             )
         )
         self.summary_area.setCurrentWidget(self.summary_list)
+
+    def _remove_summary_hotkey(self, pattern: str) -> None:
+        try:
+            ok, message = self.hotkey.clear_hotkey(pattern)
+        except Exception as exc:
+            ok, message = False, exc
+        if not ok:
+            QMessageBox.warning(
+                self, tr("Could not remove shortcut", self._language), str(message)
+            )
+            return
+        self._last_summary_snapshot = None
+        self._refresh_summary(force=True)
 
     def refresh_list(self) -> None:
         """Reconcile active controller rows while preserving the current selection."""

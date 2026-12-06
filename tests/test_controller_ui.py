@@ -553,6 +553,44 @@ def test_hotkey_library_keeps_empty_state_in_list_area_and_updates_count(qapp):
         _flush_deferred_deletes(qapp)
 
 
+def test_hotkey_library_inline_remove_button_clears_assignment(qapp):
+    from PySide6.QtWidgets import QPushButton
+
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.hotkey")
+
+        class _FakeHotkey:
+            mappings = {
+                "10000000000000": {
+                    "function": "volume up",
+                    "pressed": ["a"],
+                }
+            }
+
+            def list_hotkeys(self):
+                return self.mappings
+
+            def clear_hotkey(self, pattern):
+                self.mappings.pop(pattern, None)
+                return True, "removed"
+
+        manager = _FakeHotkey()
+        page = module.HotkeyPage(manager)
+        row = page.summary_list.itemWidget(page.summary_list.item(0))
+        remove_button = row.findChild(QPushButton, "hotkeyInlineRemoveButton")
+
+        assert remove_button is not None
+        remove_button.click()
+
+        assert manager.mappings == {}
+        assert page.summary_area.currentWidget() is page.summary_empty
+        assert "0 shortcuts" in page.mapping_count_label.text()
+
+        page.refresh_timer.stop()
+        page.deleteLater()
+        _flush_deferred_deletes(qapp)
+
+
 def test_page_focus_policy_disables_focus_without_disabling_mouse_controls(qapp):
     from PySide6.QtWidgets import QPushButton
 

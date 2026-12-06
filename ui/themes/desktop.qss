@@ -452,6 +452,16 @@ QLabel#hotkeyMappingCombo {
     color: @accent_text@; background: @selected@; border: 1px solid @border@;
     border-radius: 7px; padding: 5px 10px; font-size: 10px; font-weight: 800;
 }
+QPushButton#hotkeyInlineRemoveButton {
+    color: @muted@; background: @surface@; border: 1px solid @border@;
+    border-radius: 8px; font-size: 19px; font-weight: 600; padding: 0;
+}
+QPushButton#hotkeyInlineRemoveButton:hover {
+    color: @text@; background: @selected@; border-color: @focus@;
+}
+QPushButton#hotkeyInlineRemoveButton:pressed {
+    background: @pressed@; border-color: @focus@;
+}
 QLabel#hotkeyEmptyState {
     color: @muted@; background: @inset@; border: 1px dashed @border@;
     border-radius: 10px; padding: 22px 18px;
