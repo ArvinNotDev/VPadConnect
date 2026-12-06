@@ -13,6 +13,8 @@ RULE_DISPLAY_NAME = "VPadConnect LAN discovery (UDP 8766)"
 RULE_GROUP = "VPadConnect"
 DISCOVERY_PORT = 8766
 _EXECUTABLE = os.path.abspath(__import__("sys").executable)
+_SEE_MASK_NOCLOSEPROCESS = 0x00000040
+_SEE_MASK_NO_CONSOLE = 0x00008000
 
 
 class FirewallIntegrationError(RuntimeError):
@@ -85,7 +87,10 @@ def _run_elevated(script: str) -> None:
 
     info = _ShellExecuteInfo()
     info.cbSize = ctypes.sizeof(info)
-    info.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
+    # PowerShell is a console application. Keep its window hidden even when
+    # ShellExecuteEx launches it elevated; the separate UAC consent prompt
+    # remains visible to the user.
+    info.fMask = _SEE_MASK_NOCLOSEPROCESS | _SEE_MASK_NO_CONSOLE
     info.lpVerb = "runas"
     info.lpFile = powershell
     info.lpParameters = parameters

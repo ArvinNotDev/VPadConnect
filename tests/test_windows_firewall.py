@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import ctypes
 
 
 def test_discovery_rule_is_private_local_subnet_and_executable_scoped(monkeypatch):
@@ -50,3 +51,55 @@ def test_single_instance_gate_stays_platform_scoped(monkeypatch):
     monkeypatch.setattr(windows_startup, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(windows_startup, "_create_instance_mutex", lambda: False)
     assert windows_startup.acquire_single_instance() is False
+
+
+def test_elevated_firewall_helper_does_not_create_a_console(monkeypatch):
+    from core import windows_firewall
+
+    captured = {}
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    def launch(info_pointer):
+        info = ctypes.cast(
+            info_pointer,
+            ctypes.POINTER(windows_firewall._ShellExecuteInfo),
+        ).contents
+        captured["mask"] = int(info.fMask)
+        captured["show"] = int(info.nShow)
+        info.hProcess = 123
+        return True
+
+    def get_exit_code(_handle, exit_code_pointer):
+        ctypes.cast(
+            exit_code_pointer,
+            ctypes.POINTER(windows_firewall.wintypes.DWORD),
+        ).contents.value = 0
+        return True
+
+    shell32 = SimpleNamespace(ShellExecuteExW=FakeFunction(launch))
+    kernel32 = SimpleNamespace(
+        WaitForSingleObject=FakeFunction(lambda *_args: 0),
+        GetExitCodeProcess=FakeFunction(get_exit_code),
+        CloseHandle=FakeFunction(lambda *_args: True),
+    )
+    monkeypatch.setattr(windows_firewall, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_firewall, "_is_admin", lambda: False)
+    monkeypatch.setattr(windows_firewall, "_powershell_path", lambda: "powershell.exe")
+    monkeypatch.setattr(
+        windows_firewall.ctypes,
+        "WinDLL",
+        lambda name, **_kwargs: shell32 if name == "shell32" else kernel32,
+        raising=False,
+    )
+
+    windows_firewall._run_elevated("exit 0")
+
+    assert captured["mask"] & windows_firewall._SEE_MASK_NOCLOSEPROCESS
+    assert captured["mask"] & windows_firewall._SEE_MASK_NO_CONSOLE
+    assert captured["show"] == 0
