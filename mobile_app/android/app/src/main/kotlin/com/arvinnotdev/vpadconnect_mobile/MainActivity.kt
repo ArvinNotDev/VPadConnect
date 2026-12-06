@@ -64,6 +64,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             val url = call.argument<String>("url")
             val allowedUrls = setOf(
                 "https://github.com/ArvinNotDev/VPadConnect",
+                "https://github.com/ArvinNotDev/VPadConnect/releases/latest",
                 "https://reymit.ir/arvinnotdev"
             )
             if (url !in allowedUrls) {

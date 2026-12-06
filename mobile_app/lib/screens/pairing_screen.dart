@@ -328,6 +328,26 @@ class _PairingScreenState extends State<PairingScreen> {
     }
   }
 
+  Future<void> _openDesktopDownload() async {
+    try {
+      await const MethodChannel(
+        'com.arvinnotdev.vpadconnect/external',
+      ).invokeMethod<void>('openUrl', {
+        'url': 'https://github.com/ArvinNotDev/VPadConnect/releases/latest',
+      });
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Could not open GitHub.')),
+      );
+    } on MissingPluginException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Opening GitHub is unavailable on this build.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -398,6 +418,15 @@ class _PairingScreenState extends State<PairingScreen> {
                     height: 1.55,
                     fontSize: 15,
                   ),
+                ),
+                const SizedBox(height: 18),
+                _ConnectionCard(
+                  icon: Icons.download_rounded,
+                  title: 'Need the Windows app?',
+                  subtitle:
+                      'If you do not have VPadConnect for Windows, download the latest version from GitHub.',
+                  primary: true,
+                  onTap: _openDesktopDownload,
                 ),
                 const SizedBox(height: 27),
                 Row(
