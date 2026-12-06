@@ -389,6 +389,19 @@ QSplitter#controllerContentSplitter::handle:vertical:hover { background: @focus@
 QListWidget#controllerMappingsList::item { padding: 0; margin: 2px 0; background: transparent; }
 QWidget#hotkeyPage { background: transparent; }
 QLabel#hotkeyPageSubtitle { color: @muted@; }
+QFrame#hotkeyControllerBar {
+    background: @chrome@; border: 1px solid @border@; border-radius: 12px;
+}
+QLabel#hotkeyBarEyebrow {
+    color: @muted@; font-size: 9px; font-weight: 800; letter-spacing: 1px;
+}
+QComboBox#hotkeyControllerPicker {
+    min-height: 36px; min-width: 200px; padding-left: 10px;
+    background: @inset@; border: 1px solid @control_border@; border-radius: 8px;
+    font-weight: 650;
+}
+QComboBox#hotkeyControllerPicker:hover { border-color: @focus@; }
+QComboBox#hotkeyControllerPicker:disabled { color: @disabled@; }
 QLabel#hotkeyControllerStatus, QLabel#inputTestConnectionStatus {
     color: @muted@; background: @inset@; border: 1px solid @border@;
     border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 750;

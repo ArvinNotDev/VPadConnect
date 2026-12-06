@@ -505,7 +505,7 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
                 return []
 
         page = module.HotkeyPage(_FakeHotkey())
-        assert page.list_widget.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert page.controller_combo.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.summary_list.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.empty_label.wordWrap()
         assert page.empty_label.maximumWidth() >= 300
@@ -515,6 +515,38 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
         assert page.summary_empty.maximumWidth() >= 400
         assert page.summary_empty.sizePolicy().horizontalPolicy().name == "Expanding"
         assert page.summary_empty.minimumHeight() >= 100
+
+        page.refresh_timer.stop()
+        page.deleteLater()
+        _flush_deferred_deletes(qapp)
+
+
+def test_hotkey_library_keeps_empty_state_in_list_area_and_updates_count(qapp):
+    with patch.dict(sys.modules, _native_input_stubs()):
+        module = importlib.import_module("ui.pages.hotkey")
+
+        class _FakeHotkey:
+            mappings = {}
+
+            def list_hotkeys(self):
+                return self.mappings
+
+        manager = _FakeHotkey()
+        page = module.HotkeyPage(manager)
+        assert page.summary_area.currentWidget() is page.summary_empty
+        assert "0 shortcuts" in page.mapping_count_label.text()
+
+        manager.mappings = {
+            "10000000000000": {
+                "function": "volume up",
+                "pressed": ["a"],
+            }
+        }
+        page._refresh_summary(force=True)
+
+        assert page.summary_area.currentWidget() is page.summary_list
+        assert page.summary_list.count() == 1
+        assert "1 shortcuts" in page.mapping_count_label.text()
 
         page.refresh_timer.stop()
         page.deleteLater()

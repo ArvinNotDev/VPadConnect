@@ -1077,7 +1077,7 @@ class EmuListItemWidget(QWidget):
             }
         """)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(18, 8, 10, 8)
         layout.setSpacing(8)
 
         self.device_icon = QLabel()
@@ -1278,7 +1278,7 @@ class RemoteDeviceRow(QWidget):
         self.session_id = str(session.get("session_id") or "")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(18, 8, 10, 8)
         layout.setSpacing(10)
 
         identity = QVBoxLayout()
@@ -1488,7 +1488,7 @@ class ControllerEmulation(QWidget):
                 color: #ffffff;
                 border: 1px solid #70b0ff;
                 border-radius: 12px;
-                padding: 10px 20px;
+                padding: 10px 26px;
                 font-size: 15px;
                 font-weight: 800;
                 text-align: left;
@@ -1520,7 +1520,7 @@ class ControllerEmulation(QWidget):
                 color: #eaffff;
                 border: 1px solid #50aaa8;
                 border-radius: 12px;
-                padding: 10px 20px;
+                padding: 10px 26px;
                 font-size: 15px;
                 font-weight: 800;
                 text-align: left;

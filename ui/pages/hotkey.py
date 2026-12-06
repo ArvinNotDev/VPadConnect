@@ -1,7 +1,7 @@
 import sys
 from typing import Optional, List, Tuple
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QFrame,
+    QStackedWidget,
 )
 
 from core import emulator
@@ -704,7 +705,7 @@ class HotkeyDialog(AnimatedDialog):
 
 
 class HotkeyPage(QWidget):
-    """Controller selection and a live overview of shared hotkey assignments."""
+    """Action focused view of shared controller shortcut assignments."""
 
     def __init__(self, hotkey):
         super().__init__()
@@ -715,151 +716,130 @@ class HotkeyPage(QWidget):
         self._last_summary_snapshot = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(22, 18, 22, 20)
+        layout.setSpacing(14)
 
         heading_row = QHBoxLayout()
         heading_row.setSpacing(12)
-        title = QLabel("Controller hotkeys")
+        heading_text = QVBoxLayout()
+        heading_text.setSpacing(3)
+        title = QLabel("Hotkey Library")
         title.setObjectName("hotkeyPageTitle")
         title.setProperty("uiRole", "pageTitle")
-        heading_row.addWidget(title)
-        heading_row.addStretch(1)
+        heading_text.addWidget(title)
+        subtitle = QLabel(
+            "Choose a controller to edit the shared shortcuts used by your setup."
+        )
+        subtitle.setObjectName("hotkeyPageSubtitle")
+        subtitle.setProperty("uiRole", "muted")
+        subtitle.setWordWrap(True)
+        heading_text.addWidget(subtitle)
+        heading_row.addLayout(heading_text, 1)
 
         self.controller_status = QLabel()
         self.controller_status.setObjectName("hotkeyControllerStatus")
         self.controller_status.setProperty("_i18n_dynamic", True)
         self.controller_status.setProperty("state", "idle")
-        heading_row.addWidget(self.controller_status)
+        heading_row.addWidget(self.controller_status, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(heading_row)
 
-        subtitle = QLabel(
-            "Manage controller shortcuts and review their current button combinations."
-        )
-        subtitle.setObjectName("hotkeyPageSubtitle")
-        subtitle.setProperty("uiRole", "muted")
-        subtitle.setWordWrap(True)
-        layout.addWidget(subtitle)
+        # Put controller choice in a compact toolbar; the mappings themselves
+        # get the full page width because they are shared across controllers.
+        controller_bar = QFrame()
+        controller_bar.setObjectName("hotkeyControllerBar")
+        bar_layout = QHBoxLayout(controller_bar)
+        bar_layout.setContentsMargins(16, 12, 16, 12)
+        bar_layout.setSpacing(12)
 
-        panels = QHBoxLayout()
-        panels.setSpacing(12)
-        layout.addLayout(panels, 1)
-
-        controller_panel = QFrame()
-        controller_panel.setObjectName("hotkeyPanel")
-        controller_panel.setMinimumWidth(280)
-        controller_panel.setMaximumWidth(360)
-        controller_layout = QVBoxLayout(controller_panel)
-        controller_layout.setContentsMargins(14, 14, 14, 14)
-        controller_layout.setSpacing(9)
-
-        controller_heading = QHBoxLayout()
-        controller_title = QLabel("Connected controllers")
-        controller_title.setObjectName("hotkeyPanelTitle")
-        controller_heading.addWidget(controller_title)
-        controller_heading.addStretch(1)
-        controller_layout.addLayout(controller_heading)
-
-        controller_hint = QLabel(
-            "Select an emulated controller to open its shortcut editor."
-        )
-        controller_hint.setObjectName("hotkeyPanelSubtitle")
-        controller_hint.setWordWrap(True)
-        controller_layout.addWidget(controller_hint)
+        controller_copy = QVBoxLayout()
+        controller_copy.setSpacing(2)
+        controller_label = QLabel("EDITING CONTROLLER")
+        controller_label.setObjectName("hotkeyBarEyebrow")
+        controller_copy.addWidget(controller_label)
+        self.selected_controller_label = QLabel("No controller selected")
+        self.selected_controller_label.setObjectName("hotkeySelectedController")
+        controller_copy.addWidget(self.selected_controller_label)
+        bar_layout.addLayout(controller_copy)
 
         self.empty_label = QLabel(
-            "No active emulated controllers. Start controller emulation to configure hotkeys."
+            "Start controller emulation to choose a controller and configure hotkeys."
         )
         self.empty_label.setObjectName("hotkeyEmptyState")
         self.empty_label.setProperty("_i18n_dynamic", True)
         self.empty_label.setWordWrap(True)
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setMaximumWidth(320)
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.empty_label.setMaximumWidth(480)
         self.empty_label.setMinimumHeight(104)
         self.empty_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
-        controller_layout.addWidget(self.empty_label)
+        bar_layout.addWidget(self.empty_label, 1)
 
-        self.list_widget = QListWidget()
-        self.list_widget.setObjectName("hotkeyControllerList")
-        self.list_widget.setAlternatingRowColors(False)
-        self.list_widget.setIconSize(QSize(22, 22))
-        self.list_widget.setSpacing(6)
-        self.list_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        controller_layout.addWidget(self.list_widget, 1)
-        panels.addWidget(controller_panel, 0)
+        self.controller_combo = QComboBox()
+        self.controller_combo.setObjectName("hotkeyControllerPicker")
+        self.controller_combo.setMinimumWidth(200)
+        self.controller_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        bar_layout.addWidget(self.controller_combo)
 
-        overview_panel = QFrame()
-        overview_panel.setObjectName("hotkeyPanel")
-        overview_layout = QVBoxLayout(overview_panel)
-        overview_layout.setContentsMargins(15, 14, 15, 14)
-        overview_layout.setSpacing(10)
-
-        overview_heading = QHBoxLayout()
-        overview_title = QLabel("Shortcut overview")
-        overview_title.setObjectName("hotkeyPanelTitle")
-        overview_heading.addWidget(overview_title)
-        overview_heading.addStretch(1)
-
-        self.mapping_count_label = QLabel()
-        self.mapping_count_label.setObjectName("hotkeyMappingCount")
-        overview_heading.addWidget(self.mapping_count_label)
-        overview_layout.addLayout(overview_heading)
-
-        self.selected_controller_label = QLabel("Select a controller")
-        self.selected_controller_label.setObjectName("hotkeySelectedController")
-        overview_layout.addWidget(self.selected_controller_label)
-
-        shared_hint = QLabel(
-            "Assignments are shared across all connected emulated controllers."
-        )
-        shared_hint.setObjectName("hotkeyPanelSubtitle")
-        shared_hint.setWordWrap(True)
-        overview_layout.addWidget(shared_hint)
-
-        summary_empty_container = QWidget()
-        summary_empty_layout = QHBoxLayout(summary_empty_container)
-        summary_empty_layout.setContentsMargins(0, 0, 0, 0)
-        summary_empty_layout.addStretch(1)
-
-        self.summary_empty = QLabel("No shortcuts assigned yet.")
-        self.summary_empty.setObjectName("hotkeyEmptyState")
-        self.summary_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.summary_empty.setWordWrap(True)
-        self.summary_empty.setMaximumWidth(420)
-        self.summary_empty.setMinimumHeight(104)
-        self.summary_empty.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
-        )
-        summary_empty_layout.addWidget(self.summary_empty, 4)
-        summary_empty_layout.addStretch(1)
-        overview_layout.addWidget(summary_empty_container)
-
-        self.summary_list = QListWidget()
-        self.summary_list.setObjectName("hotkeySummaryList")
-        self.summary_list.setSpacing(6)
-        self.summary_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        self.summary_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        overview_layout.addWidget(self.summary_list, 1)
-
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        self.configure_button = QPushButton("Configure selected controller")
+        self.configure_button = QPushButton("Edit shortcuts")
         self.configure_button.setObjectName("hotkeyConfigureButton")
         self.configure_button.setProperty("uiRole", "primary")
         self.configure_button.setMinimumHeight(40)
         self.configure_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.configure_button.setEnabled(False)
         self.configure_button.setIcon(icon("sliders", "#ffffff"))
-        footer.addWidget(self.configure_button)
-        overview_layout.addLayout(footer)
-        panels.addWidget(overview_panel, 1)
+        bar_layout.addWidget(self.configure_button)
+        layout.addWidget(controller_bar)
 
-        self.list_widget.currentItemChanged.connect(
-            lambda _current, _previous: self._update_page_state()
+        overview_panel = QFrame()
+        overview_panel.setObjectName("hotkeyPanel")
+        overview_layout = QVBoxLayout(overview_panel)
+        overview_layout.setContentsMargins(18, 16, 18, 16)
+        overview_layout.setSpacing(10)
+
+        overview_heading = QHBoxLayout()
+        overview_title = QLabel("Assigned shortcuts")
+        overview_title.setObjectName("hotkeyPanelTitle")
+        overview_heading.addWidget(overview_title)
+        overview_heading.addStretch(1)
+        self.mapping_count_label = QLabel()
+        self.mapping_count_label.setObjectName("hotkeyMappingCount")
+        overview_heading.addWidget(self.mapping_count_label)
+        overview_layout.addLayout(overview_heading)
+
+        shared_hint = QLabel(
+            "Each shortcut is triggered by its controller combination. Assignments are shared across connected controllers."
         )
-        self.list_widget.itemDoubleClicked.connect(self.open_hotkey_dialog)
+        shared_hint.setObjectName("hotkeyPanelSubtitle")
+        shared_hint.setWordWrap(True)
+        overview_layout.addWidget(shared_hint)
+
+        self.summary_empty = QLabel(
+            "No shortcuts assigned yet. Select Edit shortcuts to add one."
+        )
+        self.summary_empty.setObjectName("hotkeyEmptyState")
+        self.summary_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.summary_empty.setWordWrap(True)
+        self.summary_empty.setMinimumHeight(110)
+        self.summary_empty.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        self.summary_list = QListWidget()
+        self.summary_list.setObjectName("hotkeySummaryList")
+        self.summary_list.setSpacing(7)
+        self.summary_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.summary_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.summary_area = QStackedWidget()
+        self.summary_area.setObjectName("hotkeySummaryArea")
+        self.summary_area.addWidget(self.summary_empty)
+        self.summary_area.addWidget(self.summary_list)
+        self.summary_area.setCurrentWidget(self.summary_empty)
+        overview_layout.addWidget(self.summary_area, 1)
+        layout.addWidget(overview_panel, 1)
+
+        self.controller_combo.currentIndexChanged.connect(
+            lambda _index: self._update_page_state()
+        )
         self.configure_button.clicked.connect(self._configure_selected_controller)
 
         self.refresh_timer = QTimer(self)
@@ -880,7 +860,7 @@ class HotkeyPage(QWidget):
         self.refresh_list()
 
     def _update_page_state(self) -> None:
-        count = self.list_widget.count()
+        count = self.controller_combo.count()
         if count == 0:
             status = tr("No active controllers", self._language)
             self.empty_label.setText(
@@ -890,7 +870,7 @@ class HotkeyPage(QWidget):
                 )
             )
             self.empty_label.setVisible(True)
-            self.list_widget.setVisible(False)
+            self.controller_combo.setVisible(False)
             self.controller_status.setProperty("state", "idle")
         else:
             status_key = (
@@ -900,16 +880,15 @@ class HotkeyPage(QWidget):
             )
             status = tr(status_key, self._language).format(count=count)
             self.empty_label.setVisible(False)
-            self.list_widget.setVisible(True)
+            self.controller_combo.setVisible(True)
             self.controller_status.setProperty("state", "active")
 
         self.controller_status.setText(status)
         self.controller_status.style().unpolish(self.controller_status)
         self.controller_status.style().polish(self.controller_status)
 
-        item = self.list_widget.currentItem()
-        path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        active_name = item.text() if item is not None else tr("Select a controller", self._language)
+        path = self.controller_combo.currentData()
+        active_name = self.controller_combo.currentText() or tr("Select a controller", self._language)
         self.selected_controller_label.setText(active_name)
         self.configure_button.setEnabled(
             path in self.x360_instances if path is not None else False
@@ -918,6 +897,8 @@ class HotkeyPage(QWidget):
 
     def _refresh_summary(self, force: bool = False) -> None:
         try:
+            if force and hasattr(self.hotkey, "update_hotkeys"):
+                self.hotkey.update_hotkeys(force=True)
             records = _hotkey_records(self.hotkey)
             snapshot = tuple(
                 (pattern, action, tuple(buttons))
@@ -937,8 +918,7 @@ class HotkeyPage(QWidget):
         if failed:
             self.mapping_count_label.setText(tr("Unavailable", self._language))
             self.summary_empty.setText(tr("Could not load shortcuts", self._language))
-            self.summary_empty.setVisible(True)
-            self.summary_list.setVisible(False)
+            self.summary_area.setCurrentWidget(self.summary_empty)
             return
 
         self.mapping_count_label.setText(
@@ -946,12 +926,9 @@ class HotkeyPage(QWidget):
         )
         if not records:
             self.summary_empty.setText(tr("No shortcuts assigned yet.", self._language))
-            self.summary_empty.setVisible(True)
-            self.summary_list.setVisible(False)
+            self.summary_area.setCurrentWidget(self.summary_empty)
             return
 
-        self.summary_empty.setVisible(False)
-        self.summary_list.setVisible(True)
         for pattern, action, buttons in records:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, pattern)
@@ -959,6 +936,12 @@ class HotkeyPage(QWidget):
             item.setSizeHint(row.sizeHint())
             self.summary_list.addItem(item)
             self.summary_list.setItemWidget(item, row)
+        self.mapping_count_label.setText(
+            tr("{count} shortcuts", self._language).format(
+                count=self.summary_list.count()
+            )
+        )
+        self.summary_area.setCurrentWidget(self.summary_list)
 
     def refresh_list(self) -> None:
         """Reconcile active controller rows while preserving the current selection."""
@@ -977,71 +960,37 @@ class HotkeyPage(QWidget):
             if path not in active_paths_set:
                 del self.x360_instances[path]
 
-        selected = self.list_widget.currentItem()
-        selected_path = (
-            selected.data(Qt.ItemDataRole.UserRole) if selected is not None else None
-        )
-
-        self.list_widget.blockSignals(True)
+        selected_path = self.controller_combo.currentData()
+        self.controller_combo.blockSignals(True)
         try:
-            items_by_path = {}
-            for row in range(self.list_widget.count() - 1, -1, -1):
-                item = self.list_widget.item(row)
-                path = item.data(Qt.ItemDataRole.UserRole)
-                if path not in active_paths_set:
-                    self.list_widget.takeItem(row)
-                else:
-                    items_by_path[path] = item
-
-            palette = desktop_palette()
-            for index, (path, name) in enumerate(active_pairs):
-                item = items_by_path.get(path)
-                if item is None:
-                    item = QListWidgetItem()
-                    self.list_widget.insertItem(index, item)
-                else:
-                    current_row = self.list_widget.row(item)
-                    if current_row != index:
-                        self.list_widget.takeItem(current_row)
-                        self.list_widget.insertItem(index, item)
-
-                item.setText(name)
-                item.setIcon(icon("gamepad", palette.accent_text))
-                item.setSizeHint(QSize(0, 54))
-                item.setToolTip(tr("Emulated Xbox controller", self._language))
-                item.setData(Qt.ItemDataRole.UserRole, path)
-                item.setData(Qt.ItemDataRole.UserRole + 1000, name)
+            self.controller_combo.clear()
+            for path, name in active_pairs:
+                self.controller_combo.addItem(icon("gamepad", desktop_palette().accent_text), name, path)
+            selected_index = self.controller_combo.findData(selected_path)
+            self.controller_combo.setCurrentIndex(
+                selected_index if selected_index >= 0 else (0 if active_pairs else -1)
+            )
         finally:
-            self.list_widget.blockSignals(False)
-
-        restored = False
-        if selected_path is not None:
-            for row in range(self.list_widget.count()):
-                item = self.list_widget.item(row)
-                if item.data(Qt.ItemDataRole.UserRole) == selected_path:
-                    self.list_widget.setCurrentItem(item)
-                    restored = True
-                    break
-        if not restored and self.list_widget.count():
-            self.list_widget.setCurrentRow(0)
-        elif not self.list_widget.count():
-            self.list_widget.setCurrentRow(-1)
+            self.controller_combo.blockSignals(False)
 
         self._update_page_state()
 
     def _configure_selected_controller(self) -> None:
-        item = self.list_widget.currentItem()
-        if item is not None:
-            self.open_hotkey_dialog(item)
+        device_path = self.controller_combo.currentData()
+        if device_path in self.x360_instances:
+            self.open_hotkey_dialog(device_path, self.controller_combo.currentText())
 
-    def open_hotkey_dialog(self, item: QListWidgetItem) -> None:
+    def open_hotkey_dialog(self, device_path, name: str | None = None) -> None:
         """Open the shortcut editor for the selected emulated controller."""
-        device_path = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(device_path, QListWidgetItem):
+            item = device_path
+            device_path = item.data(Qt.ItemDataRole.UserRole)
+            name = name or item.text()
         if device_path not in self.x360_instances:
             return
 
         instance = self.x360_instances[device_path]
-        dialog = HotkeyDialog(instance, item.text(), self.hotkey)
+        dialog = HotkeyDialog(instance, name or self.controller_combo.currentText(), self.hotkey)
         dialog.exec()
         self._last_summary_snapshot = None
         self._refresh_summary(force=True)
