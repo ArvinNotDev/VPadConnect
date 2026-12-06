@@ -887,7 +887,7 @@ class WebRemoteServer:
                 try:
                     mapper = Phone_mapper(
                         session_uuid, "x360", self.controllers_page,
-                        self.hotkey_page, self.settings,
+                        self.hotkey_page, self.settings, display_name=name,
                     )
                 except Exception:
                     self.app.logger.exception(
@@ -896,12 +896,12 @@ class WebRemoteServer:
                     gamepad_available = False
                     mapper = Phone_mapper(
                         session_uuid, "none", self.controllers_page,
-                        self.hotkey_page, self.settings,
+                        self.hotkey_page, self.settings, display_name=name,
                     )
             else:
                 mapper = Phone_mapper(
                     session_uuid, "none", self.controllers_page,
-                    self.hotkey_page, self.settings,
+                    self.hotkey_page, self.settings, display_name=name,
                 )
         except Exception:
             with self._lock:
@@ -1109,7 +1109,7 @@ class WebRemoteServer:
                     try:
                         mapper = Phone_mapper(
                             session_uuid, "x360", self.controllers_page,
-                            self.hotkey_page, self.settings,
+                            self.hotkey_page, self.settings, display_name=name,
                         )
                     except Exception:
                         app.logger.exception(
@@ -1119,12 +1119,12 @@ class WebRemoteServer:
                         gamepad_available = False
                         mapper = Phone_mapper(
                             session_uuid, "none", self.controllers_page,
-                            self.hotkey_page, self.settings,
+                            self.hotkey_page, self.settings, display_name=name,
                         )
                 else:
                     mapper = Phone_mapper(
                         session_uuid, "none", self.controllers_page,
-                        self.hotkey_page, self.settings,
+                        self.hotkey_page, self.settings, display_name=name,
                     )
             except Exception:
                 with self._lock:

@@ -15,8 +15,12 @@ def _install_mock_mappers(monkeypatch):
     instances = []
 
     class MockMapper:
-        def __init__(self, uuid, emulate_to, _controllers_page, _hotkey_page, _settings):
+        def __init__(
+            self, uuid, emulate_to, _controllers_page, _hotkey_page, _settings,
+            display_name=None,
+        ):
             self.uuid = uuid
+            self.display_name = display_name
             self.emulate_to = emulate_to
             self.emulator = (
                 None if emulate_to == "none" else SimpleNamespace(device_path=uuid)
@@ -123,6 +127,7 @@ def test_combined_mode_applies_gamepad_and_mouse_without_disabling_either(monkey
     assert _send_browser_state(server, token, combined).status_code == 200
 
     mapper = mappers[0]
+    assert mapper.display_name == "PS Vita"
     assert mapper.calls == ["hid", "mouse"]
     assert mapper.hid_inputs[-1]["buttons"]["A"] == 1
     assert mapper.hid_inputs[-1]["analog"]["L2"] == 180

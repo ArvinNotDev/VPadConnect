@@ -204,6 +204,9 @@ class MainWindow(QMainWindow):
         self.donate_button.setIconSize(ICON_SIZE)
         self.donate_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.donate_button.setMinimumHeight(38)
+        self.donate_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.donate_button.setAutoDefault(False)
+        self.donate_button.setDefault(False)
         self.donate_button.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://reymit.ir/arvinnotdev"))
         )
@@ -217,6 +220,9 @@ class MainWindow(QMainWindow):
         self._avatar_container.setCursor(Qt.CursorShape.PointingHandCursor)
         self._avatar_container.setFixedWidth(240)
         self._avatar_container.setFixedHeight(46)
+        self._avatar_container.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._avatar_container.setAutoDefault(False)
+        self._avatar_container.setDefault(False)
         avatar_layout = QHBoxLayout(self._avatar_container)
         avatar_layout.setContentsMargins(12, 6, 12, 6)
         avatar_layout.setSpacing(10)
@@ -1478,6 +1484,9 @@ class _CaptionButton(QPushButton):
         self.setObjectName(f"window_{glyph}")
         self.setProperty("captionButton", True)
         self.setFixedSize(44, 42)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoDefault(False)
+        self.setDefault(False)
 
     def set_native_hover(self, hovered: bool) -> None:
         hovered = bool(hovered)

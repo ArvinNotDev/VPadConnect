@@ -43,7 +43,7 @@ SceUID net_mem=-1;
 bool net_initialized=false, running=true;
 bool enter_play_when_connected=false;
 bool play_exit_touch_active=false;
-constexpr int SETTINGS_COUNT=29;
+constexpr int SETTINGS_COUNT=30;
 bool pair_editing=false;
 int char_pos=0;
 std::string pairing_hint="Choose a field with the D-pad and press X to edit.";
@@ -204,17 +204,18 @@ void draw_settings() {
   if(row==0)text(48,y+25,WHITE,0.72f,"Stick deadzone: %u",settings.deadzone);
   else if(row==1)text(48,y+25,WHITE,0.72f,"Stick sensitivity: %.1fx",settings.stick_sensitivity);
   else if(row==2)text(48,y+25,WHITE,0.72f,"Touch sensitivity: %.1fx",settings.touch_sensitivity);
-  else if(row>=3&&row<=6){const char* a[]={"Invert left X","Invert left Y","Invert right X","Invert right Y"};bool v[]={settings.invert_lx,settings.invert_ly,settings.invert_rx,settings.invert_ry};text(48,y+25,WHITE,0.72f,"%s: %s",a[row-3],v[row-3]?"Yes":"No");}
-  else if(row==7)text(48,y+25,WHITE,0.72f,"Rear left zone: %s",rear_names[std::min<int>(5,settings.rear_left_action)]);
-  else if(row==8)text(48,y+25,WHITE,0.72f,"Rear right zone: %s",rear_names[std::min<int>(5,settings.rear_right_action)]);
-  else if(row==9)text(48,y+25,WHITE,0.72f,"Rear touch split: %u%%",settings.rear_split);
-  else if(row==10)text(48,y+25,WHITE,0.72f,"L2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.l2_mode)]);
-  else if(row==11)text(48,y+25,WHITE,0.72f,"R2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.r2_mode)]);
-  else if(row>=12&&row<24){int i=row-12;text(48,y+25,WHITE,0.69f,"%s maps to %s",physical_names[i],mapping_names[settings.button_map[i]]);}
-  else if(row==24)text(48,y+25,WHITE,0.72f,"Automatic reconnect: %s",profile.auto_reconnect?"On":"Off");
-  else if(row==25)text(48,y+25,WHITE,0.72f,"Rear touch mouse: %s",settings.rear_mouse_mode?"On":"Off");
-  else if(row==26)text(48,y+25,WHITE,0.72f,"Tap to click: %s",settings.tap_to_click?"On":"Off");
-  else if(row==27)text(48,y+25,RED,0.72f,"Disconnect from PC and release all controls");
+  else if(row==3)text(48,y+25,WHITE,0.72f,"Scroll speed: %.1fx",settings.scroll_sensitivity);
+  else if(row>=4&&row<=7){const char* a[]={"Invert left X","Invert left Y","Invert right X","Invert right Y"};bool v[]={settings.invert_lx,settings.invert_ly,settings.invert_rx,settings.invert_ry};text(48,y+25,WHITE,0.72f,"%s: %s",a[row-4],v[row-4]?"Yes":"No");}
+  else if(row==8)text(48,y+25,WHITE,0.72f,"Rear left zone: %s",rear_names[std::min<int>(5,settings.rear_left_action)]);
+  else if(row==9)text(48,y+25,WHITE,0.72f,"Rear right zone: %s",rear_names[std::min<int>(5,settings.rear_right_action)]);
+  else if(row==10)text(48,y+25,WHITE,0.72f,"Rear touch split: %u%%",settings.rear_split);
+  else if(row==11)text(48,y+25,WHITE,0.72f,"L2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.l2_mode)]);
+  else if(row==12)text(48,y+25,WHITE,0.72f,"R2 trigger mode: %s",trigger_mode_names[std::min<int>(1,settings.r2_mode)]);
+  else if(row>=13&&row<25){int i=row-13;text(48,y+25,WHITE,0.69f,"%s maps to %s",physical_names[i],mapping_names[settings.button_map[i]]);}
+  else if(row==25)text(48,y+25,WHITE,0.72f,"Automatic reconnect: %s",profile.auto_reconnect?"On":"Off");
+  else if(row==26)text(48,y+25,WHITE,0.72f,"Rear touch mouse: %s",settings.rear_mouse_mode?"On":"Off");
+  else if(row==27)text(48,y+25,WHITE,0.72f,"Tap to click: %s",settings.tap_to_click?"On":"Off");
+  else if(row==28)text(48,y+25,RED,0.72f,"Disconnect from PC and release all controls");
   else text(48,y+25,GOLD,0.72f,"Reset controller and touch settings");
  }
  text(42,505,MUTED,0.62f,"D-pad: choose/change     X: toggle     L/R: adjust     Square: default map");
@@ -278,19 +279,20 @@ void adjust_setting(uint32_t pad) {
  if(setting_index==0&&dir){settings.deadzone=static_cast<uint8_t>(std::clamp<int>(settings.deadzone+dir,0,63));changed=true;}
  else if(setting_index==1&&dir){settings.stick_sensitivity=std::clamp(settings.stick_sensitivity+dir*0.1f,0.25f,2.0f);changed=true;}
  else if(setting_index==2&&dir){settings.touch_sensitivity=std::clamp(settings.touch_sensitivity+dir*0.1f,0.25f,3.0f);changed=true;}
- else if(setting_index>=3&&setting_index<=6&&pressed(pad,SCE_CTRL_CROSS)){bool* v[]={&settings.invert_lx,&settings.invert_ly,&settings.invert_rx,&settings.invert_ry};*v[setting_index-3]=!*v[setting_index-3];changed=true;}
- else if(setting_index==7&&dir){settings.rear_left_action=static_cast<uint8_t>((settings.rear_left_action+6+dir)%6);changed=true;}
- else if(setting_index==8&&dir){settings.rear_right_action=static_cast<uint8_t>((settings.rear_right_action+6+dir)%6);changed=true;}
- else if(setting_index==9&&dir){settings.rear_split=static_cast<uint8_t>(std::clamp<int>(settings.rear_split+dir*2,30,70));changed=true;}
- else if(setting_index==10&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.l2_mode=static_cast<uint8_t>(1-settings.l2_mode);changed=true;}
- else if(setting_index==11&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.r2_mode=static_cast<uint8_t>(1-settings.r2_mode);changed=true;}
- else if(setting_index>=12&&setting_index<24&&dir){int i=setting_index-12;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
- else if(setting_index==24&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
- else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
- else if(setting_index==26&&pressed(pad,SCE_CTRL_CROSS)){settings.tap_to_click=!settings.tap_to_click;changed=true;}
- else if(setting_index==27&&pressed(pad,SCE_CTRL_CROSS)){net->disconnect();profile.token.clear();profile.fingerprint.clear();changed=true;}
- else if(setting_index==28&&pressed(pad,SCE_CTRL_CROSS)){settings=Settings{};changed=true;}
- if(pressed(pad,SCE_CTRL_SQUARE)&&setting_index>=12&&setting_index<24){int i=setting_index-12;const uint8_t defaults[]={0,1,2,3,4,5,6,7,11,12,13,14};settings.button_map[i]=defaults[i];changed=true;}
+ else if(setting_index==3&&dir){settings.scroll_sensitivity=std::clamp(settings.scroll_sensitivity+dir*0.5f,1.0f,10.0f);changed=true;}
+ else if(setting_index>=4&&setting_index<=7&&pressed(pad,SCE_CTRL_CROSS)){bool* v[]={&settings.invert_lx,&settings.invert_ly,&settings.invert_rx,&settings.invert_ry};*v[setting_index-4]=!*v[setting_index-4];changed=true;}
+ else if(setting_index==8&&dir){settings.rear_left_action=static_cast<uint8_t>((settings.rear_left_action+6+dir)%6);changed=true;}
+ else if(setting_index==9&&dir){settings.rear_right_action=static_cast<uint8_t>((settings.rear_right_action+6+dir)%6);changed=true;}
+ else if(setting_index==10&&dir){settings.rear_split=static_cast<uint8_t>(std::clamp<int>(settings.rear_split+dir*2,30,70));changed=true;}
+ else if(setting_index==11&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.l2_mode=static_cast<uint8_t>(1-settings.l2_mode);changed=true;}
+ else if(setting_index==12&&(dir||pressed(pad,SCE_CTRL_CROSS))){settings.r2_mode=static_cast<uint8_t>(1-settings.r2_mode);changed=true;}
+ else if(setting_index>=13&&setting_index<25&&dir){int i=setting_index-13;settings.button_map[i]=static_cast<uint8_t>((settings.button_map[i]+15+dir)%15);changed=true;}
+ else if(setting_index==25&&pressed(pad,SCE_CTRL_CROSS)){profile.auto_reconnect=!profile.auto_reconnect;net->set_auto_reconnect(profile.auto_reconnect);changed=true;}
+ else if(setting_index==26&&pressed(pad,SCE_CTRL_CROSS)){settings.rear_mouse_mode=!settings.rear_mouse_mode;back_tracker.reset();changed=true;}
+ else if(setting_index==27&&pressed(pad,SCE_CTRL_CROSS)){settings.tap_to_click=!settings.tap_to_click;changed=true;}
+ else if(setting_index==28&&pressed(pad,SCE_CTRL_CROSS)){net->disconnect();profile.token.clear();profile.fingerprint.clear();changed=true;}
+ else if(setting_index==29&&pressed(pad,SCE_CTRL_CROSS)){settings=Settings{};changed=true;}
+ if(pressed(pad,SCE_CTRL_SQUARE)&&setting_index>=13&&setting_index<25){int i=setting_index-13;const uint8_t defaults[]={0,1,2,3,4,5,6,7,11,12,13,14};settings.button_map[i]=defaults[i];changed=true;}
  if(changed){profile.settings=settings;save_profile(profile);}
 }
 void open_home_item() {
@@ -416,7 +418,7 @@ void process_touchpad(const SceTouchData& td,const SceCtrlData& pad,vpad::RawInp
  }
  if(control_touch)front_tracker.reset();
  else {
-  TouchUpdate touch=front_tracker.update(surface.data(),surface_count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true);
+  TouchUpdate touch=front_tracker.update(surface.data(),surface_count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true,settings.scroll_sensitivity);
   raw.mouse_dx=touch.dx;raw.mouse_dy=touch.dy;raw.scroll=touch.scroll;
   if(settings.tap_to_click)raw.mouse_left=raw.mouse_left||touch.click;
   raw.mouse_right=raw.mouse_right||touch.right_click;
@@ -438,7 +440,7 @@ void process_play_touch(const SceTouchData& td,RawInput& raw) {
   if(x>=860&&y>=68&&y<=128)continue;
   points[count++]={p.id,p.x,p.y};
  }
- const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true);
+ const TouchUpdate touch=front_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),true,settings.scroll_sensitivity);
  raw.mouse_dx=std::clamp(raw.mouse_dx+touch.dx,-2048,2048);
  raw.mouse_dy=std::clamp(raw.mouse_dy+touch.dy,-2048,2048);
  raw.scroll=std::clamp(raw.scroll+touch.scroll,-20,20);
@@ -468,7 +470,7 @@ void poll_input(SceCtrlData& pad,SceTouchData& front,SceTouchData& back,RawInput
   std::array<TouchPoint,SCE_TOUCH_MAX_REPORT> points{};
   const size_t count=std::min<unsigned>(back.reportNum,SCE_TOUCH_MAX_REPORT);
   for(size_t i=0;i<count;i++)points[i]={back.report[i].id,back.report[i].x,back.report[i].y};
-  const TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),false);
+  const TouchUpdate motion=back_tracker.update(points.data(),count,settings.touch_sensitivity*0.5f,monotonic_milliseconds(),false,settings.scroll_sensitivity);
   raw.mouse_dx=std::clamp(raw.mouse_dx+motion.dx,-2048,2048);
   raw.mouse_dy=std::clamp(raw.mouse_dy+motion.dy,-2048,2048);
   raw.scroll=std::clamp(raw.scroll+motion.scroll,-20,20);

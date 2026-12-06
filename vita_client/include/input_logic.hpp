@@ -14,7 +14,7 @@ struct Settings {
  uint8_t deadzone=8,rear_left_action=0,rear_right_action=1,rear_split=50;
  // 0 = analog (rear touch Y position), 1 = shooting (binary 0/255).
  uint8_t l2_mode=1,r2_mode=1;
- float stick_sensitivity=1.0f,touch_sensitivity=1.0f;
+ float stick_sensitivity=1.0f,touch_sensitivity=1.0f,scroll_sensitivity=5.0f;
  bool invert_lx=false,invert_ly=false,invert_rx=false,invert_ry=false;
  bool rear_mouse_mode=false,tap_to_click=true;
  std::array<uint8_t,12> button_map{0,1,2,3,4,5,6,7,11,12,13,14};
@@ -36,7 +36,8 @@ struct TouchUpdate {
 class TouchTracker {
 public:
  TouchUpdate update(const TouchPoint* points,size_t count,float sensitivity=1.0f,
-                    std::uint64_t now_ms=0,bool recognize_clicks=true);
+                    std::uint64_t now_ms=0,bool recognize_clicks=true,
+                    float scroll_sensitivity=1.0f);
  void reset();
 private:
  struct Track { int id=-1,x=0,y=0,start_x=0,start_y=0; std::uint64_t started_ms=0; bool moved=false; };

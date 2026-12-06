@@ -989,6 +989,7 @@ class ServerPage(QWidget):
                             mapper = Phone_mapper(
                                 uuid, "x360", self.controllers_page,
                                 self.hotkey_page, self.settings,
+                                display_name=client_name_identity,
                             )
                             self.signals.remote_mapper_added.emit(mapper.emulator)
                         else:
@@ -1021,6 +1022,7 @@ class ServerPage(QWidget):
                                     mapper = Phone_mapper(
                                         uuid, "x360", self.controllers_page,
                                         self.hotkey_page, self.settings,
+                                        display_name=client_name_identity,
                                     )
                                     self.signals.remote_mapper_added.emit(mapper.emulator)
                                 else:

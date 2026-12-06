@@ -41,6 +41,16 @@ int main() {
  tracker.update(pair_start,2,1.0f,0);TouchPoint pair_move[2]={{4,100,160},{9,400,460}};
  t=tracker.update(pair_move,2,1.0f,20);assert(t.scroll<0);
 
+ // Configured scroll sensitivity increases wheel output proportionally.
+ TouchTracker normal_scroll, faster_scroll;
+ TouchPoint scroll_start[2]={{4,100,100},{9,400,300}};
+ TouchPoint scroll_move[2]={{4,100,140},{9,400,340}};
+ normal_scroll.update(scroll_start,2,1.0f,0,true,1.0f);
+ faster_scroll.update(scroll_start,2,1.0f,0,true,6.0f);
+ auto normal_wheel=normal_scroll.update(scroll_move,2,1.0f,20,true,1.0f);
+ auto faster_wheel=faster_scroll.update(scroll_move,2,1.0f,20,true,6.0f);
+ assert(normal_wheel.scroll==-1&&faster_wheel.scroll==-6);
+
  // Double-tap-and-hold produces a held left button and pointer movement.
  tracker.reset();one={1,300,300};tracker.update(&one,1,1.0f,0);tracker.update(nullptr,0,1.0f,40);
  one={2,302,300};tracker.update(&one,1,1.0f,100);t=tracker.update(&one,1,1.0f,251);assert(t.click);

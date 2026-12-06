@@ -40,7 +40,7 @@ def test_vita_displays_semver_and_uses_supported_package_app_version():
     assert 'VPadConnect Vita v0.3.0 - native controller and touchpad' in livearea
 
 
-def test_candidate_changelog_is_explicitly_unreleased():
+def test_release_changelog_is_published():
     changelog = _read("CHANGELOG.md")
-    assert "## [0.3.0] — Candidate build (unreleased)" in changelog
-    assert "not a published release" in " ".join(changelog.split())
+    assert "## [0.3.0] — 2026-12-06" in changelog
+    assert "Candidate build (unreleased)" not in changelog

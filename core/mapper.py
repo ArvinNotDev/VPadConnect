@@ -946,8 +946,10 @@ class Phone_mapper:
         hotkey_page,
         settings,
         debug: bool = False,
+        display_name: str | None = None,
     ):
         self.uuid = uuid
+        self.controller_name = str(display_name or uuid)
         self.settings = settings
         self.debug = debug
         self._connected = True
@@ -960,7 +962,9 @@ class Phone_mapper:
         self._mouse_buttons = {"left": False, "right": False, "middle": False}
 
         if emulate_to == "x360":
-            self.emulator = EmulateX360(self.uuid, self.uuid, hotkey_page.hotkey)
+            self.emulator = EmulateX360(
+                self.uuid, self.controller_name, hotkey_page.hotkey
+            )
         elif emulate_to == "keyboard":
             self.emulator = EmulateKeyboard()
         elif emulate_to == "none":

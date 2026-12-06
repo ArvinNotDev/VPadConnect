@@ -118,7 +118,7 @@ QPushButton#header_donate_button:hover {
     color: @accent_text@; background: @hover@; border-color: @accent_text@;
 }
 QPushButton#header_donate_button:pressed { background: @pressed@; }
-QPushButton#header_donate_button:focus { border-color: @focus@; }
+QPushButton#header_donate_button:focus { border-color: @border@; }
 QPushButton[captionButton="true"] {
     min-height: 0; padding: 0; border: none;
     border-radius: 0; background: transparent;
@@ -139,7 +139,7 @@ QPushButton#profile_chip {
 QPushButton#profile_chip:hover {
     background: @hover@; border-color: @focus@;
 }
-QPushButton#profile_chip:focus { border-color: @focus@; }
+QPushButton#profile_chip:focus { border-color: @border@; }
 QPushButton#profile_chip:pressed, QPushButton#profile_chip:open {
     background: @pressed@; border-color: @focus@;
 }

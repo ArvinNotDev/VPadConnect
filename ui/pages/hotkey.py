@@ -789,6 +789,10 @@ class HotkeyPage(QWidget):
         self.controller_combo.setObjectName("hotkeyControllerPicker")
         self.controller_combo.setMinimumWidth(200)
         self.controller_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # The popup is a separate item view and can still acquire focus even
+        # when the combo itself cannot. Keep device rows from showing the
+        # generic focused-item border while preserving mouse selection.
+        self.controller_combo.view().setFocusPolicy(Qt.FocusPolicy.NoFocus)
         bar_layout.addWidget(self.controller_combo)
 
         self.configure_button = QPushButton("Edit shortcuts")

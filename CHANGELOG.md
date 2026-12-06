@@ -3,11 +3,12 @@
 All notable user-facing changes to VPadConnect are documented
 here. Version numbers follow semantic-versioning conventions where practical.
 
-## [0.3.0] — Candidate build (unreleased)
+## [0.3.0] — 2026-12-06
 
-This version is prepared for local cross-platform testing. It is not a published
-release and must not be tagged or uploaded until the Android, PS Vita, and
-Windows Setup candidate builds have passed manual acceptance.
+The first 0.3.0 release brings the native PS Vita edition into the cross-platform
+VPadConnect lineup, alongside updated Windows and Android companions. See the
+[release notes](.github/release-notes/0.3.0.md) for platform downloads,
+installation requirements, and validation details.
 
 ### Version metadata
 

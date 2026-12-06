@@ -62,7 +62,7 @@ void TouchTracker::schedule_double_click(std::uint64_t now_ms) {
  schedule_click(false,now_ms,kDoubleClickGapMs);
 }
 TouchUpdate TouchTracker::update(const TouchPoint* points,size_t count,float sensitivity,
-                                 std::uint64_t now_ms,bool recognize_clicks) {
+                                 std::uint64_t now_ms,bool recognize_clicks,float scroll_sensitivity) {
  TouchUpdate result{};
  if(!points)count=0;
  count=std::min<size_t>(count,tracks_.size());
@@ -139,7 +139,8 @@ TouchUpdate TouchTracker::update(const TouchPoint* points,size_t count,float sen
   for(size_t i=0;i<gesture_point_count_;i++)if(gesture_points_[i].moved)two_finger_tap_candidate_=false;
 
  if(count>=2 && previous_count>=2) {
-  scroll_remainder_-=static_cast<float>(total_dy)/static_cast<float>(count);
+  scroll_remainder_-=static_cast<float>(total_dy)/static_cast<float>(count)*
+      std::clamp(scroll_sensitivity,1.0f,10.0f);
   result.scroll=static_cast<int>(scroll_remainder_/40.0f);
   scroll_remainder_-=static_cast<float>(result.scroll)*40.0f;
  } else if(count==1 && previous_count==1) {

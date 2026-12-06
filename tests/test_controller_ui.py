@@ -506,6 +506,7 @@ def test_hotkey_empty_states_are_larger_and_lists_do_not_take_focus(qapp):
 
         page = module.HotkeyPage(_FakeHotkey())
         assert page.controller_combo.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert page.controller_combo.view().focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.summary_list.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert page.empty_label.wordWrap()
         assert page.empty_label.maximumWidth() >= 300
