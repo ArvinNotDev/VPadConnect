@@ -34,9 +34,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _isForeground = true;
   bool _touchpadFocusMode = false;
   bool _gamepadImmersiveMode = false;
-  int _backgroundTimeoutMinutes = 5;
   bool _foregroundServiceStarted = false;
-  Timer? _backgroundTimeoutTimer;
+  bool _notificationAccessEnabled = false;
+  bool _notificationMirroringEnabled = false;
+  bool _phoneBatterySharingEnabled = false;
   late final PairingService _pairingService;
   late final ConnectionForegroundService _nativeConnectionService;
   late final RemoteInputService _input;
@@ -55,12 +56,41 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(
       ConnectionForegroundService.installDisconnectHandler(
         _disconnectFromNotification,
+        onNavigate: _navigateFromNotification,
       ),
     );
-    _nativeConnectionService.loadBackgroundTimeoutMinutes().then((minutes) {
-      if (mounted) setState(() => _backgroundTimeoutMinutes = minutes);
-    });
+    _loadNativePreferences();
     _input.connect();
+  }
+
+  Future<void> _loadNativePreferences() async {
+    final notificationAccess = await _nativeConnectionService.isNotificationAccessEnabled();
+    final notificationMirror = await _nativeConnectionService.loadNotificationMirroringEnabled();
+    final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
+    if (!mounted) return;
+    setState(() {
+      _notificationAccessEnabled = notificationAccess;
+      _notificationMirroringEnabled = notificationMirror;
+      _phoneBatterySharingEnabled = batterySharing;
+    });
+  }
+
+  Future<void> _setNotificationMirroring(bool enabled) async {
+    await _nativeConnectionService.saveNotificationMirroringEnabled(enabled);
+    if (mounted) setState(() => _notificationMirroringEnabled = enabled);
+    if (enabled && !_notificationAccessEnabled) {
+      await _nativeConnectionService.openNotificationAccessSettings();
+    }
+  }
+
+  Future<void> _setPhoneBatterySharing(bool enabled) async {
+    await _nativeConnectionService.savePhoneBatterySharingEnabled(enabled);
+    if (mounted) setState(() => _phoneBatterySharingEnabled = enabled);
+  }
+
+  void _navigateFromNotification(int index) {
+    if (!mounted || index < 0 || index > 5) return;
+    _selectTab(index);
   }
 
   void _handleConnectionState() {
@@ -89,9 +119,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : widget.session.pcName;
     if (!_foregroundServiceStarted) {
       _foregroundServiceStarted = true;
-      await _nativeConnectionService.start(pcName: pcName, status: status);
+      await _nativeConnectionService.start(
+        pcName: pcName,
+        status: status,
+        pcHost: widget.session.baseUri.host,
+        pcPort: widget.session.baseUri.port,
+        token: widget.session.token,
+        fingerprint: widget.session.fingerprint,
+      );
     } else {
-      await _nativeConnectionService.update(pcName: pcName, status: status);
+      await _nativeConnectionService.update(
+        pcName: pcName,
+        status: status,
+        pcHost: widget.session.baseUri.host,
+        pcPort: widget.session.baseUri.port,
+        token: widget.session.token,
+        fingerprint: widget.session.fingerprint,
+      );
     }
   }
 
@@ -99,15 +143,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) unawaited(_disconnect());
   }
 
-  Future<void> _changeBackgroundTimeout(int minutes) async {
-    await _nativeConnectionService.saveBackgroundTimeoutMinutes(minutes);
-    if (mounted) setState(() => _backgroundTimeoutMinutes = minutes);
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _backgroundTimeoutTimer?.cancel();
     _input.status.removeListener(_handleConnectionState);
     _input.dispose();
     if (_foregroundServiceStarted) {
@@ -124,29 +162,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       setState(() => _isForeground = resumed);
     }
     if (resumed) {
-      _backgroundTimeoutTimer?.cancel();
-      _backgroundTimeoutTimer = null;
       _input.onAppResumed();
       if (_selectedIndex == 5) _input.startMonitor();
+      _loadNativePreferences();
       unawaited(_syncForegroundNotification());
     } else {
       _input.releaseAll();
+      _input.onAppPaused();
       if (_selectedIndex == 5) _input.stopMonitor();
-      if (state == AppLifecycleState.paused ||
-          state == AppLifecycleState.hidden) {
-        _backgroundTimeoutTimer?.cancel();
-        _backgroundTimeoutTimer = Timer(
-          Duration(minutes: _backgroundTimeoutMinutes),
-          _disconnectFromNotification,
-        );
-      }
     }
   }
 
   Future<void> _disconnect() async {
     if (_disconnecting) return;
     setState(() => _disconnecting = true);
-    _backgroundTimeoutTimer?.cancel();
     await _pairingService.disconnect(widget.session);
     _foregroundServiceStarted = false;
     await _nativeConnectionService.stop();
@@ -185,13 +214,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           }
         },
       ),
-      RemoteView(session: widget.session),
+      RemoteView(session: widget.session, input: _input),
       InfoView(
         session: widget.session,
         disconnecting: _disconnecting,
         onDisconnect: _disconnect,
-        backgroundTimeoutMinutes: _backgroundTimeoutMinutes,
-        onBackgroundTimeoutChanged: _changeBackgroundTimeout,
+        notificationAccessEnabled: _notificationAccessEnabled,
+        notificationMirroringEnabled: _notificationMirroringEnabled,
+        onNotificationMirroringChanged: _setNotificationMirroring,
+        onOpenNotificationSettings: _nativeConnectionService.openNotificationAccessSettings,
+        phoneBatterySharingEnabled: _phoneBatterySharingEnabled,
+        onPhoneBatterySharingChanged: _setPhoneBatterySharing,
       ),
     ];
 
@@ -557,16 +590,24 @@ class InfoView extends StatelessWidget {
     required this.session,
     required this.disconnecting,
     required this.onDisconnect,
-    required this.backgroundTimeoutMinutes,
-    required this.onBackgroundTimeoutChanged,
+    required this.notificationAccessEnabled,
+    required this.notificationMirroringEnabled,
+    required this.onNotificationMirroringChanged,
+    required this.onOpenNotificationSettings,
+    required this.phoneBatterySharingEnabled,
+    required this.onPhoneBatterySharingChanged,
     super.key,
   });
 
   final PairedSession session;
   final bool disconnecting;
   final VoidCallback onDisconnect;
-  final int backgroundTimeoutMinutes;
-  final ValueChanged<int> onBackgroundTimeoutChanged;
+  final bool notificationAccessEnabled;
+  final bool notificationMirroringEnabled;
+  final ValueChanged<bool> onNotificationMirroringChanged;
+  final VoidCallback onOpenNotificationSettings;
+  final bool phoneBatterySharingEnabled;
+  final ValueChanged<bool> onPhoneBatterySharingChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -703,7 +744,7 @@ class InfoView extends StatelessWidget {
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.timer_outlined, color: AppTheme.primary),
+                      Icon(Icons.bolt_rounded, color: AppTheme.primary),
                       SizedBox(width: 9),
                       Expanded(
                         child: Text(
@@ -711,35 +752,50 @@ class InfoView extends StatelessWidget {
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
+                      _StatePill(label: 'ALWAYS ON', positive: true),
                     ],
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'When the app stays in the background for this long, '
-                    'VPadConnect releases active controls and disconnects safely.',
+                    'VPadConnect keeps its foreground service, WebSocket heartbeat and network locks active while the app remains running. Android can still stop apps after Force Stop, device shutdown or system-level restrictions.',
                     style: TextStyle(
                       color: AppTheme.muted,
                       fontSize: 12,
                       height: 1.45,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int>(
-                    value: backgroundTimeoutMinutes,
-                    decoration: const InputDecoration(
-                      labelText: 'Disconnect after',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+                  const SizedBox(height: 14),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: notificationMirroringEnabled,
+                    onChanged: onNotificationMirroringChanged,
+                    title: const Text('Mirror phone notifications'),
+                    subtitle: Text(
+                      notificationAccessEnabled
+                          ? 'Notification access is granted. Mirroring is controlled by the Windows device permission too.'
+                          : 'Enable the switch, then grant Notification Access in Android Settings.',
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                     ),
-                    items: const [1, 5, 15, 30]
-                        .map((minutes) => DropdownMenuItem<int>(
-                              value: minutes,
-                              child: Text('$minutes minute${minutes == 1 ? '' : 's'}'),
-                            ))
-                        .toList(growable: false),
-                    onChanged: (minutes) {
-                      if (minutes != null) onBackgroundTimeoutChanged(minutes);
-                    },
+                  ),
+                  if (notificationMirroringEnabled && !notificationAccessEnabled)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: onOpenNotificationSettings,
+                        icon: const Icon(Icons.notifications_active_outlined),
+                        label: const Text('Open notification access settings'),
+                      ),
+                    ),
+                  const Divider(height: 18),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: phoneBatterySharingEnabled,
+                    onChanged: onPhoneBatterySharingChanged,
+                    title: const Text('Share phone battery status'),
+                    subtitle: const Text(
+                      'Send battery percentage and charging status to the connected Windows PC once per minute.',
+                      style: TextStyle(color: AppTheme.muted, fontSize: 11),
+                    ),
                   ),
                 ],
               ),
