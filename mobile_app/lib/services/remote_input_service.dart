@@ -10,6 +10,10 @@ import '../core/motion_axis_mapper.dart';
 import 'pairing_service.dart';
 
 class RemoteInputService {
+  static const MethodChannel _connectionChannel = MethodChannel(
+    'com.arvinnotdev.vpadconnect/connection',
+  );
+
   RemoteInputService(
     this.session, {
     @visibleForTesting this.onStateFrame,
@@ -316,6 +320,12 @@ class RemoteInputService {
   void setClipboardSyncEnabled(bool enabled) {
     _clipboardSyncRequested = enabled;
     clipboardSyncEnabled.value = enabled;
+    unawaited(
+      _connectionChannel.invokeMethod<void>(
+        'setClipboardSyncEnabled',
+        {'enabled': enabled},
+      ).catchError((Object _) {}),
+    );
     if (!enabled) {
       _stopClipboardPolling();
       sendProtocolMessage({'type': 'clipboard_sync_stop'});
