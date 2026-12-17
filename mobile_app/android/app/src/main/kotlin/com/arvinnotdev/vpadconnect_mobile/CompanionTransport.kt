@@ -19,12 +19,14 @@ internal object CompanionTransport {
 
     fun postJson(context: Context, path: String, payload: Map<String, Any>): Boolean {
         val preferences = context.getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
-        val host = preferences.getString("pc_host", "").orEmpty()
-        val port = preferences.getInt("pc_port", 8765)
-        val token = preferences.getString("pc_token", "").orEmpty()
-        val expectedFingerprint = normalize(preferences.getString("pc_fingerprint", "").orEmpty())
+        if (!preferences.getBoolean("connection_active", false)) return false
+        val credentials = CompanionCredentialStore.load(context) ?: return false
+        val host = credentials.host
+        val port = credentials.port
+        val token = credentials.token
+        val expectedFingerprint = normalize(credentials.fingerprint)
         if (host.isBlank() || token.isBlank() || expectedFingerprint.length != 64) return false
-        if (!path.startsWith("/api/") || path.contains("..")) return false
+        if (!path.startsWith("/api/") || path.contains("..") || path.contains("\\\\")) return false
 
         var connection: HttpsURLConnection? = null
         return try {
