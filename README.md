@@ -391,7 +391,7 @@ cd mobile_app
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 ~~~
 
 The APK is written to <code>mobile_app\build\app\outputs\flutter-apk\app-release.apk</code>. The Beta 6 release reuses the already published Beta 5 APK instead of rebuilding it.

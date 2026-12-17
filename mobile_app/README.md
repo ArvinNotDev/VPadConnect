@@ -25,7 +25,7 @@ Format changed Dart code with:
 
 To build an APK for local installation:
 
-    flutter build apk --release
+    flutter build apk --release --target-platform android-arm64
 
 The APK is written to `build/app/outputs/flutter-apk/app-release.apk`. The checked-in Android template signs local release builds with Flutter's debug key. Configure a private release signing key outside the repository before publishing through an app store; never commit that key or its passwords.
 
@@ -67,6 +67,6 @@ Driving steering listens to Android's fused gravity sensor only while Driving ti
 
 ## Validation
 
-Run `flutter analyze`, `flutter test`, and `flutter build apk --release`. The tests cover synthetic motion axis mappings, trigger values, landscape constraints, and touchpad click, two-finger, scroll, drag, and cancellation outputs. Browser regression tests remain in the repository's existing frontend test suite.
+Run `flutter analyze`, `flutter test`, and `flutter build apk --release --target-platform android-arm64`. The tests cover synthetic motion axis mappings, trigger values, landscape constraints, and touchpad click, two-finger, scroll, drag, and cancellation outputs. Browser regression tests remain in the repository's existing frontend test suite.
 
 Automated sensor tests cannot verify the physical sign of a handset's axes, perceived pointer latency, camera permission prompts, or device-specific landscape cutouts. Complete those checks on an Android phone before treating its physical controls as validated. The release artifact from an unconfigured developer build is debug-signed and intended for local installation.

@@ -88,12 +88,9 @@ class _RemoteViewState extends State<RemoteView> {
 
   Future<void> _uploadFile() async {
     if (!_allowed('file_transfer') || _transferringFile) return;
-    final selection = await FilePicker.platform.pickFiles(
-      allowMultiple: false,
-      withData: false,
-    );
-    if (selection == null || selection.files.isEmpty) return;
-    final path = selection.files.single.path;
+    final selection = await FilePicker.pickFile();
+    if (selection == null) return;
+    final path = selection.path;
     if (path == null) {
       _showTransferMessage('This file provider did not expose a readable file path.');
       return;
@@ -112,7 +109,7 @@ class _RemoteViewState extends State<RemoteView> {
 
   Future<void> _downloadFile(RemoteFile file) async {
     if (!_allowed('file_transfer') || _transferringFile) return;
-    final directoryPath = await FilePicker.platform.getDirectoryPath(
+    final directoryPath = await FilePicker.getDirectoryPath(
       dialogTitle: 'Choose a destination folder',
     );
     if (directoryPath == null) return;
@@ -148,7 +145,7 @@ class _RemoteViewState extends State<RemoteView> {
   }
 
   String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '${bytes} B';
+    if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }

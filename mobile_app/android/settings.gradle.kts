@@ -11,6 +11,7 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
+        maven { url = uri("https://maven.myket.ir") }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -24,3 +25,13 @@ plugins {
 }
 
 include(":app")
+
+// Some Flutter plugins declare their own legacy AGP buildscript classpath.
+// Add the Iranian Maven mirror before their project build scripts resolve it.
+gradle.beforeProject(
+    org.gradle.api.Action<org.gradle.api.Project> {
+        buildscript.repositories.maven {
+            url = uri("https://maven.myket.ir")
+        }
+    },
+)
