@@ -8,21 +8,28 @@ class ConnectionForegroundService {
   );
   static const Set<int> supportedTimeouts = {1, 5, 15, 30};
   static void Function()? _disconnectHandler;
+  static void Function(int)? _navigationHandler;
   static bool _handlerInstalled = false;
 
   static Future<void> installDisconnectHandler(
-    void Function() handler,
-  ) async {
+    void Function() handler, {
+    void Function(int)? onNavigate,
+  }) async {
     _disconnectHandler = handler;
+    _navigationHandler = onNavigate;
     if (!_handlerInstalled) {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'disconnectRequested') {
           await _consumePendingDisconnect();
+        } else if (call.method == 'navigateToTab') {
+          final index = call.arguments;
+          if (index is int) _navigationHandler?.call(index);
         }
       });
       _handlerInstalled = true;
     }
     await _consumePendingDisconnect();
+    await _consumePendingNavigation();
   }
 
   static Future<void> _consumePendingDisconnect() async {
@@ -38,17 +45,52 @@ class ConnectionForegroundService {
     }
   }
 
-  Future<void> start({required String pcName, required String status}) =>
-      _sendStatus('start', pcName, status);
+  static Future<void> _consumePendingNavigation() async {
+    try {
+      final index = await _channel.invokeMethod<int>('consumeNavigationRequest');
+      if (index != null) _navigationHandler?.call(index);
+    } on PlatformException {
+      // The service may not have received an action yet.
+    } on MissingPluginException {
+      // The native bridge may not be available on non-Android hosts.
+    }
+  }
 
-  Future<void> update({required String pcName, required String status}) =>
-      _sendStatus('update', pcName, status);
+  Future<void> start({
+    required String pcName,
+    required String status,
+    required String pcHost,
+    required int pcPort,
+    required String token,
+    required String fingerprint,
+  }) => _sendStatus('start', pcName, status, pcHost, pcPort, token, fingerprint);
 
-  Future<void> _sendStatus(String method, String pcName, String status) async {
+  Future<void> update({
+    required String pcName,
+    required String status,
+    required String pcHost,
+    required int pcPort,
+    required String token,
+    required String fingerprint,
+  }) => _sendStatus('update', pcName, status, pcHost, pcPort, token, fingerprint);
+
+  Future<void> _sendStatus(
+    String method,
+    String pcName,
+    String status,
+    String pcHost,
+    int pcPort,
+    String token,
+    String fingerprint,
+  ) async {
     try {
       await _channel.invokeMethod<void>(method, {
         'pcName': pcName,
         'status': status,
+        'pcHost': pcHost,
+        'pcPort': pcPort,
+        'token': token,
+        'fingerprint': fingerprint,
       });
     } on PlatformException {
       // Connection itself remains managed by the Dart WebSocket service.
@@ -65,6 +107,66 @@ class ConnectionForegroundService {
       // Best-effort native cleanup.
     } on MissingPluginException {
       // No native service on non-Android hosts.
+    }
+  }
+
+  Future<bool> isNotificationAccessEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('isNotificationAccessEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationAccessSettings() async {
+    try {
+      await _channel.invokeMethod<void>('openNotificationAccessSettings');
+    } on PlatformException {
+      // Android may refuse to open Settings.
+    } on MissingPluginException {
+      // Native settings are available only on Android.
+    }
+  }
+
+  Future<bool> loadNotificationMirroringEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('getMirrorNotificationsEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> saveNotificationMirroringEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setMirrorNotificationsEnabled', {'enabled': enabled});
+    } on PlatformException {
+      // Keep the setting best-effort on unsupported Android versions.
+    } on MissingPluginException {
+      // No native preferences outside Android.
+    }
+  }
+
+  Future<bool> loadPhoneBatterySharingEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('getPhoneBatterySharingEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> savePhoneBatterySharingEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setPhoneBatterySharingEnabled', {'enabled': enabled});
+    } on PlatformException {
+      // The service will apply this preference on its next update.
+    } on MissingPluginException {
+      // No native preferences outside Android.
     }
   }
 
