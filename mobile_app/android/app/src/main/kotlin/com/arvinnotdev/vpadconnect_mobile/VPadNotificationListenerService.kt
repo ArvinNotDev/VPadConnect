@@ -80,14 +80,21 @@ class VPadNotificationListenerService : NotificationListenerService() {
         ) return
 
         val extras = notification.extras ?: return
-        val title = (
-            extras.getCharSequence(Notification.EXTRA_TITLE)
-                ?: extras.getCharSequence("android.title.big")
-                ?: extras.getCharSequence("android.conversationTitle")
-        )?.toString()?.trim()?.take(MAX_TITLE_CHARS).orEmpty()
-        val body = extractNotificationBody(extras)
-            .trim()
-            .take(MAX_BODY_CHARS)
+        val title: String
+        val body: String
+        try {
+            title = (
+                extras.getCharSequence(Notification.EXTRA_TITLE)
+                    ?: extras.getCharSequence("android.title.big")
+                    ?: extras.getCharSequence("android.conversationTitle")
+            )?.toString()?.trim()?.take(MAX_TITLE_CHARS).orEmpty()
+            body = extractNotificationBody(extras)
+                .trim()
+                .take(MAX_BODY_CHARS)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Ignoring notification with unreadable extras", error)
+            return
+        }
 
         if (title.isBlank() && body.isBlank()) return
 
@@ -138,14 +145,8 @@ class VPadNotificationListenerService : NotificationListenerService() {
     }
 
     private fun extractNotificationBody(extras: Bundle): String {
-        val directText = sequenceOf(
-            Notification.EXTRA_BIG_TEXT,
-            Notification.EXTRA_TEXT,
-            Notification.EXTRA_SUB_TEXT,
-        ).mapNotNull { key -> extras.getCharSequence(key)?.toString()?.takeIf(String::isNotBlank) }
-            .firstOrNull()
-        if (directText != null) return directText
-
+        // MessagingStyle carries the actual conversation messages separately from
+        // EXTRA_TEXT, which some apps populate with a generic "new messages" summary.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val messageBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
             if (!messageBundles.isNullOrEmpty()) {
@@ -157,6 +158,14 @@ class VPadNotificationListenerService : NotificationListenerService() {
                 if (!latestMessage.isNullOrBlank()) return latestMessage
             }
         }
+
+        val directText = sequenceOf(
+            Notification.EXTRA_BIG_TEXT,
+            Notification.EXTRA_TEXT,
+            Notification.EXTRA_SUB_TEXT,
+        ).mapNotNull { key -> extras.getCharSequence(key)?.toString()?.takeIf(String::isNotBlank) }
+            .firstOrNull()
+        if (directText != null) return directText
 
         return extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.joinToString(separator = "\n") { it.toString() }
