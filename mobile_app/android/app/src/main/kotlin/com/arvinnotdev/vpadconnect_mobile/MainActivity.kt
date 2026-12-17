@@ -123,6 +123,13 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         connectionPreferences.edit().putBoolean("mirror_notifications", enabled).apply()
                         result.success(null)
                     }
+                    "getClipboardSyncEnabled" ->
+                        result.success(connectionPreferences.getBoolean("clipboard_sync_enabled", false))
+                    "setClipboardSyncEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        connectionPreferences.edit().putBoolean("clipboard_sync_enabled", enabled).apply()
+                        result.success(null)
+                    }
                     "getPhoneBatterySharingEnabled" ->
                         result.success(connectionPreferences.getBoolean("phone_battery_enabled", false))
                     "setPhoneBatterySharingEnabled" -> {
