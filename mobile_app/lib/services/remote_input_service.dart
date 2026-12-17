@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../core/motion_axis_mapper.dart';
 import 'pairing_service.dart';
@@ -25,6 +26,8 @@ class RemoteInputService {
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<Map<String, dynamic>?> layoutPreview =
       ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<bool> clipboardSyncEnabled = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> clipboardUpdates = ValueNotifier<String?>(null);
 
   WebSocket? _socket;
   HttpClient? _client;
@@ -35,6 +38,7 @@ class RemoteInputService {
   Timer? _stableConnectionTimer;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
+  Timer? _clipboardPollTimer;
   bool _disposed = false;
   bool _connecting = false;
   bool _fallbackSending = false;
@@ -51,6 +55,9 @@ class RemoteInputService {
   DateTime? _lastFallbackSend;
   String _mode = 'gamepad';
   bool _monitorRequested = false;
+  bool _clipboardSyncRequested = false;
+  bool _appInForeground = true;
+  String? _lastPhoneClipboard;
 
   final Map<String, int> _buttons = {
     for (final key in const [
@@ -160,6 +167,10 @@ class RemoteInputService {
       if (_monitorRequested) {
         socket.add(jsonEncode({'type': 'monitor_start'}));
       }
+      if (_clipboardSyncRequested) {
+        socket.add(jsonEncode({'type': 'clipboard_sync_start'}));
+        _startClipboardPolling();
+      }
       _scheduleFlush();
     } on PairingException catch (error) {
       if (error.statusCode == HttpStatus.unauthorized) {
@@ -198,6 +209,23 @@ class RemoteInputService {
     }
     if (packet['type'] == 'pong') {
       _lastPong = DateTime.now();
+      return;
+    }
+    if (packet['type'] == 'clipboard_sync_status') {
+      if (packet['enabled'] != true) {
+        clipboardSyncEnabled.value = false;
+        _clipboardSyncRequested = false;
+        _stopClipboardPolling();
+      }
+      return;
+    }
+    if (packet['type'] == 'clipboard_update' && packet['text'] is String) {
+      final text = packet['text'] as String;
+      if (text.length <= 4096) {
+        _lastPhoneClipboard = text;
+        clipboardUpdates.value = text;
+        Clipboard.setData(ClipboardData(text: text));
+      }
       return;
     }
     if (packet['type'] == 'monitor_data' &&
@@ -284,9 +312,63 @@ class RemoteInputService {
     });
   }
 
+  /// Enables or disables opt-in, permission-gated two-way clipboard sync.
+  void setClipboardSyncEnabled(bool enabled) {
+    _clipboardSyncRequested = enabled;
+    clipboardSyncEnabled.value = enabled;
+    if (!enabled) {
+      _stopClipboardPolling();
+      sendProtocolMessage({'type': 'clipboard_sync_stop'});
+      return;
+    }
+    sendProtocolMessage({'type': 'clipboard_sync_start'});
+    _startClipboardPolling();
+  }
+
+  void _startClipboardPolling() {
+    _clipboardPollTimer?.cancel();
+    if (!_clipboardSyncRequested || !_appInForeground || _disposed) return;
+    _clipboardPollTimer = Timer.periodic(
+      const Duration(milliseconds: 1500),
+      (_) => _pollPhoneClipboard(),
+    );
+    _pollPhoneClipboard();
+  }
+
+  void _stopClipboardPolling() {
+    _clipboardPollTimer?.cancel();
+    _clipboardPollTimer = null;
+  }
+
+  Future<void> _pollPhoneClipboard() async {
+    if (!_clipboardSyncRequested || !_appInForeground || !connected.value) {
+      return;
+    }
+    try {
+      final data = await Clipboard.getData('text/plain');
+      final text = data?.text;
+      if (text == null || text.length > 4096 || text == _lastPhoneClipboard) {
+        return;
+      }
+      _lastPhoneClipboard = text;
+      sendProtocolMessage({'type': 'clipboard_update', 'text': text});
+    } on PlatformException {
+      // Android may restrict clipboard reads while the app is not foregrounded.
+    } on MissingPluginException {
+      // Clipboard access is unavailable in non-Android tests.
+    }
+  }
+
+  void onAppPaused() {
+    _appInForeground = false;
+    _stopClipboardPolling();
+  }
+
   /// Called when Android returns to the foreground. It discards stale retry
   /// timers, resets the heartbeat deadline and immediately verifies the stream.
   void onAppResumed() {
+    _appInForeground = true;
+    if (_clipboardSyncRequested) _startClipboardPolling();
     if (_disposed || _sessionEnded) return;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -295,6 +377,9 @@ class RemoteInputService {
       _sendHeartbeat();
       if (_monitorRequested) {
         _socket?.add(jsonEncode({'type': 'monitor_start'}));
+      }
+      if (_clipboardSyncRequested) {
+        _socket?.add(jsonEncode({'type': 'clipboard_sync_start'}));
       }
       return;
     }
@@ -644,6 +729,7 @@ class RemoteInputService {
     _flushTimer?.cancel();
     _fallbackTimer?.cancel();
     _stableConnectionTimer?.cancel();
+    _stopClipboardPolling();
 
     final socket = _socket;
     _socket = null;
@@ -656,6 +742,9 @@ class RemoteInputService {
       try {
         if (_monitorRequested) {
           socket.add(jsonEncode({'type': 'monitor_stop'}));
+        }
+        if (_clipboardSyncRequested) {
+          socket.add(jsonEncode({'type': 'clipboard_sync_stop'}));
         }
         socket.add(
           jsonEncode({
@@ -695,5 +784,7 @@ class RemoteInputService {
     connected.dispose();
     monitorData.dispose();
     layoutPreview.dispose();
+    clipboardSyncEnabled.dispose();
+    clipboardUpdates.dispose();
   }
 }
