@@ -18,11 +18,22 @@ here. Version numbers follow semantic-versioning conventions where practical.
 - `/api/action` accepts both legacy V1 requests and explicitly versioned V1 requests, and returns HTTP 426 for unsupported protocol versions.
 - Android uses explicit protocol negotiation only when the desktop advertises it, preserving compatibility with older V1 servers.
 
+### Companion sharing and background operation
+
+- Added opt-in two-way text clipboard synchronization with a per-device desktop permission, content hashing to prevent echo loops, and a 4,096-character payload limit. Android clipboard reads are suspended while the app is backgrounded because Android restricts background clipboard access; PC-to-phone updates continue over the active stream.
+- Added Android notification mirroring through `NotificationListenerService`. It requires the user to grant Notification Access and the desktop's separate `notifications` permission. Only notification title, text, and package name are forwarded; ongoing notifications and VPadConnect's own notifications are excluded.
+- Added phone battery percentage and charging-state reporting while the user setting and the desktop's `phone_status` permission are enabled. The Windows companion list displays the latest percentage and charging indicator.
+- Added authenticated two-way file transfer over HTTPS with the existing pinned desktop certificate, a 100 MB per-file limit, per-device phone uploads, and a PC shared folder for downloads. The Windows page now provides a button to open that shared folder.
+- Kept the Dart WebSocket, heartbeat, and reconnect loop alive when the Flutter app moves to the background. The Android `connectedDevice` foreground service holds partial CPU/Wi-Fi locks and shows a persistent notification with Disconnect, Gamepad, and PC Remote actions.
+- Stored active-session credentials using AES-GCM with an Android Keystore key. Explicit Disconnect and removal of the app task clear the encrypted credentials and stop background uploads; the service retains state only for Android's normal sticky-service recovery path.
+
 ### Validation notes
 
-- Focused Python protocol and remote-action tests pass. Python compile checks pass.
-- The Web Companion route suite could not be collected in this environment because Flask and simple-websocket are not installed and package-network access is unavailable. Flutter/Dart and the Android SDK are not installed here, so Android analysis, tests, APK build, and device checks remain outstanding.
-- Secure file transfer, the general event bus, media/absolute-volume integration, custom launcher/commands/macros, clipboard sync, notification mirroring, expanded monitor views, and the remaining roadmap items are deferred rather than represented as implemented.
+- The existing protocol and remote-action checks passed on the parent reliability branch. New focused Web Companion tests now cover feature permissions, phone status, notification mirroring, unsafe filenames, and both file-transfer directions; these new tests have not been executed in this environment.
+- This environment does not contain the project checkout, Flask/simple-websocket test dependencies, Flutter/Dart, or the Android SDK. No compile, Flutter analysis, APK build, Android manifest merge, or physical-device checks are claimed for this branch.
+- Android does not guarantee a WebSocket through Force Stop, device shutdown, process termination, Doze/vendor battery restrictions, or network loss. The active WebSocket remains in the Flutter process; the foreground service keeps that process important during ordinary background use, but a system restart of the native service alone cannot recreate the Dart WebSocket until the app resumes.
+- Android restricts reading the phone clipboard while the app is backgrounded. Phone-to-PC automatic clipboard capture therefore runs only while the app is foregrounded; PC-to-phone updates continue while the WebSocket is alive.
+- The general typed event bus, media/absolute-volume integration, custom launcher/commands/macros, window/process control, and remaining roadmap items are still deferred.
 
 ## [0.3.0] — 2026-12-06
 
