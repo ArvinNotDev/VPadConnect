@@ -43,13 +43,20 @@ The Windows application must be running, and the phone and PC must be on the sam
 
 ## Background connection and recovery
 
-- While connected, Android runs `ConnectionForegroundService` with the `connectedDevice` foreground-service type. Its persistent notification identifies the PC, displays `Connected` or `Reconnecting`, and opens the app's Disconnect flow.
-- The notification's Disconnect action is handled by the Flutter session owner so the active WebSocket inputs are released and the desktop session is closed. The service is stopped after manual disconnect, trust revocation, or the configured timeout.
-- The background timeout is persisted in Android `SharedPreferences`; choices are 1, 5, 15, and 30 minutes (default 5 minutes). When the app remains backgrounded until the timeout, active controls are released and the session is disconnected.
+- While connected, Android runs `ConnectionForegroundService` with the `connectedDevice` foreground-service type. Its persistent low-importance notification identifies the PC, displays `Connected` or `Reconnecting`, opens the app on tap, and exposes Disconnect, Gamepad, and PC Remote actions.
+- Moving the app to the background does not close the Dart WebSocket, heartbeat, or reconnect loop. The foreground service holds partial CPU and Wi-Fi locks to reduce suspension during ordinary background use. This increases battery consumption while connected.
+- Disconnect is explicit: use the notification action or the app's Disconnect control. Removing the app task also stops the foreground service and clears its active session credentials. A normal background transition does not start a timeout-based disconnect.
 - A `session_expired` stream response triggers secure resume through `/api/reconnect`. A desktop `server_shutdown` response is surfaced distinctly as `Desktop stopped` while slower recovery attempts continue. Repeated connection failures also trigger bounded UDP discovery for a changed PC address. The discovered PC must match both the saved PC ID and the pinned SHA-256 TLS fingerprint before the resume token is sent.
 - A desktop-side 401 for the resume token is treated as revoked trust. The client does not silently pair again; the user must explicitly pair the PC.
 - On app resume, obsolete reconnect timers are cancelled, an immediate heartbeat is sent, and requested monitor subscriptions are restored. Input state is reset on stream loss; stale relative mouse deltas are not replayed.
-- The foreground service runs in the app process and is not a separate headless Flutter engine. Android process termination can still end the live socket; the app must be reopened to resume. This is not a guarantee of persistence after force-stop or process kill.
+- The foreground service runs in the app process and is not a separate headless Flutter engine. Android can still stop the app through Force Stop, process termination, device shutdown, Doze/vendor battery restrictions, or network loss. If only the native sticky service is recreated after process death, it cannot recreate the Dart WebSocket until the Flutter app resumes.
+
+## Companion sharing
+
+- Automatic two-way text clipboard synchronization is opt-in and requires the separate Windows `clipboard_sync` permission. Android phone-clipboard reads pause while the app is backgrounded because Android restricts background clipboard access; PC-to-phone updates continue over the live WebSocket.
+- Notification mirroring forwards notification title/text/package from Android to Windows. It requires user-granted Android Notification Access and the Windows `notifications` permission. VPadConnect's own and ongoing notifications are ignored.
+- Phone battery reporting sends percentage and charging state once per minute while both Android sharing and the Windows `phone_status` permission are enabled.
+- File transfer is bidirectional and uses authenticated HTTPS with the pinned desktop certificate. Individual transfers are limited to 100 MB. Phone uploads are stored in a per-device folder; PC-to-phone files must be placed in the desktop's `remote_transfers/shared` folder, which can be opened from the Windows Web Companion page.
 
 ## Motion controls
 
