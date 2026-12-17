@@ -5,30 +5,61 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
+import org.json.JSONObject
+import java.util.concurrent.Executors
 
-/** Keeps an active, user-visible LAN companion session eligible to run in background. */
+/** Holds the active, user-visible PC session while the Android UI is backgrounded. */
 class ConnectionForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.arvinnotdev.vpadconnect.connection.START"
         const val ACTION_UPDATE = "com.arvinnotdev.vpadconnect.connection.UPDATE"
         const val ACTION_STOP = "com.arvinnotdev.vpadconnect.connection.STOP"
-        const val ACTION_DISCONNECT_REQUESTED =
-            "com.arvinnotdev.vpadconnect.connection.DISCONNECT"
+        const val ACTION_DISCONNECT_REQUESTED = "com.arvinnotdev.vpadconnect.connection.DISCONNECT"
+        const val ACTION_NAVIGATE = "com.arvinnotdev.vpadconnect.connection.NAVIGATE"
 
         const val EXTRA_PC_NAME = "pc_name"
         const val EXTRA_STATUS = "connection_status"
+        const val EXTRA_PC_HOST = "pc_host"
+        const val EXTRA_PC_PORT = "pc_port"
+        const val EXTRA_TOKEN = "pc_token"
+        const val EXTRA_FINGERPRINT = "pc_fingerprint"
+        const val EXTRA_NAVIGATION_TAB = "navigation_tab"
 
         private const val CHANNEL_ID = "vpadconnect_connection"
         private const val NOTIFICATION_ID = 7301
     }
 
+    private val preferences by lazy {
+        getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
+    }
+    private val handler = Handler(Looper.getMainLooper())
+    private val batteryWorker = Executors.newSingleThreadExecutor()
     private var pcName = "Windows PC"
     private var connectionStatus = "Connected"
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private val batteryUpdate = object : Runnable {
+        override fun run() {
+            if (preferences.getBoolean("connection_active", false) &&
+                preferences.getBoolean("phone_battery_enabled", false)) {
+                batteryWorker.execute { sendBatteryStatus() }
+            }
+            handler.postDelayed(this, 60_000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -38,22 +69,95 @@ class ConnectionForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                preferences.edit().putBoolean("connection_active", false).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            ACTION_START, ACTION_UPDATE, null -> {
-                pcName = intent?.getStringExtra(EXTRA_PC_NAME)
-                    ?.take(80)?.ifBlank { null } ?: pcName
-                connectionStatus = intent?.getStringExtra(EXTRA_STATUS)
-                    ?.take(32)?.ifBlank { null } ?: "Reconnecting"
-                startVisibleForeground()
+            ACTION_START, ACTION_UPDATE -> {
+                preferences.edit().apply {
+                    putBoolean("connection_active", true)
+                    putString(EXTRA_PC_HOST, intent.getStringExtra(EXTRA_PC_HOST).orEmpty())
+                    putInt(EXTRA_PC_PORT, intent.getIntExtra(EXTRA_PC_PORT, 8765))
+                    putString(EXTRA_TOKEN, intent.getStringExtra(EXTRA_TOKEN).orEmpty())
+                    putString(EXTRA_FINGERPRINT, intent.getStringExtra(EXTRA_FINGERPRINT).orEmpty())
+                    apply()
+                }
+                pcName = intent.getStringExtra(EXTRA_PC_NAME)?.take(80)?.ifBlank { null } ?: pcName
+                connectionStatus = intent.getStringExtra(EXTRA_STATUS)?.take(32)?.ifBlank { null } ?: connectionStatus
+            }
+            null -> {
+                if (!preferences.getBoolean("connection_active", false)) return START_NOT_STICKY
+                pcName = preferences.getString(EXTRA_PC_NAME, pcName).orEmpty().ifBlank { "Windows PC" }
+                connectionStatus = "Reconnecting"
             }
             else -> return START_NOT_STICKY
         }
-        // The live WebSocket is owned by the Flutter process. Do not leave a
-        // misleading orphan notification if Android has killed that process.
-        return START_NOT_STICKY
+
+        startVisibleForeground()
+        acquireConnectionLocks()
+        handler.removeCallbacks(batteryUpdate)
+        handler.postDelayed(batteryUpdate, 5_000L)
+        return START_STICKY
+    }
+
+    private fun acquireConnectionLocks() {
+        try {
+            val powerManager = getSystemService(PowerManager::class.java)
+            if (wakeLock?.isHeld != true) {
+                wakeLock = powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "VPadConnect:Connection",
+                ).apply { setReferenceCounted(false); acquire() }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            val manager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            if (wifiLock?.isHeld != true) {
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = manager.createWifiLock(mode, "VPadConnect:Connection").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseConnectionLocks() {
+        handler.removeCallbacks(batteryUpdate)
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        wifiLock = null
+    }
+
+    private fun sendBatteryStatus() {
+        val batteryManager = getSystemService(BatteryManager::class.java)
+        val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (level !in 0..100) return
+        val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        CompanionTransport.postJson(
+            applicationContext,
+            "/api/mobile/status",
+            mapOf("battery_percent" to level, "charging" to charging),
+        )
     }
 
     private fun startVisibleForeground() {
@@ -75,49 +179,75 @@ class ConnectionForegroundService : Service() {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPendingIntent = PendingIntent.getActivity(
-            this,
-            7301,
-            openIntent,
+            this, 7301, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+        }
+        builder
+            .setSmallIcon(R.drawable.ic_stat_vpadconnect)
+            .setContentTitle("VPadConnect · $pcName")
+            .setContentText(connectionStatus)
+            .setStyle(Notification.BigTextStyle().bigText(
+                "$connectionStatus — active connection to $pcName. Use the actions to navigate or disconnect.",
+            ))
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(openPendingIntent)
+
+        addNavigationAction(builder, "Home", android.R.drawable.ic_menu_view, 0, 7310)
+        addNavigationAction(builder, "Gamepad", android.R.drawable.ic_media_play, 1, 7311)
+        addNavigationAction(builder, "Touchpad", android.R.drawable.ic_menu_crop, 2, 7312)
+        addNavigationAction(builder, "PC Remote", android.R.drawable.ic_menu_manage, 3, 7313)
+        addNavigationAction(builder, "Info", android.R.drawable.ic_menu_info_details, 4, 7314)
+        addNavigationAction(builder, "Monitor", android.R.drawable.ic_menu_info_details, 5, 7315)
 
         val disconnectIntent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_DISCONNECT_REQUESTED
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val disconnectPendingIntent = PendingIntent.getActivity(
-            this,
-            7302,
-            disconnectIntent,
+            this, 7302, disconnectIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this)
-        }
-
-        return builder
-            .setSmallIcon(R.drawable.ic_stat_vpadconnect)
-            .setContentTitle("VPadConnect · $pcName")
-            .setContentText(connectionStatus)
-            .setStyle(
-                Notification.BigTextStyle().bigText(
-                    "$connectionStatus — connected to $pcName on your local network.",
-                ),
-            )
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setContentIntent(openPendingIntent)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
+        builder.addAction(
+            Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
                 "Disconnect",
                 disconnectPendingIntent,
-            )
-            .build()
+            ).build(),
+        )
+        return builder.build()
+    }
+
+    private fun addNavigationAction(
+        builder: Notification.Builder,
+        label: String,
+        iconResource: Int,
+        tab: Int,
+        requestCode: Int,
+    ) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_NAVIGATE
+            putExtra(EXTRA_NAVIGATION_TAB, tab)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        builder.addAction(
+            Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, iconResource),
+                label,
+                pendingIntent,
+            ).build(),
+        )
     }
 
     private fun createNotificationChannel() {
@@ -128,13 +258,20 @@ class ConnectionForegroundService : Service() {
             "Active PC connection",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows the status of an active VPadConnect PC connection."
+            description = "Persistent controls for an active VPadConnect PC connection."
             enableLights(false)
             enableVibration(false)
             lightColor = Color.CYAN
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+    }
+
+    override fun onDestroy() {
+        preferences.edit().putBoolean("connection_active", false).apply()
+        releaseConnectionLocks()
+        batteryWorker.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
