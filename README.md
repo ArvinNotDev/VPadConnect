@@ -52,7 +52,7 @@ The desktop application is built with **Python and PySide6**. The Web Companion 
 
 The native Flutter Android app provides a mobile gamepad, Driving and Shooter controls, a touchpad, and motion-based Air Mouse input. It pairs with the Windows Web Companion over the same trusted local network. See [the Android client guide](mobile_app/README.md).
 
-The Android companion now uses an Android `connectedDevice` foreground service while a PC session is active. Its persistent notification shows the PC name and connection state and provides a Disconnect action. A configurable 1, 5, 15, or 30 minute background timeout releases controls and closes the session. Expired stream sessions are resumed with the saved trusted-device credential; a changed LAN address is rediscovered, but the PC ID and TLS certificate fingerprint must still match. See [the Android client guide](mobile_app/README.md) for lifecycle details and validation limits.
+The Android companion now uses an Android `connectedDevice` foreground service while a PC session is active. Its persistent notification shows the PC name and connection state and provides a Disconnect action. A configurable 1, 5, 15, or 30 minute background timeout releases controls and closes the session. Expired stream sessions are resumed with the saved trusted-device credential; a changed LAN address is rediscovered, but the saved PC ID and TLS certificate fingerprint must still match. See [the Android client guide](mobile_app/README.md) for lifecycle details and validation limits.
 
 ### PS Vita Edition
 

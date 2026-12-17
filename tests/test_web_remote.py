@@ -1049,3 +1049,4 @@ def test_reset_session_permissions_restores_factory_defaults_for_live_sessions()
 
     assert server._sessions["active"]["permissions"] == DEFAULT_REMOTE_PERMISSIONS
     assert server._sessions["closed"]["permissions"] == {"power": False}
+

@@ -38,15 +38,15 @@ The Windows application must be running, and the phone and PC must be on the sam
 - The live session token remains in memory. The installation identifier, trusted PC identity, pinned certificate fingerprint, and resume token are stored through Android secure storage.
 - Input uses authenticated WSS and waits for the server's `ready` response. When WSS is unavailable, the client posts a bare state object to `/api/state` with the same Bearer token and pinned HTTPS certificate.
 - Only the desktop permission model authorizes PC Remote actions.
-- The client advertises protocol version 1 only when /api/info confirms that the server supports version negotiation. Older V1 desktop builds continue to receive the legacy action request shape.
+- The client advertises protocol version 1 only when `/api/info` confirms that the server supports version negotiation. Older V1 desktop builds continue to receive the legacy action request shape.
 - HTTP cleartext is not enabled.
 
 ## Background connection and recovery
 
-- While connected, Android runs ConnectionForegroundService with the connectedDevice foreground-service type. Its persistent notification identifies the PC, displays Connected or Reconnecting, and opens the app's Disconnect flow.
+- While connected, Android runs `ConnectionForegroundService` with the `connectedDevice` foreground-service type. Its persistent notification identifies the PC, displays `Connected` or `Reconnecting`, and opens the app's Disconnect flow.
 - The notification's Disconnect action is handled by the Flutter session owner so the active WebSocket inputs are released and the desktop session is closed. The service is stopped after manual disconnect, trust revocation, or the configured timeout.
-- The background timeout is persisted in Android SharedPreferences; choices are 1, 5, 15, and 30 minutes (default 5 minutes). When the app remains backgrounded until the timeout, active controls are released and the session is disconnected.
-- A session_expired stream response triggers secure resume through /api/reconnect. A desktop server_shutdown response is surfaced distinctly as Desktop stopped while slower recovery attempts continue. Repeated connection failures also trigger bounded UDP discovery for a changed PC address. The discovered PC must match both the saved PC ID and the pinned SHA-256 TLS fingerprint before the resume token is sent.
+- The background timeout is persisted in Android `SharedPreferences`; choices are 1, 5, 15, and 30 minutes (default 5 minutes). When the app remains backgrounded until the timeout, active controls are released and the session is disconnected.
+- A `session_expired` stream response triggers secure resume through `/api/reconnect`. A desktop `server_shutdown` response is surfaced distinctly as `Desktop stopped` while slower recovery attempts continue. Repeated connection failures also trigger bounded UDP discovery for a changed PC address. The discovered PC must match both the saved PC ID and the pinned SHA-256 TLS fingerprint before the resume token is sent.
 - A desktop-side 401 for the resume token is treated as revoked trust. The client does not silently pair again; the user must explicitly pair the PC.
 - On app resume, obsolete reconnect timers are cancelled, an immediate heartbeat is sent, and requested monitor subscriptions are restored. Input state is reset on stream loss; stale relative mouse deltas are not replayed.
 - The foreground service runs in the app process and is not a separate headless Flutter engine. Android process termination can still end the live socket; the app must be reopened to resume. This is not a guarantee of persistence after force-stop or process kill.
