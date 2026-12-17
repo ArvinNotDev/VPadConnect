@@ -66,6 +66,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _loadNativePreferences() async {
     final notificationAccess = await _nativeConnectionService.isNotificationAccessEnabled();
     final notificationMirror = await _nativeConnectionService.loadNotificationMirroringEnabled();
+    final clipboardSync = await _nativeConnectionService.loadClipboardSyncEnabled();
     final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
     if (!mounted) return;
     setState(() {
@@ -73,6 +74,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _notificationMirroringEnabled = notificationMirror;
       _phoneBatterySharingEnabled = batterySharing;
     });
+    _input.setClipboardSyncEnabled(clipboardSync);
   }
 
   Future<void> _setNotificationMirroring(bool enabled) async {
