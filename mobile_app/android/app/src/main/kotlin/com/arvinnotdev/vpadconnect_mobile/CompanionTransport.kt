@@ -69,6 +69,9 @@ internal object CompanionTransport {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             stream?.use { input -> input.readBytes() }
+            if (status !in 200..299) {
+                Log.w(TAG, "PC rejected authenticated request for $path (HTTP $status)")
+            }
             status in 200..299
         } catch (error: Exception) {
             Log.w(TAG, "Authenticated companion request failed for $path", error)
