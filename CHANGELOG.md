@@ -7,7 +7,7 @@ here. Version numbers follow semantic-versioning conventions where practical.
 
 ### Android connection lifecycle
 
-- Added an Android `connectedDevice` foreground service with a persistent PC-name and connection-state notification and a working notification Disconnect action.
+- Added an Android `connectedDevice` foreground service with a persistent PC-name and connection-state notification. Its native Disconnect action closes the authenticated desktop session directly before clearing encrypted credentials.
 - Removed automatic background-timeout disconnects for active Android companion sessions; the connection remains active until explicit Disconnect, app-task removal, or Android/system/network termination.
 - Integrated secure resume into the active input service. Expired sessions use the existing trusted-device resume token; after repeated transport failures, bounded LAN discovery can locate a changed PC address. PC ID and the pinned TLS certificate must match before credentials are sent.
 - App resume now cancels obsolete reconnect timers, sends an immediate heartbeat, and restores requested monitor subscriptions. Input state is reset on stream loss and stale mouse deltas are not replayed.
