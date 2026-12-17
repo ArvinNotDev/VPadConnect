@@ -685,6 +685,19 @@ class WebRemotePage(QWidget):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
+        device_id = str(session.get("device_id") or "")
+        if len(device_id) == 32 and all(char in "0123456789abcdef" for char in device_id):
+            incoming_folder = data_path("remote_transfers", device_id)
+            incoming_folder.mkdir(parents=True, exist_ok=True)
+            open_received_button = buttons.addButton(
+                "Open phone uploads folder",
+                QDialogButtonBox.ButtonRole.ActionRole,
+            )
+            open_received_button.clicked.connect(
+                lambda: QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(str(incoming_folder.resolve()))
+                )
+            )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
