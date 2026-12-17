@@ -328,13 +328,18 @@ class _PairingScreenState extends State<PairingScreen> {
     }
   }
 
-  Future<void> _openDesktopDownload() async {
+  Future<void> _openDesktopDownload() => _openExternalUrl(
+    'https://github.com/ArvinNotDev/VPadConnect/releases/latest',
+  );
+
+  Future<void> _openGitHubRepository() =>
+      _openExternalUrl('https://github.com/ArvinNotDev/VPadConnect');
+
+  Future<void> _openExternalUrl(String url) async {
     try {
       await const MethodChannel(
         'com.arvinnotdev.vpadconnect/external',
-      ).invokeMethod<void>('openUrl', {
-        'url': 'https://github.com/ArvinNotDev/VPadConnect/releases/latest',
-      });
+      ).invokeMethod<void>('openUrl', {'url': url});
     } on PlatformException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -343,7 +348,9 @@ class _PairingScreenState extends State<PairingScreen> {
     } on MissingPluginException {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Opening GitHub is unavailable on this build.')),
+        const SnackBar(
+          content: Text('Opening GitHub is unavailable on this build.'),
+        ),
       );
     }
   }
@@ -361,10 +368,10 @@ class _PairingScreenState extends State<PairingScreen> {
                 Row(
                   children: [
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(14),
                         gradient: const LinearGradient(
                           colors: [AppTheme.primary, AppTheme.cyan],
                           begin: Alignment.topLeft,
@@ -374,34 +381,78 @@ class _PairingScreenState extends State<PairingScreen> {
                       child: const Icon(
                         Icons.sports_esports_rounded,
                         color: AppTheme.background,
-                        size: 27,
+                        size: 24,
                       ),
                     ),
-                    const SizedBox(width: 13),
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'VPADCONNECT',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.5,
-                            fontSize: 14,
-                          ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'VPADCONNECT',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.1,
+                                fontSize: 13,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Mobile Companion',
+                              style: TextStyle(
+                                color: AppTheme.muted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
                         ),
-                        SizedBox(height: 2),
-                        Text(
-                          'Mobile Companion',
-                          style: TextStyle(
-                            color: AppTheme.muted,
-                            fontSize: 12,
-                          ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _openDesktopDownload,
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text(
+                        'Download Windows\napp',
+                        textAlign: TextAlign.left,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
                         ),
-                      ],
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.text,
+                        side: const BorderSide(color: AppTheme.outline),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 54),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _openGitHubRepository,
+                    icon: const Icon(Icons.code_rounded, size: 16),
+                    label: const Text('github.com/ArvinNotDev/VPadConnect'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.muted,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
+                      ),
+                      textStyle: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
                 Text(
                   'Your PC.\nYour controls.',
                   style: AppTheme.pageTitle.copyWith(
@@ -419,16 +470,32 @@ class _PairingScreenState extends State<PairingScreen> {
                     fontSize: 15,
                   ),
                 ),
-                const SizedBox(height: 18),
-                _ConnectionCard(
-                  icon: Icons.download_rounded,
-                  title: 'Need the Windows app?',
-                  subtitle:
-                      'If you do not have VPadConnect for Windows, download the latest version from GitHub.',
-                  primary: true,
-                  onTap: _openDesktopDownload,
+                const SizedBox(height: 22),
+                TextField(
+                  controller: _nameController,
+                  maxLength: 64,
+                  decoration: const InputDecoration(
+                    labelText: 'This device name',
+                    prefixIcon: Icon(Icons.phone_android_rounded),
+                    counterText: '',
+                  ),
                 ),
-                const SizedBox(height: 27),
+                const SizedBox(height: 10),
+                _ConnectionCard(
+                  icon: Icons.qr_code_scanner_rounded,
+                  title: 'Scan desktop QR code',
+                  subtitle: 'Fastest and most secure way to connect',
+                  primary: true,
+                  onTap: _busy ? null : _scanQr,
+                ),
+                const SizedBox(height: 12),
+                _ConnectionCard(
+                  icon: Icons.keyboard_alt_outlined,
+                  title: 'Enter details manually',
+                  subtitle: 'Use the PC address and six-digit code',
+                  onTap: _busy ? null : _manualPair,
+                ),
+                const SizedBox(height: 30),
                 Row(
                   children: [
                     const Expanded(
@@ -538,32 +605,6 @@ class _PairingScreenState extends State<PairingScreen> {
                       ),
                     ),
                   ),
-                const SizedBox(height: 30),
-                _ConnectionCard(
-                  icon: Icons.qr_code_scanner_rounded,
-                  title: 'Scan desktop QR code',
-                  subtitle: 'Fastest and most secure way to connect',
-                  primary: true,
-                  onTap: _busy ? null : _scanQr,
-                ),
-                const SizedBox(height: 12),
-                _ConnectionCard(
-                  icon: Icons.keyboard_alt_outlined,
-                  title: 'Enter details manually',
-                  subtitle: 'Use the PC address and six-digit code',
-                  onTap: _busy ? null : _manualPair,
-                ),
-                const SizedBox(height: 28),
-                TextField(
-                  controller: _nameController,
-                  maxLength: 64,
-                  decoration: const InputDecoration(
-                    labelText: 'This device name',
-                    prefixIcon: Icon(Icons.phone_android_rounded),
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: 18),
                 if (_busy) ...[
                   const LinearProgressIndicator(minHeight: 3),
                   const SizedBox(height: 12),
@@ -579,7 +620,9 @@ class _PairingScreenState extends State<PairingScreen> {
                     decoration: BoxDecoration(
                       color: AppTheme.danger.withValues(alpha: .12),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.danger.withValues(alpha: .45)),
+                      border: Border.all(
+                        color: AppTheme.danger.withValues(alpha: .45),
+                      ),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -606,11 +649,7 @@ class _PairingScreenState extends State<PairingScreen> {
                 const Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.shield_outlined,
-                      color: AppTheme.cyan,
-                      size: 19,
-                    ),
+                    Icon(Icons.shield_outlined, color: AppTheme.cyan, size: 19),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -678,9 +717,7 @@ class _ConnectionCard extends StatelessWidget {
                 ),
                 child: Icon(
                   icon,
-                  color: primary
-                      ? AppTheme.primary
-                      : AppTheme.text,
+                  color: primary ? AppTheme.primary : AppTheme.text,
                   size: 23,
                 ),
               ),
