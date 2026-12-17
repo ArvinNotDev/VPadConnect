@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_file
 from simple_websocket import ConnectionClosed, Server as WebSocketServer
 from werkzeug.serving import make_server
 
@@ -53,6 +53,8 @@ PAIRING_LIFETIME_SECONDS = 300.0
 MAX_WEB_SESSIONS = 8
 DISCOVERY_PORT = 8766
 DISCOVERY_SERVICE = "vpadconnect-discovery-v1"
+MAX_FILE_TRANSFER_BYTES = 100 * 1024 * 1024
+MAX_SYNC_CLIPBOARD_CHARS = 4096
 
 
 def _read_or_create_pc_id() -> str:
@@ -249,6 +251,10 @@ class WebRemoteServer:
         self._monitor_thread: threading.Thread | None = None
         self._monitor_sequence = 0
         self._monitor_snapshot: dict[str, Any] | None = None
+        self._clipboard_consumers: set[str] = set()
+        self._clipboard_thread: threading.Thread | None = None
+        self._clipboard_digest: str | None = None
+        self._mobile_notification_service = None
         self._server = None
         self._thread: threading.Thread | None = None
         self._watchdog: threading.Thread | None = None
@@ -257,7 +263,7 @@ class WebRemoteServer:
         root = Path(__file__).resolve().parent.parent / "ui" / "web"
         self.app = Flask("vpadconnect_web_remote", template_folder=str(root / "templates"),
                          static_folder=str(root / "static"), static_url_path="/static")
-        self.app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+        self.app.config["MAX_CONTENT_LENGTH"] = MAX_FILE_TRANSFER_BYTES + 16 * 1024
         self._register_routes()
 
     def _trusted_devices(self) -> dict[str, dict[str, str]]:
@@ -450,6 +456,8 @@ class WebRemoteServer:
             "name": str(session.get("name") or "Mobile Device"),
             "gamepad_available": gamepad_available,
             "capabilities": capabilities,
+            "phone_battery_percent": session.get("phone_battery_percent"),
+            "phone_charging": session.get("phone_charging"),
         }
 
     def get_session_permissions(self, session_id: str) -> dict[str, bool] | None:
@@ -857,6 +865,8 @@ class WebRemoteServer:
                 session["stream_disconnected_at"] = now
                 session["stream_close_reason"] = "mobile_reconnect"
                 session["monitor_active"] = False
+                session["clipboard_sync_active"] = False
+                self._clipboard_consumers.discard(token)
                 session["monitor_sequence"] = self._monitor_sequence
                 self._monitor_consumers.discard(token)
 
@@ -921,6 +931,8 @@ class WebRemoteServer:
             "gamepad_available": gamepad_available,
             "lock": threading.RLock(), "closed": False, "stream_ws": None,
             "monitor_active": False, "monitor_sequence": 0,
+            "clipboard_sync_active": False,
+            "phone_battery_percent": None, "phone_charging": None,
             "outbound": queue.Queue(maxsize=8),
         }
         with self._lock:
@@ -995,6 +1007,152 @@ class WebRemoteServer:
         with self._lock:
             if self._monitor_thread is current:
                 self._monitor_thread = None
+
+    @staticmethod
+    def _clipboard_text_digest(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _queue_session_packet(session: dict[str, Any], packet: dict[str, Any]) -> None:
+        outbound = session.get("outbound")
+        if outbound is None:
+            return
+        try:
+            outbound.put_nowait(packet)
+        except queue.Full:
+            try:
+                outbound.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                outbound.put_nowait(packet)
+            except queue.Full:
+                pass
+
+    def _set_clipboard_subscription(
+        self, token: str, session: dict[str, Any], active: bool
+    ) -> bool:
+        with self._lock:
+            if self._sessions.get(token) is not session or session.get("closed", False):
+                return False
+            permissions = session.get("permissions") or {}
+            if active and not bool(permissions.get("clipboard_sync", False)):
+                return False
+            session["clipboard_sync_active"] = bool(active)
+            if active:
+                self._clipboard_consumers.add(token)
+                if self._clipboard_thread is None or not self._clipboard_thread.is_alive():
+                    self._clipboard_thread = threading.Thread(
+                        target=self._clipboard_loop,
+                        name="VPadConnectClipboardSync",
+                        daemon=True,
+                    )
+                    self._clipboard_thread.start()
+            else:
+                self._clipboard_consumers.discard(token)
+        return True
+
+    def _clipboard_loop(self) -> None:
+        """Poll the Windows clipboard only while an opted-in mobile session is subscribed."""
+        from core.remote_actions import _clipboard_paste
+
+        current = threading.current_thread()
+        while not self._stop_event.is_set():
+            with self._lock:
+                consumers = [
+                    (token, self._sessions.get(token))
+                    for token in tuple(self._clipboard_consumers)
+                ]
+                consumers = [
+                    (token, session) for token, session in consumers
+                    if session is not None
+                    and not session.get("closed", False)
+                    and session.get("clipboard_sync_active", False)
+                    and bool((session.get("permissions") or {}).get("clipboard_sync", False))
+                ]
+                self._clipboard_consumers.intersection_update(token for token, _ in consumers)
+                if not consumers:
+                    if self._clipboard_thread is current:
+                        self._clipboard_thread = None
+                    return
+            try:
+                value = _clipboard_paste()
+                if len(value) > MAX_SYNC_CLIPBOARD_CHARS:
+                    value = value[:MAX_SYNC_CLIPBOARD_CHARS]
+                digest = self._clipboard_text_digest(value)
+                with self._lock:
+                    changed = digest != self._clipboard_digest
+                    if changed:
+                        self._clipboard_digest = digest
+                if changed:
+                    packet = {"type": "clipboard_update", "origin": "pc", "text": value}
+                    for _token, session in consumers:
+                        self._queue_session_packet(session, packet)
+            except Exception:
+                self.app.logger.debug("Clipboard sync sampling failed", exc_info=True)
+            self._stop_event.wait(1.0)
+        with self._lock:
+            if self._clipboard_thread is current:
+                self._clipboard_thread = None
+
+    def _receive_mobile_clipboard(
+        self, token: str, session: dict[str, Any], value: Any
+    ) -> bool:
+        if (
+            not session.get("clipboard_sync_active", False)
+            or not bool((session.get("permissions") or {}).get("clipboard_sync", False))
+            or not isinstance(value, str)
+            or len(value) > MAX_SYNC_CLIPBOARD_CHARS
+            or any((ord(char) < 32 and char not in "\n\r\t") or ord(char) == 127 for char in value)
+        ):
+            return False
+        digest = self._clipboard_text_digest(value)
+        with self._lock:
+            if self._clipboard_digest == digest:
+                return True
+            self._clipboard_digest = digest
+            others = [
+                other for other_token, other in self._sessions.items()
+                if other_token != token
+                and other.get("clipboard_sync_active", False)
+                and not other.get("closed", False)
+            ]
+        try:
+            from core.remote_actions import _clipboard_copy
+            _clipboard_copy(value)
+        except Exception:
+            self.app.logger.debug("Could not apply a synchronized mobile clipboard update", exc_info=True)
+            return False
+        packet = {"type": "clipboard_update", "origin": "mobile", "text": value}
+        for other in others:
+            self._queue_session_packet(other, packet)
+        return True
+
+    def _transfer_directory(self, device_id: str) -> Path:
+        return data_path("remote_transfers", device_id)
+
+    @staticmethod
+    def _safe_transfer_name(value: Any) -> str | None:
+        if not isinstance(value, str) or not value or len(value) > 180:
+            return None
+        name = value.strip()
+        if (
+            name in {".", ".."}
+            or "/" in name or "\\" in name
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        ):
+            return None
+        return name
+
+    def _notify_phone_notification(self, title: str, body: str) -> bool:
+        try:
+            if self._mobile_notification_service is None:
+                from core.windows_notifications import WindowsNotificationService
+                self._mobile_notification_service = WindowsNotificationService()
+            return bool(self._mobile_notification_service.notify_mobile_notification(title, body))
+        except Exception:
+            self.app.logger.exception("Could not display a mirrored mobile notification")
+            return False
 
     def _send_monitor_update(self, websocket: WebSocketServer, session: dict[str, Any]) -> None:
         outbound = session.get("outbound")
@@ -1154,6 +1312,8 @@ class WebRemoteServer:
                        "gamepad_available": gamepad_available,
                        "lock": threading.RLock(), "closed": False, "stream_ws": None,
                        "monitor_active": False, "monitor_sequence": 0,
+                       "clipboard_sync_active": False,
+                       "phone_battery_percent": None, "phone_charging": None,
                        "outbound": queue.Queue(maxsize=8)}
             with self._lock:
                 self._pending_pairs = max(0, self._pending_pairs - 1)
@@ -1244,7 +1404,7 @@ class WebRemoteServer:
             # avoids a TLS/HTTP request-response round trip for every touch move.
             try:
                 ws = WebSocketServer.accept(
-                    request.environ, ping_interval=25, max_message_size=8192
+                    request.environ, ping_interval=25, max_message_size=32768
                 )
             except Exception:
                 return jsonify({"ok": False, "error": "WebSocket upgrade required."}), 426
@@ -1337,6 +1497,26 @@ class WebRemoteServer:
                         if not self._touch_stream_session(token, session):
                             break
                         continue
+                    if message.get("type") == "clipboard_sync_start":
+                        enabled = self._set_clipboard_subscription(token, session, True)
+                        try:
+                            ws.send(json.dumps({
+                                "type": "clipboard_sync_status",
+                                "enabled": enabled,
+                                "reason": None if enabled else "permission_denied",
+                            }))
+                        except (ConnectionClosed, OSError, RuntimeError, ValueError):
+                            break
+                        self._touch_stream_session(token, session)
+                        continue
+                    if message.get("type") == "clipboard_sync_stop":
+                        self._set_clipboard_subscription(token, session, False)
+                        self._touch_stream_session(token, session)
+                        continue
+                    if message.get("type") == "clipboard_update":
+                        self._receive_mobile_clipboard(token, session, message.get("text"))
+                        self._touch_stream_session(token, session)
+                        continue
                     message_type = message.get("type")
                     if message_type == "layout_preview" or message_type == "layout_save":
                         if set(message) != {"type", "layout"}:
@@ -1391,6 +1571,7 @@ class WebRemoteServer:
                         # release the replacement client's inputs.
                         if session.get("stream_ws") is ws:
                             self._set_monitor_subscription(token, session, False)
+                            self._set_clipboard_subscription(token, session, False)
                             session["stream_ws"] = None
                             session["stream_disconnected_at"] = time.monotonic()
                             session["stream_close_reason"] = close_reason
@@ -1406,6 +1587,221 @@ class WebRemoteServer:
                 except Exception:
                     pass
             return ""
+
+        @app.get("/api/files")
+        def list_transfer_files():
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            device_id = str(session.get("device_id") or "")
+            if not re.fullmatch(r"[a-f0-9]{32}", device_id):
+                return jsonify({"ok": False, "error": "Invalid trusted device."}), 400
+
+            files = []
+            shared = data_path("remote_transfers", "shared")
+            shared.mkdir(parents=True, exist_ok=True)
+            for path in shared.iterdir():
+                if path.is_file() and not path.is_symlink() and not path.name.startswith("."):
+                    try:
+                        files.append({
+                            "id": "pc_" + hashlib.sha256(path.name.encode("utf-8")).hexdigest()[:32],
+                            "name": path.name,
+                            "size": path.stat().st_size,
+                            "direction": "pc_to_phone",
+                        })
+                    except OSError:
+                        continue
+
+            incoming = self._transfer_directory(device_id)
+            incoming.mkdir(parents=True, exist_ok=True)
+            for metadata_path in incoming.glob("*.json"):
+                try:
+                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    file_id = metadata_path.stem
+                    data_path_item = incoming / (file_id + ".bin")
+                    if (
+                        re.fullmatch(r"[a-f0-9]{32}", file_id)
+                        and data_path_item.is_file()
+                        and not data_path_item.is_symlink()
+                        and isinstance(metadata, dict)
+                    ):
+                        files.append({
+                            "id": "mobile_" + file_id,
+                            "name": str(metadata.get("name", "Transferred file"))[:180],
+                            "size": data_path_item.stat().st_size,
+                            "direction": "phone_to_pc",
+                        })
+                except (OSError, ValueError, TypeError):
+                    continue
+            files.sort(key=lambda item: (item["direction"], item["name"].casefold()))
+            return jsonify({"ok": True, "files": files})
+
+        @app.put("/api/files/upload")
+        def upload_transfer_file():
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            device_id = str(session.get("device_id") or "")
+            if not re.fullmatch(r"[a-f0-9]{32}", device_id):
+                return jsonify({"ok": False, "error": "Invalid trusted device."}), 400
+            name = self._safe_transfer_name(request.args.get("name", ""))
+            if name is None:
+                return jsonify({"ok": False, "error": "Invalid file name."}), 400
+            if request.content_length is not None and request.content_length > MAX_FILE_TRANSFER_BYTES:
+                return jsonify({"ok": False, "error": "File exceeds the 100 MB transfer limit."}), 413
+
+            directory = self._transfer_directory(device_id)
+            directory.mkdir(parents=True, exist_ok=True)
+            file_id = uuid.uuid4().hex
+            temporary = None
+            total = 0
+            try:
+                with tempfile.NamedTemporaryFile(
+                    "wb", dir=directory, prefix=".upload-", suffix=".part", delete=False
+                ) as stream:
+                    temporary = Path(stream.name)
+                    while True:
+                        block = request.stream.read(1024 * 1024)
+                        if not block:
+                            break
+                        total += len(block)
+                        if total > MAX_FILE_TRANSFER_BYTES:
+                            raise ValueError("File exceeds the 100 MB transfer limit.")
+                        stream.write(block)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                target = directory / (file_id + ".bin")
+                os.replace(temporary, target)
+                metadata = {"name": name, "size": total, "uploaded_at": int(time.time())}
+                metadata_target = directory / (file_id + ".json")
+                metadata_temp = directory / (file_id + ".json.tmp")
+                metadata_temp.write_text(json.dumps(metadata), encoding="utf-8")
+                os.replace(metadata_temp, metadata_target)
+            except ValueError as exc:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                return jsonify({"ok": False, "error": str(exc)}), 413
+            except OSError:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                app.logger.exception("Could not store a mobile file transfer")
+                return jsonify({"ok": False, "error": "The PC could not store this file."}), 500
+            return jsonify({
+                "ok": True, "id": "mobile_" + file_id,
+                "name": name, "size": total, "direction": "phone_to_pc",
+            })
+
+        @app.get("/api/files/<file_id>")
+        def download_transfer_file(file_id: str):
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            device_id = str(session.get("device_id") or "")
+            if not re.fullmatch(r"[a-f0-9]{32}", device_id):
+                return jsonify({"ok": False, "error": "Invalid trusted device."}), 400
+
+            target = None
+            download_name = "download"
+            if file_id.startswith("mobile_") and re.fullmatch(r"mobile_[a-f0-9]{32}", file_id):
+                file_key = file_id.removeprefix("mobile_")
+                directory = self._transfer_directory(device_id)
+                metadata_path = directory / (file_key + ".json")
+                candidate = directory / (file_key + ".bin")
+                try:
+                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    if candidate.is_file() and not candidate.is_symlink():
+                        target = candidate
+                        download_name = str(metadata.get("name", download_name))
+                except (OSError, ValueError, TypeError):
+                    pass
+            elif file_id.startswith("pc_") and re.fullmatch(r"pc_[a-f0-9]{32}", file_id):
+                file_key = file_id.removeprefix("pc_")
+                shared = data_path("remote_transfers", "shared")
+                try:
+                    for candidate in shared.iterdir():
+                        if (
+                            candidate.is_file() and not candidate.is_symlink()
+                            and hashlib.sha256(candidate.name.encode("utf-8")).hexdigest()[:32] == file_key
+                        ):
+                            target = candidate
+                            download_name = candidate.name
+                            break
+                except OSError:
+                    pass
+            if target is None:
+                return jsonify({"ok": False, "error": "File not found."}), 404
+            try:
+                return send_file(
+                    target, as_attachment=True, download_name=download_name,
+                    conditional=True, max_age=0,
+                )
+            except OSError:
+                return jsonify({"ok": False, "error": "File could not be opened."}), 500
+
+        @app.delete("/api/files/<file_id>")
+        def delete_transfer_file(file_id: str):
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            if not file_id.startswith("mobile_") or not re.fullmatch(r"mobile_[a-f0-9]{32}", file_id):
+                return jsonify({"ok": False, "error": "Only files uploaded by this device can be deleted here."}), 400
+            device_id = str(session.get("device_id") or "")
+            directory = self._transfer_directory(device_id)
+            file_key = file_id.removeprefix("mobile_")
+            (directory / (file_key + ".bin")).unlink(missing_ok=True)
+            (directory / (file_key + ".json")).unlink(missing_ok=True)
+            return jsonify({"ok": True})
+
+        @app.post("/api/mobile/status")
+        def update_mobile_status():
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("phone_status", False)):
+                return jsonify({"ok": False, "error": "Phone status sharing is disabled for this device."}), 403
+            payload = request.get_json(silent=True)
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"battery_percent", "charging"}
+                or type(payload.get("battery_percent")) is not int
+                or not 0 <= payload["battery_percent"] <= 100
+                or type(payload.get("charging")) is not bool
+            ):
+                return jsonify({"ok": False, "error": "Invalid phone status payload."}), 400
+            session["phone_battery_percent"] = payload["battery_percent"]
+            session["phone_charging"] = payload["charging"]
+            return jsonify({"ok": True})
+
+        @app.post("/api/mobile/notification")
+        def mirror_mobile_notification():
+            _token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("notifications", False)):
+                return jsonify({"ok": False, "error": "Notification mirroring is disabled for this device."}), 403
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or set(payload) - {"title", "text", "package"}:
+                return jsonify({"ok": False, "error": "Invalid notification payload."}), 400
+            title, body = payload.get("title"), payload.get("text")
+            package = payload.get("package", "")
+            if (
+                not isinstance(title, str) or not isinstance(body, str)
+                or not isinstance(package, str)
+                or len(title) > 200 or len(body) > 1000 or len(package) > 160
+            ):
+                return jsonify({"ok": False, "error": "Notification content exceeds limits."}), 400
+            if not body.strip() and not title.strip():
+                return jsonify({"ok": True, "displayed": False})
+            displayed = self._notify_phone_notification(title, body)
+            return jsonify({"ok": True, "displayed": displayed})
 
         @app.post("/api/state")
         def state():
