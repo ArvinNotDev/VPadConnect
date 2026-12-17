@@ -65,10 +65,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _loadNativePreferences() async {
-    final notificationAccess = await _nativeConnectionService.isNotificationAccessEnabled();
-    final notificationListenerConnected =
+    final notificationAccess =
+        await _nativeConnectionService.isNotificationAccessEnabled();
+    var notificationListenerConnected =
         await _nativeConnectionService.isNotificationListenerConnected();
-    final notificationMirror = await _nativeConnectionService.loadNotificationMirroringEnabled();
+    // Android may grant Notification Access before it finishes binding the
+    // listener service. Recheck briefly instead of showing a false failure.
+    for (var attempt = 0;
+        notificationAccess && !notificationListenerConnected && attempt < 5;
+        attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (!mounted) return;
+      notificationListenerConnected =
+          await _nativeConnectionService.isNotificationListenerConnected();
+    }
+    final notificationMirror =
+        await _nativeConnectionService.loadNotificationMirroringEnabled();
     final clipboardSync = await _nativeConnectionService.loadClipboardSyncEnabled();
     final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
     if (!mounted) return;
