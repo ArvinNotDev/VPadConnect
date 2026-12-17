@@ -375,6 +375,7 @@ def test_action_endpoint_accepts_legacy_and_negotiated_v1_but_rejects_unknown_ma
     assert unsupported.status_code == 426
     assert unsupported.get_json()["supported_protocol_versions"] == [1]
 
+
 def test_connected_browser_names_are_sorted_for_the_desktop_list():
     from core.web_remote import WebRemoteServer
 
@@ -1049,4 +1050,3 @@ def test_reset_session_permissions_restores_factory_defaults_for_live_sessions()
 
     assert server._sessions["active"]["permissions"] == DEFAULT_REMOTE_PERMISSIONS
     assert server._sessions["closed"]["permissions"] == {"power": False}
-
