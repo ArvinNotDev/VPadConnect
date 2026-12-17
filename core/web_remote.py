@@ -454,6 +454,7 @@ class WebRemoteServer:
         permissions = session.get("permissions") or {}
         return {
             "session_id": str(session.get("uuid") or ""),
+            "device_id": str(session.get("device_id") or ""),
             "name": str(session.get("name") or "Mobile Device"),
             "gamepad_available": gamepad_available,
             "capabilities": capabilities,
