@@ -243,12 +243,10 @@ class ConnectionForegroundService : Service() {
             ).build(),
         )
 
-        addNavigationAction(builder, "Home", android.R.drawable.ic_menu_view, 0, 7310)
+        // Android displays at most three standard notification actions.
+        // Keep Disconnect visible and reserve the other two for the main control areas.
         addNavigationAction(builder, "Gamepad", android.R.drawable.ic_media_play, 1, 7311)
-        addNavigationAction(builder, "Touchpad", android.R.drawable.ic_menu_crop, 2, 7312)
         addNavigationAction(builder, "PC Remote", android.R.drawable.ic_menu_manage, 3, 7313)
-        addNavigationAction(builder, "Info", android.R.drawable.ic_menu_info_details, 4, 7314)
-        addNavigationAction(builder, "Monitor", android.R.drawable.ic_menu_info_details, 5, 7315)
         return builder.build()
     }
 
