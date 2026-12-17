@@ -76,7 +76,7 @@ class VPadNotificationListenerService : NotificationListenerService() {
         if (
             item.packageName == packageName ||
             item.isOngoing ||
-            notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+            (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         ) return
 
         val extras = notification.extras ?: return
