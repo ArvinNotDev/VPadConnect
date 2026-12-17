@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.content.ComponentName
 import android.os.BatteryManager
 import android.os.Build
@@ -112,9 +113,32 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         result.success(pending)
                     }
                     "isNotificationAccessEnabled" -> result.success(isNotificationAccessEnabled())
+                    "isNotificationListenerConnected" ->
+                        result.success(VPadNotificationListenerService.listenerConnected)
+                    "requestNotificationListenerRebind" ->
+                        result.success(requestNotificationListenerRebind())
                     "openNotificationAccessSettings" -> {
-                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        result.success(null)
+                        if (isNotificationAccessEnabled()) {
+                            requestNotificationListenerRebind()
+                            result.success(null)
+                        } else {
+                            try {
+                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                result.success(null)
+                            } catch (error: ActivityNotFoundException) {
+                                result.error(
+                                    "NOTIFICATION_SETTINGS_UNAVAILABLE",
+                                    "Android notification access settings could not be opened.",
+                                    null,
+                                )
+                            } catch (error: SecurityException) {
+                                result.error(
+                                    "NOTIFICATION_SETTINGS_DENIED",
+                                    error.message,
+                                    null,
+                                )
+                            }
+                        }
                     }
                     "getMirrorNotificationsEnabled" ->
                         result.success(connectionPreferences.getBoolean("mirror_notifications", false))
@@ -244,6 +268,21 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         ) ?: return false
         val expected = ComponentName(this, VPadNotificationListenerService::class.java)
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    private fun requestNotificationListenerRebind(): Boolean {
+        if (!isNotificationAccessEnabled()) return false
+        if (VPadNotificationListenerService.listenerConnected) return true
+        return try {
+            NotificationListenerService.requestRebind(
+                ComponentName(this, VPadNotificationListenerService::class.java),
+            )
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
     }
 
     private fun startConnectionService(
