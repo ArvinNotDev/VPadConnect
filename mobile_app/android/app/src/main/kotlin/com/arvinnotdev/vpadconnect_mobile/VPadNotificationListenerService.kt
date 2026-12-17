@@ -12,7 +12,10 @@ class VPadNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val item = sbn ?: return
         val preferences = getSharedPreferences("vpadconnect_connection", MODE_PRIVATE)
-        if (!preferences.getBoolean("mirror_notifications", false)) return
+        if (
+            !preferences.getBoolean("connection_active", false) ||
+            !preferences.getBoolean("mirror_notifications", false)
+        ) return
         if (item.packageName == packageName || item.isOngoing) return
 
         val extras = item.notification.extras ?: return
@@ -25,16 +28,21 @@ class VPadNotificationListenerService : NotificationListenerService() {
             )?.toString()?.take(500).orEmpty()
         if (title.isBlank() && body.isBlank()) return
 
-        worker.execute {
-            CompanionTransport.postJson(
+        if (worker.isShutdown) return
+        try {
+            worker.execute {
+                CompanionTransport.postJson(
                 applicationContext,
                 "/api/mobile/notification",
                 mapOf(
                     "title" to title,
                     "text" to body,
                     "package" to item.packageName.take(160),
-                ),
-            )
+                    ),
+                )
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The listener may be shutting down while Android delivers a final callback.
         }
     }
 
