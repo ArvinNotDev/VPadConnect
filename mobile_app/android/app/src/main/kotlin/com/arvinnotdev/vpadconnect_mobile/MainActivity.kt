@@ -10,6 +10,9 @@ import android.hardware.SensorManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import android.content.ComponentName
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +32,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private var connectionChannel: MethodChannel? = null
     private var pendingDisconnectRequest = false
+    private var pendingNavigationRequest: Int? = null
 
     private val connectionPreferences by lazy {
         getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
@@ -58,7 +62,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         val pcName = call.argument<String>("pcName") ?: "Windows PC"
                         val status = call.argument<String>("status") ?: "Connected"
                         try {
-                            startConnectionService(pcName, status, call.method == "start")
+                            startConnectionService(pcName, status, call.method == "start", call)
                             if (call.method == "start" && Build.VERSION.SDK_INT >= 33 &&
                                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                                 PackageManager.PERMISSION_GRANTED &&
@@ -99,11 +103,36 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         pendingDisconnectRequest = false
                         result.success(pending)
                     }
+                    "consumeNavigationRequest" -> {
+                        val pending = pendingNavigationRequest
+                        pendingNavigationRequest = null
+                        result.success(pending)
+                    }
+                    "isNotificationAccessEnabled" -> result.success(isNotificationAccessEnabled())
+                    "openNotificationAccessSettings" -> {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        result.success(null)
+                    }
+                    "getMirrorNotificationsEnabled" ->
+                        result.success(connectionPreferences.getBoolean("mirror_notifications", false))
+                    "setMirrorNotificationsEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        connectionPreferences.edit().putBoolean("mirror_notifications", enabled).apply()
+                        result.success(null)
+                    }
+                    "getPhoneBatterySharingEnabled" ->
+                        result.success(connectionPreferences.getBoolean("phone_battery_enabled", false))
+                    "setPhoneBatterySharingEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        connectionPreferences.edit().putBoolean("phone_battery_enabled", enabled).apply()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
         }
         handleDisconnectIntent(intent)
+        handleNavigationIntent(intent)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.arvinnotdev.vpadconnect/dock")
             .setMethodCallHandler { call, result ->
@@ -175,6 +204,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDisconnectIntent(intent)
+        handleNavigationIntent(intent)
     }
 
     private fun handleDisconnectIntent(source: Intent?) {
@@ -186,12 +216,41 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
     }
 
-    private fun startConnectionService(pcName: String, status: String, isStart: Boolean) {
+    private fun handleNavigationIntent(source: Intent?) {
+        if (source?.action != ConnectionForegroundService.ACTION_NAVIGATE) return
+        val tab = source.getIntExtra(ConnectionForegroundService.EXTRA_NAVIGATION_TAB, 0)
+        if (tab !in 0..5) return
+        pendingNavigationRequest = tab
+        source.action = null
+        Handler(Looper.getMainLooper()).post {
+            connectionChannel?.invokeMethod("navigateToTab", tab)
+        }
+    }
+
+    private fun isNotificationAccessEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            "enabled_notification_listeners",
+        ) ?: return false
+        val expected = ComponentName(this, VPadNotificationListenerService::class.java)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    }
+
+    private fun startConnectionService(
+        pcName: String,
+        status: String,
+        isStart: Boolean,
+        call: io.flutter.plugin.common.MethodCall,
+    ) {
         val serviceIntent = Intent(this, ConnectionForegroundService::class.java).apply {
             action = if (isStart) ConnectionForegroundService.ACTION_START
                 else ConnectionForegroundService.ACTION_UPDATE
             putExtra(ConnectionForegroundService.EXTRA_PC_NAME, pcName.take(80))
             putExtra(ConnectionForegroundService.EXTRA_STATUS, status.take(32))
+            putExtra(ConnectionForegroundService.EXTRA_PC_HOST, call.argument<String>("pcHost") ?: "")
+            putExtra(ConnectionForegroundService.EXTRA_PC_PORT, call.argument<Int>("pcPort") ?: 8765)
+            putExtra(ConnectionForegroundService.EXTRA_TOKEN, call.argument<String>("token") ?: "")
+            putExtra(ConnectionForegroundService.EXTRA_FINGERPRINT, call.argument<String>("fingerprint") ?: "")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(serviceIntent)
