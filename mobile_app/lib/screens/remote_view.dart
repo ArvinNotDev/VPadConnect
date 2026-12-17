@@ -1,13 +1,19 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_action_service.dart';
+import '../services/remote_input_service.dart';
+import '../services/file_transfer_service.dart';
 
 class RemoteView extends StatefulWidget {
-  const RemoteView({required this.session, super.key});
+  const RemoteView({required this.session, required this.input, super.key});
 
   final PairedSession session;
+  final RemoteInputService input;
 
   @override
   State<RemoteView> createState() => _RemoteViewState();
@@ -15,6 +21,10 @@ class RemoteView extends StatefulWidget {
 
 class _RemoteViewState extends State<RemoteView> {
   late final RemoteActionService _actions;
+  late final FileTransferService _fileTransfers;
+  List<RemoteFile> _remoteFiles = [];
+  bool _loadingFiles = false;
+  bool _transferringFile = false;
   final TextEditingController _textController = TextEditingController();
   final FocusNode _textFocusNode = FocusNode();
   final TextEditingController _clipboardController = TextEditingController();
@@ -36,12 +46,15 @@ class _RemoteViewState extends State<RemoteView> {
   void initState() {
     super.initState();
     _actions = RemoteActionService(widget.session);
+    _fileTransfers = FileTransferService(widget.session);
+    widget.input.clipboardSyncEnabled.addListener(_handleClipboardSyncChanged);
     _textController.addListener(_handleLiveSelectionChange);
     _refreshStatus();
   }
 
   @override
   void dispose() {
+    widget.input.clipboardSyncEnabled.removeListener(_handleClipboardSyncChanged);
     _textController.removeListener(_handleLiveSelectionChange);
     _textController.dispose();
     _textFocusNode.dispose();
@@ -51,6 +64,94 @@ class _RemoteViewState extends State<RemoteView> {
   }
 
   bool _allowed(String permission) => _capabilities.contains(permission);
+
+  void _handleClipboardSyncChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refreshFiles() async {
+    if (!_allowed('file_transfer') || _loadingFiles) return;
+    setState(() => _loadingFiles = true);
+    try {
+      final files = await _fileTransfers.listFiles();
+      if (mounted) setState(() => _remoteFiles = files);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loadingFiles = false);
+    }
+  }
+
+  Future<void> _uploadFile() async {
+    if (!_allowed('file_transfer') || _transferringFile) return;
+    final selection = await FilePicker.platform.pickFiles(
+      allowMultiple: false,
+      withData: false,
+    );
+    if (selection == null || selection.files.isEmpty) return;
+    final path = selection.files.single.path;
+    if (path == null) {
+      _showTransferMessage('This file provider did not expose a readable file path.');
+      return;
+    }
+    setState(() => _transferringFile = true);
+    try {
+      final result = await _fileTransfers.upload(File(path));
+      _showTransferMessage('Uploaded ${result.name} to this PC.');
+      await _refreshFiles();
+    } catch (error) {
+      _showTransferMessage(error.toString());
+    } finally {
+      if (mounted) setState(() => _transferringFile = false);
+    }
+  }
+
+  Future<void> _downloadFile(RemoteFile file) async {
+    if (!_allowed('file_transfer') || _transferringFile) return;
+    final directoryPath = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Choose a destination folder',
+    );
+    if (directoryPath == null) return;
+    setState(() => _transferringFile = true);
+    try {
+      final saved = await _fileTransfers.download(file, Directory(directoryPath));
+      _showTransferMessage('Saved ${saved.path}.');
+    } catch (error) {
+      _showTransferMessage(error.toString());
+    } finally {
+      if (mounted) setState(() => _transferringFile = false);
+    }
+  }
+
+  Future<void> _deleteRemoteFile(RemoteFile file) async {
+    if (file.direction != 'phone_to_pc' || _transferringFile) return;
+    setState(() => _transferringFile = true);
+    try {
+      await _fileTransfers.delete(file);
+      await _refreshFiles();
+    } catch (error) {
+      _showTransferMessage(error.toString());
+    } finally {
+      if (mounted) setState(() => _transferringFile = false);
+    }
+  }
+
+  void _showTransferMessage(String value) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(value)),
+    );
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '${bytes} B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
 
   Future<void> _refreshStatus() async {
     setState(() {
@@ -75,6 +176,9 @@ class _RemoteViewState extends State<RemoteView> {
         _operatingSystem = (result['operating_system'] ?? 'Desktop').toString();
         _loading = false;
       });
+      if (_allowed('file_transfer')) {
+        _refreshFiles();
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -790,6 +894,20 @@ class _RemoteViewState extends State<RemoteView> {
           enabled: _allowed('clipboard') && !_loading,
           child: Column(
             children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: widget.input.clipboardSyncEnabled.value,
+                onChanged: !_allowed('clipboard_sync') || _loading
+                    ? null
+                    : widget.input.setClipboardSyncEnabled,
+                title: const Text('Automatic two-way sync'),
+                subtitle: Text(
+                  _allowed('clipboard_sync')
+                      ? 'Keep phone and PC text in sync while permitted by Android.'
+                      : 'Enable this permission for this phone in the Windows app.',
+                  style: const TextStyle(color: AppTheme.muted, fontSize: 11),
+                ),
+              ),
               TextField(
                 controller: _clipboardController,
                 minLines: 2,
@@ -820,6 +938,94 @@ class _RemoteViewState extends State<RemoteView> {
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        _RemoteCard(
+          title: 'File transfer',
+          subtitle: 'Send files to the PC and download files from its shared folder (100 MB limit).',
+          enabled: _allowed('file_transfer') && !_loading,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: !_allowed('file_transfer') || _transferringFile
+                          ? null
+                          : _uploadFile,
+                      icon: _transferringFile
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.upload_file_rounded),
+                      label: const Text('Send to PC'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Refresh PC files',
+                    onPressed: !_allowed('file_transfer') || _loadingFiles
+                        ? null
+                        : _refreshFiles,
+                    icon: _loadingFiles
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (_remoteFiles.isEmpty && !_loadingFiles)
+                const Text(
+                  'No files are available. Place PC-to-phone files in the VPadConnect shared transfer folder.',
+                  style: TextStyle(color: AppTheme.muted, fontSize: 11),
+                ),
+              ..._remoteFiles.map((file) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      file.direction == 'pc_to_phone'
+                          ? Icons.download_rounded
+                          : Icons.upload_rounded,
+                    ),
+                    title: Text(
+                      file.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${_formatFileSize(file.size)} · ${file.direction == 'pc_to_phone' ? 'From PC' : 'Sent from phone'}',
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 10),
+                    ),
+                    trailing: Wrap(
+                      spacing: 0,
+                      children: [
+                        IconButton(
+                          tooltip: 'Download',
+                          onPressed: _transferringFile
+                              ? null
+                              : () => _downloadFile(file),
+                          icon: const Icon(Icons.download_rounded),
+                        ),
+                        if (file.direction == 'phone_to_pc')
+                          IconButton(
+                            tooltip: 'Delete from PC',
+                            onPressed: _transferringFile
+                                ? null
+                                : () => _deleteRemoteFile(file),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                          ),
+                      ],
+                    ),
+                  )),
             ],
           ),
         ),
