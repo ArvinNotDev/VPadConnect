@@ -120,6 +120,32 @@ class ConnectionForegroundService {
     }
   }
 
+  Future<bool> isNotificationListenerConnected() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isNotificationListenerConnected',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> requestNotificationListenerRebind() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestNotificationListenerRebind',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<void> openNotificationAccessSettings() async {
     try {
       await _channel.invokeMethod<void>('openNotificationAccessSettings');
