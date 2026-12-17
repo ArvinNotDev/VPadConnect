@@ -130,8 +130,8 @@ class WindowsNotificationService:
     def notify_mobile_notification(self, title: str, message: str) -> bool:
         """Queue a notification received from an explicitly trusted mobile companion."""
         clean_title = self._clean_text(title)[:100] or "Phone notification"
-        clean_message = self._clean_text(message)[:500]
-        if not clean_message or not sys.platform.startswith("win"):
+        clean_message = self._clean_text(message)[:500] or "New notification"
+        if not sys.platform.startswith("win"):
             return False
         payload = (clean_title, clean_message, "info")
         with self._lock:
