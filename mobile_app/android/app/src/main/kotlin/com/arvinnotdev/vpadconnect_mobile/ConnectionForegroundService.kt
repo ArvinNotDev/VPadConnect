@@ -95,6 +95,10 @@ class ConnectionForegroundService : Service() {
                     val persisted = preferences.edit()
                         .putBoolean("connection_active", true)
                         .putString(EXTRA_PC_NAME, pcName)
+                        .remove(EXTRA_PC_HOST)
+                        .remove(EXTRA_PC_PORT)
+                        .remove(EXTRA_TOKEN)
+                        .remove(EXTRA_FINGERPRINT)
                         .commit()
                     check(persisted) { "Could not persist connection state" }
                 } catch (_: Exception) {
@@ -290,9 +294,18 @@ class ConnectionForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        preferences.edit().putBoolean("connection_active", false).commit()
+        CompanionCredentialStore.clear(applicationContext)
+        releaseConnectionLocks()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        // Keep the active marker for START_STICKY recovery after system process eviction.
-        // Explicit user disconnects clear it in ACTION_STOP before this callback.
+        // A system-initiated recreation keeps the encrypted session state intact.
+        // Explicit disconnect and user task removal clear it before this callback.
         releaseConnectionLocks()
         batteryWorker.shutdownNow()
         super.onDestroy()
