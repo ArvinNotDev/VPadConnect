@@ -53,7 +53,9 @@ class VPadNotificationListenerService : NotificationListenerService() {
         try {
             // Android can temporarily detach notification listeners. Ask the system
             // to bind this declared service again instead of waiting for an app restart.
-            requestRebind(ComponentName(applicationContext, VPadNotificationListenerService::class.java))
+            NotificationListenerService.requestRebind(
+                ComponentName(applicationContext, VPadNotificationListenerService::class.java),
+            )
         } catch (error: SecurityException) {
             Log.w(TAG, "Notification listener rebind was denied; access may have been revoked", error)
         } catch (error: IllegalStateException) {
