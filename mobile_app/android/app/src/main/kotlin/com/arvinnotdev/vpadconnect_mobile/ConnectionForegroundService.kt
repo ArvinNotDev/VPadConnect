@@ -293,11 +293,30 @@ class ConnectionForegroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        preferences.edit().putBoolean("connection_active", false).commit()
-        CompanionCredentialStore.clear(applicationContext)
-        releaseConnectionLocks()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        try {
+            batteryWorker.execute {
+                // Close the authenticated desktop session even if Flutter's Activity
+                // remains alive after the user removes its task from Recents.
+                CompanionTransport.postJson(
+                    applicationContext,
+                    "/api/disconnect",
+                    emptyMap<String, Any>(),
+                )
+                preferences.edit().putBoolean("connection_active", false).commit()
+                CompanionCredentialStore.clear(applicationContext)
+                handler.post {
+                    releaseConnectionLocks()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            preferences.edit().putBoolean("connection_active", false).commit()
+            CompanionCredentialStore.clear(applicationContext)
+            releaseConnectionLocks()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
