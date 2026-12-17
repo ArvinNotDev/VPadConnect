@@ -35,7 +35,7 @@ The Windows application must be running, and the phone and PC must be on the sam
 
 - QR pairing parses the desktop URL fragment and pins the SHA-256 fingerprint of the certificate's DER bytes.
 - Manual pairing obtains the public server fingerprint and asks the user to compare it with the Windows UI before sending pairing credentials.
-- The live session token remains in memory. The installation identifier, trusted PC identity, pinned certificate fingerprint, and resume token are stored through Android secure storage.
+- The active Dart session token remains in memory. While the Android foreground service is active, its reconnect credential (PC host, session token, and pinned TLS fingerprint) is separately encrypted with AES-GCM using an Android Keystore key; explicit disconnect and task removal clear it. The installation identifier, trusted PC identity, pinned certificate fingerprint, and long-lived resume token are stored through Android secure storage.
 - Input uses authenticated WSS and waits for the server's `ready` response. When WSS is unavailable, the client posts a bare state object to `/api/state` with the same Bearer token and pinned HTTPS certificate.
 - Only the desktop permission model authorizes PC Remote actions.
 - The client advertises protocol version 1 only when `/api/info` confirms that the server supports version negotiation. Older V1 desktop builds continue to receive the legacy action request shape.
@@ -56,7 +56,7 @@ The Windows application must be running, and the phone and PC must be on the sam
 - Automatic two-way text clipboard synchronization is opt-in and requires the separate Windows `clipboard_sync` permission. Android phone-clipboard reads pause while the app is backgrounded because Android restricts background clipboard access; PC-to-phone updates continue over the live WebSocket.
 - Notification mirroring forwards notification title/text/package from Android to Windows. It requires user-granted Android Notification Access and the Windows `notifications` permission. VPadConnect's own and ongoing notifications are ignored.
 - Phone battery reporting sends percentage and charging state once per minute while both Android sharing and the Windows `phone_status` permission are enabled.
-- File transfer is bidirectional and uses authenticated HTTPS with the pinned desktop certificate. Individual transfers are limited to 100 MB. Phone uploads are stored in a per-device folder; PC-to-phone files must be placed in the desktop's `remote_transfers/shared` folder, which can be opened from the Windows Web Companion page.
+- File transfer is bidirectional and uses authenticated HTTPS with the pinned desktop certificate. Individual transfers are limited to 100 MB. Phone uploads are stored in a per-device folder that can be opened from that device's Windows permission dialog; PC-to-phone files must be placed in the desktop's `remote_transfers/shared` folder, which can be opened from the Windows Web Companion page.
 
 ## Motion controls
 
