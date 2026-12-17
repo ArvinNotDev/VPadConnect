@@ -707,3 +707,38 @@ def test_wii_remote_low_battery_is_reported(qapp):
         assert len(notifications) == 1
         assert notifications[0][0] == "Low controller battery"
         page.close()
+
+
+
+def test_mobile_notification_with_empty_body_uses_a_visible_fallback(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    delivered = threading.Event()
+
+    class FakeXmlDocument:
+        def load_xml(self, value):
+            self.xml = value
+
+    class FakeToastNotification:
+        def __init__(self, document):
+            self.document = document
+
+    class FakeNotifier:
+        def __init__(self):
+            self.notifications = []
+
+        def show(self, notification):
+            self.notifications.append(notification)
+            delivered.set()
+
+    service = WindowsNotificationService()
+    notifier = FakeNotifier()
+    service._load_backend = lambda: (FakeXmlDocument, FakeToastNotification, notifier)
+
+    assert service.notify_mobile_notification("New message", "")
+    assert delivered.wait(2.0)
+    service.shutdown()
+
+    assert len(notifier.notifications) == 1
+    xml = notifier.notifications[0].document.xml
+    assert "New message" in xml
+    assert "New notification" in xml
