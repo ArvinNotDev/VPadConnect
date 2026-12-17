@@ -83,7 +83,10 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         }
                     }
                     "stop" -> {
-                        stopService(Intent(this, ConnectionForegroundService::class.java))
+                        val stopIntent = Intent(this, ConnectionForegroundService::class.java).apply {
+                            action = ConnectionForegroundService.ACTION_STOP
+                        }
+                        startService(stopIntent)
                         result.success(null)
                     }
                     "getBackgroundTimeout" -> {
