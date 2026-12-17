@@ -68,6 +68,8 @@ class ConnectionForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                connectionStatus = "Disconnecting"
+                startVisibleForeground()
                 stopConnection(startId)
                 return START_NOT_STICKY
             }
