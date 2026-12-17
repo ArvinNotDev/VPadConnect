@@ -68,17 +68,7 @@ class ConnectionForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                preferences.edit().putBoolean("connection_active", false).commit()
-                CompanionCredentialStore.clear(applicationContext)
-                preferences.edit()
-                    .remove(EXTRA_PC_HOST)
-                    .remove(EXTRA_PC_PORT)
-                    .remove(EXTRA_TOKEN)
-                    .remove(EXTRA_FINGERPRINT)
-                    .commit()
-                releaseConnectionLocks()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                stopConnection(startId)
                 return START_NOT_STICKY
             }
             ACTION_START, ACTION_UPDATE -> {
@@ -227,14 +217,20 @@ class ConnectionForegroundService : Service() {
             .setShowWhen(false)
             .setContentIntent(openPendingIntent)
 
-        val disconnectIntent = Intent(this, MainActivity::class.java).apply {
-            action = ACTION_DISCONNECT_REQUESTED
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val disconnectIntent = Intent(this, ConnectionForegroundService::class.java).apply {
+            action = ACTION_STOP
         }
-        val disconnectPendingIntent = PendingIntent.getActivity(
-            this, 7302, disconnectIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val disconnectPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(
+                this, 7302, disconnectIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            PendingIntent.getService(
+                this, 7302, disconnectIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
         builder.addAction(
             Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
@@ -292,31 +288,47 @@ class ConnectionForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
+    private fun stopConnection(startId: Int? = null) {
         try {
             batteryWorker.execute {
-                // Close the authenticated desktop session even if Flutter's Activity
-                // remains alive after the user removes its task from Recents.
+                // Close the authenticated desktop session before clearing its
+                // encrypted credentials. This also handles a cold notification action.
                 CompanionTransport.postJson(
                     applicationContext,
                     "/api/disconnect",
                     emptyMap<String, Any>(),
                 )
-                preferences.edit().putBoolean("connection_active", false).commit()
+                preferences.edit()
+                    .putBoolean("connection_active", false)
+                    .remove(EXTRA_PC_HOST)
+                    .remove(EXTRA_PC_PORT)
+                    .remove(EXTRA_TOKEN)
+                    .remove(EXTRA_FINGERPRINT)
+                    .commit()
                 CompanionCredentialStore.clear(applicationContext)
                 handler.post {
                     releaseConnectionLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (startId == null) stopSelf() else stopSelf(startId)
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            preferences.edit().putBoolean("connection_active", false).commit()
+            preferences.edit()
+                .putBoolean("connection_active", false)
+                .remove(EXTRA_PC_HOST)
+                .remove(EXTRA_PC_PORT)
+                .remove(EXTRA_TOKEN)
+                .remove(EXTRA_FINGERPRINT)
+                .commit()
             CompanionCredentialStore.clear(applicationContext)
             releaseConnectionLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            if (startId == null) stopSelf() else stopSelf(startId)
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopConnection()
         super.onTaskRemoved(rootIntent)
     }
 
