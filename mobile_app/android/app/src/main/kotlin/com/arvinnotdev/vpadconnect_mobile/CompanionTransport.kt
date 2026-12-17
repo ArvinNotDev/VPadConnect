@@ -26,7 +26,7 @@ internal object CompanionTransport {
         val token = credentials.token
         val expectedFingerprint = normalize(credentials.fingerprint)
         if (host.isBlank() || token.isBlank() || expectedFingerprint.length != 64) return false
-        if (!path.startsWith("/api/") || path.contains("..") || path.contains("\\\\")) return false
+        if (!path.startsWith("/api/") || path.contains("..") || path.contains("\\")) return false
 
         var connection: HttpsURLConnection? = null
         return try {
