@@ -148,8 +148,6 @@ class VPadNotificationListenerService : NotificationListenerService() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val messageBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-                ?.mapNotNull { it as? Bundle }
-                ?.toTypedArray()
             if (!messageBundles.isNullOrEmpty()) {
                 val latestMessage = Notification.MessagingStyle.Message
                     .getMessagesFromBundleArray(messageBundles)
