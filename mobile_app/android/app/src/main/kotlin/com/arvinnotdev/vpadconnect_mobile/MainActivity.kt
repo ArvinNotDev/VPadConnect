@@ -34,6 +34,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var connectionChannel: MethodChannel? = null
     private var pendingDisconnectRequest = false
     private var pendingNavigationRequest: Int? = null
+    private var notificationPermissionResult: MethodChannel.Result? = null
+    private val notificationPermissionRequestCode = 7303
 
     private val connectionPreferences by lazy {
         getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
@@ -64,18 +66,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         val status = call.argument<String>("status") ?: "Connected"
                         try {
                             startConnectionService(pcName, status, call.method == "start", call)
-                            if (call.method == "start" && Build.VERSION.SDK_INT >= 33 &&
-                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                                PackageManager.PERMISSION_GRANTED &&
-                                !connectionPreferences.getBoolean("notification_permission_requested", false)) {
-                                connectionPreferences.edit()
-                                    .putBoolean("notification_permission_requested", true)
-                                    .apply()
-                                requestPermissions(
-                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                                    7303,
-                                )
-                            }
                             result.success(null)
                         } catch (error: SecurityException) {
                             result.error("FOREGROUND_SERVICE_DENIED", error.message, null)
@@ -112,6 +102,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         pendingNavigationRequest = null
                         result.success(pending)
                     }
+                    "isPostNotificationsPermissionGranted" ->
+                        result.success(hasPostNotificationsPermission())
+                    "requestPostNotificationsPermission" ->
+                        requestPostNotificationsPermission(result)
+                    "openAppNotificationSettings" -> openAppNotificationSettings(result)
                     "isNotificationAccessEnabled" -> result.success(isNotificationAccessEnabled())
                     "isNotificationListenerConnected" ->
                         result.success(VPadNotificationListenerService.listenerConnected)
@@ -261,6 +256,72 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
     }
 
+    private fun hasPostNotificationsPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun requestPostNotificationsPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasPostNotificationsPermission()
+        ) {
+            result.success(true)
+            return
+        }
+        if (notificationPermissionResult != null) {
+            result.error(
+                "NOTIFICATION_PERMISSION_REQUEST_IN_PROGRESS",
+                "A notification permission request is already in progress.",
+                null,
+            )
+            return
+        }
+
+        notificationPermissionResult = result
+        try {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                notificationPermissionRequestCode,
+            )
+        } catch (error: Exception) {
+            notificationPermissionResult = null
+            result.error(
+                "NOTIFICATION_PERMISSION_REQUEST_FAILED",
+                error.message ?: "Android could not request notification permission.",
+                null,
+            )
+        }
+    }
+
+    private fun openAppNotificationSettings(result: MethodChannel.Result) {
+        try {
+            val settingsIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            } else {
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName"),
+                )
+            }
+            startActivity(settingsIntent)
+            result.success(null)
+        } catch (error: ActivityNotFoundException) {
+            result.error(
+                "APP_NOTIFICATION_SETTINGS_UNAVAILABLE",
+                "Android app notification settings could not be opened.",
+                null,
+            )
+        } catch (error: SecurityException) {
+            result.error(
+                "APP_NOTIFICATION_SETTINGS_DENIED",
+                error.message,
+                null,
+            )
+        }
+    }
+
     private fun isNotificationAccessEnabled(): Boolean {
         val enabled = Settings.Secure.getString(
             contentResolver,
@@ -305,6 +366,20 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             startForegroundService(serviceIntent)
         } else {
             startService(serviceIntent)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationPermissionRequestCode) {
+            val granted = hasPostNotificationsPermission()
+            val pendingResult = notificationPermissionResult
+            notificationPermissionResult = null
+            pendingResult?.success(granted)
         }
     }
 

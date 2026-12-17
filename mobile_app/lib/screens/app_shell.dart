@@ -35,6 +35,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _touchpadFocusMode = false;
   bool _gamepadImmersiveMode = false;
   bool _foregroundServiceStarted = false;
+  bool _foregroundServiceStarting = false;
+  bool _postNotificationsGranted = false;
   bool _notificationAccessEnabled = false;
   bool _notificationListenerConnected = false;
   bool _notificationMirroringEnabled = false;
@@ -65,6 +67,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _loadNativePreferences() async {
+    final postNotificationsGranted =
+        await _nativeConnectionService.isPostNotificationsPermissionGranted();
     final notificationAccess =
         await _nativeConnectionService.isNotificationAccessEnabled();
     var notificationListenerConnected =
@@ -85,6 +89,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
     if (!mounted) return;
     setState(() {
+      _postNotificationsGranted = postNotificationsGranted;
       _notificationAccessEnabled = notificationAccess;
       _notificationListenerConnected = notificationListenerConnected;
       _notificationMirroringEnabled = notificationMirror;
@@ -139,6 +144,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await _refreshNotificationListenerState();
   }
 
+  Future<void> _openAppNotificationSettings() async {
+    await _nativeConnectionService.openAppNotificationSettings();
+  }
+
   Future<void> _setPhoneBatterySharing(bool enabled) async {
     await _nativeConnectionService.savePhoneBatterySharingEnabled(enabled);
     if (mounted) setState(() => _phoneBatterySharingEnabled = enabled);
@@ -174,15 +183,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ? widget.session.baseUri.host
         : widget.session.pcName;
     if (!_foregroundServiceStarted) {
-      _foregroundServiceStarted = true;
-      await _nativeConnectionService.start(
-        pcName: pcName,
-        status: status,
-        pcHost: widget.session.baseUri.host,
-        pcPort: widget.session.baseUri.port,
-        token: widget.session.token,
-        fingerprint: widget.session.fingerprint,
-      );
+      if (_foregroundServiceStarting) return;
+      _foregroundServiceStarting = true;
+      try {
+        // Request Android 13+ notification permission before starting the
+        // persistent foreground service, matching Auralis's native bridge flow.
+        final permissionGranted =
+            await _nativeConnectionService.requestPostNotificationsPermission();
+        if (!mounted) return;
+        setState(() => _postNotificationsGranted = permissionGranted);
+        if (!_input.connected.value ||
+            _input.status.value == 'Session expired' ||
+            _input.status.value == 'Disconnected') {
+          return;
+        }
+        _foregroundServiceStarted = true;
+        await _nativeConnectionService.start(
+          pcName: pcName,
+          status: status,
+          pcHost: widget.session.baseUri.host,
+          pcPort: widget.session.baseUri.port,
+          token: widget.session.token,
+          fingerprint: widget.session.fingerprint,
+        );
+      } finally {
+        _foregroundServiceStarting = false;
+      }
     } else {
       await _nativeConnectionService.update(
         pcName: pcName,
@@ -280,6 +306,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         notificationMirroringEnabled: _notificationMirroringEnabled,
         onNotificationMirroringChanged: _setNotificationMirroring,
         onOpenNotificationSettings: _repairNotificationListener,
+        postNotificationsGranted: _postNotificationsGranted,
+        onOpenAppNotificationSettings: _openAppNotificationSettings,
         phoneBatterySharingEnabled: _phoneBatterySharingEnabled,
         onPhoneBatterySharingChanged: _setPhoneBatterySharing,
       ),
@@ -652,6 +680,8 @@ class InfoView extends StatelessWidget {
     required this.notificationMirroringEnabled,
     required this.onNotificationMirroringChanged,
     required this.onOpenNotificationSettings,
+    required this.postNotificationsGranted,
+    required this.onOpenAppNotificationSettings,
     required this.phoneBatterySharingEnabled,
     required this.onPhoneBatterySharingChanged,
     super.key,
@@ -665,6 +695,8 @@ class InfoView extends StatelessWidget {
   final bool notificationMirroringEnabled;
   final ValueChanged<bool> onNotificationMirroringChanged;
   final VoidCallback onOpenNotificationSettings;
+  final bool postNotificationsGranted;
+  final VoidCallback onOpenAppNotificationSettings;
   final bool phoneBatterySharingEnabled;
   final ValueChanged<bool> onPhoneBatterySharingChanged;
 
@@ -824,6 +856,23 @@ class InfoView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  if (!postNotificationsGranted) ...[
+                    const _InfoBanner(
+                      icon: Icons.notifications_off_outlined,
+                      text:
+                          'Android notification permission is not granted. The foreground connection can still run, but its persistent notification will not appear in the notification drawer.',
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: onOpenAppNotificationSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                        label: const Text('Open app notification settings'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: notificationMirroringEnabled,

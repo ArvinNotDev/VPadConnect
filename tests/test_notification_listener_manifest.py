@@ -33,3 +33,30 @@ def test_notification_listener_is_registered_as_a_system_bound_service():
         for action in service.findall("./intent-filter/action")
     }
     assert "android.service.notification.NotificationListenerService" in actions
+
+
+def test_post_notifications_uses_a_native_runtime_permission_result():
+    root = Path(__file__).resolve().parents[1]
+    manifest = root / "mobile_app" / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+    assert "android.permission.POST_NOTIFICATIONS" in manifest.read_text(encoding="utf-8")
+
+    activity = (
+        root
+        / "mobile_app"
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "kotlin"
+        / "com"
+        / "arvinnotdev"
+        / "vpadconnect_mobile"
+        / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+
+    assert '"requestPostNotificationsPermission"' in activity
+    assert "requestPermissions(" in activity
+    assert "override fun onRequestPermissionsResult(" in activity
+    assert "pendingResult?.success(granted)" in activity
+    assert "hasPostNotificationsPermission()" in activity
+

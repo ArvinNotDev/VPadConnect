@@ -110,6 +110,42 @@ class ConnectionForegroundService {
     }
   }
 
+  Future<bool> isPostNotificationsPermissionGranted() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isPostNotificationsPermissionGranted',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> requestPostNotificationsPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestPostNotificationsPermission',
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> openAppNotificationSettings() async {
+    try {
+      await _channel.invokeMethod<void>('openAppNotificationSettings');
+    } on PlatformException {
+      // Android may refuse to open app notification settings.
+    } on MissingPluginException {
+      // Native settings are available only on Android.
+    }
+  }
+
   Future<bool> isNotificationAccessEnabled() async {
     try {
       return await _channel.invokeMethod<bool>('isNotificationAccessEnabled') ?? false;
