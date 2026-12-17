@@ -548,7 +548,15 @@ class WebRemotePage(QWidget):
         if not self.web_server.running:
             return
         import time
-        names = tuple(self.web_server.connected_clients)
+        sessions = self.web_server.sessions_snapshot()
+        names = tuple(sorted(
+            (
+                f"{item.get('name', 'Mobile Device')} · {item['phone_battery_percent']}%"
+                if type(item.get("phone_battery_percent")) is int
+                else str(item.get("name") or "Mobile Device")
+            )
+            for item in sessions
+        ))
         count = len(names)
         self.client_list_header.setText(tr("CONNECTED BROWSERS · {count}", self._language).format(count=count))
         if names != self._last_clients:
@@ -635,6 +643,10 @@ class WebRemotePage(QWidget):
             ("app_launch", "Approved app shortcuts"),
             ("presentation", "Presentation controls"),
             ("power", "Power actions"),
+            ("clipboard_sync", "Automatic clipboard synchronization"),
+            ("notifications", "Phone notification mirroring"),
+            ("phone_status", "Phone battery status"),
+            ("file_transfer", "Secure file transfer"),
         ):
             check = QCheckBox(label)
             check.setChecked(bool(current.get(key, False)))
