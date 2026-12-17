@@ -1265,3 +1265,27 @@ def test_mobile_clipboard_sync_is_permission_gated_and_deduplicated(monkeypatch)
             {"type": "clipboard_update", "origin": "mobile", "text": "hello"},
         )
     ]
+
+
+
+def test_phone_battery_status_expires_when_no_recent_update():
+    import time
+
+    from core.web_remote import WebRemoteServer
+
+    session = {
+        "uuid": "phone-1",
+        "name": "Test phone",
+        "gamepad_available": False,
+        "phone_battery_percent": 42,
+        "phone_charging": False,
+        "phone_status_updated_at": time.monotonic() - 181,
+    }
+    stale = WebRemoteServer._session_event_payload(session)
+    assert stale["phone_battery_percent"] is None
+    assert stale["phone_charging"] is None
+
+    session["phone_status_updated_at"] = time.monotonic()
+    fresh = WebRemoteServer._session_event_payload(session)
+    assert fresh["phone_battery_percent"] == 42
+    assert fresh["phone_charging"] is False
