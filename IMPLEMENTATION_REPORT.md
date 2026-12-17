@@ -2,23 +2,23 @@
 
 ## Remote Companion background and sharing branch — 2026-12-17
 
-This section documents the additional work on \`feature/remote-companion-background-sync\`. The earlier mobile engineering report follows as historical context.
+This section documents the additional work on `feature/remote-companion-background-sync`. The earlier mobile engineering report follows as historical context.
 
 ### Implemented
 
-- **Two-way file transfer:** authenticated HTTPS endpoints use the existing pinned desktop certificate and a 100 MB per-file limit. Phone uploads are stored under a per-device directory. PC-to-phone files are read from \`remote_transfers/shared\`; the Windows Web Companion page now opens that folder directly.
+- **Two-way file transfer:** authenticated HTTPS endpoints use the existing pinned desktop certificate and a 100 MB per-file limit. Phone uploads are stored under a per-device directory. PC-to-phone files are read from `remote_transfers/shared`; the Windows Web Companion page now opens that folder directly.
 - **Two-way text clipboard synchronization:** opt-in on Android and permission-gated per trusted device on Windows. The desktop samples its clipboard only while an authorized device is subscribed. SHA-256 content digests suppress echo loops. Android only reads the phone clipboard while foregrounded; this is a platform privacy restriction, not a missing background timer.
-- **Notification mirroring:** Android's \`NotificationListenerService\` forwards notification title/text/package to the paired Windows desktop only after Android Notification Access and the desktop's separate \`notifications\` permission are enabled. Ongoing notifications and VPadConnect's own notifications are ignored.
+- **Notification mirroring:** Android's `NotificationListenerService` forwards notification title/text/package to the paired Windows desktop only after Android Notification Access and the desktop's separate `notifications` permission are enabled. Ongoing notifications and VPadConnect's own notifications are ignored.
 - **Phone battery reporting:** the Android foreground service posts battery percentage and charging state once per minute while both sides have enabled the feature. Windows shows the latest percentage and charging indicator in the connected-device list.
-- **Background connection lifecycle:** the Dart WebSocket and its heartbeat/reconnect timers are not closed by the Flutter app's pause/background callback. The Android \`connectedDevice\` foreground service displays an ongoing notification, holds partial CPU and Wi-Fi locks, and exposes Disconnect, Gamepad, and PC Remote actions. Tapping the notification body opens the app.
+- **Background connection lifecycle:** the Dart WebSocket and its heartbeat/reconnect timers are not closed by the Flutter app's pause/background callback. The Android `connectedDevice` foreground service displays an ongoing notification, holds partial CPU and Wi-Fi locks, and exposes Disconnect, Gamepad, and PC Remote actions. Tapping the notification body opens the app.
 - **Credential handling:** active PC host/session token/TLS fingerprint are encrypted with AES-GCM using an Android Keystore key. Legacy plaintext credential preferences are removed on the next service start. Explicit Disconnect and task removal clear the active flag and encrypted credentials.
 - Added focused backend tests for opt-in defaults, permission checks, phone status, mirrored notifications, transfer filename validation, and phone-to-PC / PC-to-phone file transfer.
 
 ### Background and Android platform boundaries
 
-The active WebSocket remains owned by the Flutter \`RemoteInputService\`; the native foreground service does not implement a second competing WebSocket. This avoids replacing the authenticated input stream when Android moves the Activity to the background. Under ordinary background use, the foreground service and locks help keep the app process and network active while the Dart heartbeat/reconnect loop continues.
+The active WebSocket remains owned by the Flutter `RemoteInputService`; the native foreground service does not implement a second competing WebSocket. This avoids replacing the authenticated input stream when Android moves the Activity to the background. Under ordinary background use, the foreground service and locks help keep the app process and network active while the Dart heartbeat/reconnect loop continues.
 
-No Android API can guarantee a permanent WebSocket through Force Stop, device shutdown/reboot, process termination, Doze/vendor battery restrictions, Wi-Fi loss, or a server shutdown. If Android kills the app process and later recreates only the native sticky service, that service can restore its own notification and native HTTP tasks from encrypted credentials, but it cannot recreate the Dart WebSocket until the Flutter app resumes. A user Disconnect or removal of the app task intentionally ends the connection.
+No Android API can guarantee a permanent WebSocket through Force Stop, device shutdown/reboot, process termination, Doze/vendor battery restrictions, Wi-Fi loss, or a server shutdown. If Android kills the app process and later recreates only the native sticky service, that service can restore its own notification and native HTTP tasks from encrypted credentials, but it cannot recreate the Dart WebSocket until the Flutter app resumes. A user Disconnect or removal of the app task intentionally ends the connection. The previous background-timeout disconnect behavior is superseded on this branch: the app no longer automatically disconnects just because it has remained in the background.
 
 Android restricts reading clipboard contents while an app is backgrounded. Consequently, automatic phone-to-PC clipboard capture pauses in the background. PC-to-phone updates can still be received over the live WebSocket and placed on the phone clipboard. This behavior is intentional and does not attempt to bypass Android privacy controls.
 
@@ -28,7 +28,7 @@ The notification channel uses low importance so the persistent foreground notifi
 
 - New backend tests were added but were not executed here.
 - No local project checkout was available in this execution environment. Flask/simple-websocket, Flutter/Dart, and Android SDK validation could therefore not be run.
-- No Python compile check, \`pytest\`, \`dart format\`, \`flutter analyze\`, Flutter tests, APK build, Android manifest merge, or physical-device verification is claimed for this branch.
+- No Python compile check, `pytest`, `dart format`, `flutter analyze`, Flutter tests, APK build, Android manifest merge, or physical-device verification is claimed for this branch.
 - Before release, run the focused Python suite, full Flutter analysis/tests, release APK build, and on-device checks for background WebSocket continuity, screen-off / Wi-Fi transition recovery, foreground notification actions, clipboard behavior, notification access revocation, battery reporting, and large-file transfer/cancellation.
 
 ---
