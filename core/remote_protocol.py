@@ -16,6 +16,10 @@ PROTOCOL_CAPABILITIES = (
     "controller_layout_preview",
     "remote_actions",
     "tls_certificate_pinning",
+    "clipboard_sync",
+    "notification_mirroring",
+    "phone_battery_status",
+    "secure_file_transfer",
 )
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
