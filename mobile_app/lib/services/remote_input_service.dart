@@ -32,6 +32,16 @@ class RemoteInputService {
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<bool> clipboardSyncEnabled = ValueNotifier<bool>(false);
   final ValueNotifier<String?> clipboardUpdates = ValueNotifier<String?>(null);
+  final ValueNotifier<List<Map<String, dynamic>>> transferRequests =
+      ValueNotifier<List<Map<String, dynamic>>>(const []);
+
+  void updateTransferRequest(String requestId, String status) {
+    transferRequests.value = transferRequests.value
+        .map((item) => item['request_id'] == requestId
+            ? {...item, 'status': status}
+            : item)
+        .toList(growable: false);
+  }
 
   WebSocket? _socket;
   HttpClient? _client;
@@ -230,6 +240,28 @@ class RemoteInputService {
         clipboardUpdates.value = text;
         Clipboard.setData(ClipboardData(text: text));
       }
+      return;
+    }
+    if (packet['type'] == 'file_transfer_request' &&
+        packet['request_id'] is String) {
+      final incoming = Map<String, dynamic>.from(packet)
+        ..['status'] = 'waiting';
+      transferRequests.value = [
+        incoming,
+        ...transferRequests.value.where(
+          (item) => item['request_id'] != incoming['request_id'],
+        ),
+      ];
+      return;
+    }
+    if (packet['type'] == 'file_transfer_decision' &&
+        packet['request_id'] is String) {
+      final requestId = packet['request_id'];
+      transferRequests.value = transferRequests.value
+          .map((item) => item['request_id'] == requestId
+              ? {...item, 'status': packet['status']}
+              : item)
+          .toList(growable: false);
       return;
     }
     if (packet['type'] == 'monitor_data' &&
@@ -796,5 +828,6 @@ class RemoteInputService {
     layoutPreview.dispose();
     clipboardSyncEnabled.dispose();
     clipboardUpdates.dispose();
+    transferRequests.dispose();
   }
 }

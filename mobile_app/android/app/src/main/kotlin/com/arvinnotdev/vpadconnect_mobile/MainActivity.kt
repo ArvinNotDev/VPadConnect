@@ -2,6 +2,7 @@ package com.arvinnotdev.vpadconnect_mobile
 
 import android.Manifest
 import android.content.Context
+import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -10,15 +11,25 @@ import android.hardware.SensorManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.content.ComponentName
+import android.content.ContentUris
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import android.view.WindowManager
+import android.webkit.MimeTypeMap
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.Executors
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.EventChannel
@@ -36,6 +47,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var pendingNavigationRequest: Int? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private val notificationPermissionRequestCode = 7303
+    private var transferDirectoryResult: MethodChannel.Result? = null
+    private val transferDirectoryRequestCode = 7304
+    private val transferIo = Executors.newSingleThreadExecutor()
 
     private val connectionPreferences by lazy {
         getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
@@ -204,6 +218,91 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             }
         }
 
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.arvinnotdev.vpadconnect/files",
+        ).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "getTransferDestination" -> result.success(
+                        connectionPreferences.getString("transfer_directory_uri", null)
+                            ?: "downloads",
+                    )
+                    "pickTransferDestination" -> pickTransferDestination(result)
+                    "saveIncomingFile" -> {
+                        val sourcePath = call.argument<String>("sourcePath")
+                        val name = call.argument<String>("name")
+                        if (sourcePath == null || name == null) {
+                            result.error("INVALID_FILE", "The incoming file data is invalid.", null)
+                        } else {
+                            transferIo.execute {
+                                try {
+                                    val location = saveIncomingFile(File(sourcePath), name)
+                                    runOnUiThread { result.success(location) }
+                                } catch (error: SecurityException) {
+                                    runOnUiThread {
+                                        result.error(
+                                            "TRANSFER_DESTINATION_ACCESS_LOST",
+                                            "Android no longer grants access to the selected folder. Choose it again.",
+                                            null,
+                                        )
+                                    }
+                                } catch (error: IOException) {
+                                    runOnUiThread {
+                                        result.error(
+                                            "TRANSFER_STORAGE_ERROR",
+                                            error.message ?: "Could not save the complete file. Check free space.",
+                                            null,
+                                        )
+                                    }
+                                } catch (error: Exception) {
+                                    runOnUiThread { result.error("TRANSFER_ERROR", error.message, null) }
+                                }
+                            }
+                        }
+                    }
+                    "listTransferFiles" -> result.success(listTransferFiles())
+                    "openTransferLocation" -> {
+                        val uriText = call.argument<String>("uri")
+                        if (uriText == null || !openTransferLocation(uriText)) {
+                            result.error("FILE_UNAVAILABLE", "This file is no longer available.", null)
+                        } else result.success(null)
+                    }
+                    "isTransferLocationAvailable" -> {
+                        val uriText = call.argument<String>("uri") ?: ""
+                        result.success(isTransferLocationAvailable(uriText))
+                    }
+                    "getTransferHistory" -> result.success(
+                        connectionPreferences.getString("transfer_history", "[]") ?: "[]",
+                    )
+                    "setTransferHistory" -> {
+                        val history = call.argument<String>("history")
+                        if (history == null) {
+                            result.error("INVALID_HISTORY", "Transfer history is invalid.", null)
+                        } else {
+                            connectionPreferences.edit().putString("transfer_history", history).apply()
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: SecurityException) {
+                result.error(
+                    "TRANSFER_DESTINATION_ACCESS_LOST",
+                    "Android no longer grants access to the selected folder. Choose it again.",
+                    null,
+                )
+            } catch (error: IOException) {
+                result.error(
+                    "TRANSFER_STORAGE_ERROR",
+                    "Could not save the complete file. Check free space and the destination folder.",
+                    null,
+                )
+            } catch (error: Exception) {
+                result.error("TRANSFER_ERROR", error.message, null)
+            }
+        }
+
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, eventChannelName)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -236,6 +335,277 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         handleNavigationIntent(intent)
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == transferDirectoryRequestCode) {
+            val pending = transferDirectoryResult
+            transferDirectoryResult = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                try {
+                    val flags = (data?.flags ?: 0) and
+                        (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    connectionPreferences.edit()
+                        .putString("transfer_directory_uri", uri.toString())
+                        .apply()
+                    pending?.success("$uri")
+                } catch (error: SecurityException) {
+                    pending?.error(
+                        "TRANSFER_DESTINATION_ACCESS_LOST",
+                        "Android did not grant persistent access to this folder.",
+                        null,
+                    )
+                }
+            } else {
+                pending?.success(null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun pickTransferDestination(result: MethodChannel.Result) {
+        if (transferDirectoryResult != null) {
+            result.error("PICKER_ACTIVE", "The folder picker is already open.", null)
+            return
+        }
+        transferDirectoryResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(intent, transferDirectoryRequestCode)
+        } catch (error: ActivityNotFoundException) {
+            transferDirectoryResult = null
+            result.error("FOLDER_PICKER_UNAVAILABLE", "Android's folder picker is unavailable.", null)
+        }
+    }
+
+    private fun validateTransferName(value: String): String {
+        val name = value
+        if (
+            name.isEmpty() || name.isBlank() || name.length > 180 || name == "." || name == ".." ||
+            name.contains('/') || name.contains('\\') ||
+            name.endsWith('.') || name.endsWith(' ') ||
+            name.any { it.code < 32 || it.code == 127 }
+        ) {
+            throw IOException("The file name is invalid.")
+        }
+        return name
+    }
+
+    private fun availableTransferName(name: String, existing: Set<String>): String {
+        if (name !in existing) return name
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        var index = 1
+        while (true) {
+            val candidate = "$stem ($index)$extension"
+            if (candidate !in existing) return candidate
+            index++
+        }
+    }
+
+    private fun existingTreeNames(tree: Uri): Set<String> {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree,
+            DocumentsContract.getTreeDocumentId(tree),
+        )
+        val names = mutableSetOf<String>()
+        contentResolver.query(
+            children,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val column = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (column >= 0) names.add(cursor.getString(column))
+            }
+        }
+        return names
+    }
+
+    private fun saveIncomingFile(source: File, rawName: String): String {
+        if (!source.isFile) throw IOException("The temporary download is missing.")
+        val name = validateTransferName(rawName)
+        val treeText = connectionPreferences.getString("transfer_directory_uri", null)
+        if (treeText != null) {
+            val tree = Uri.parse(treeText)
+            val finalName = availableTransferName(name, existingTreeNames(tree))
+            val documentId = DocumentsContract.getTreeDocumentId(tree)
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+            val temporaryName = ".vpadconnect-${System.currentTimeMillis()}.part"
+            val target = DocumentsContract.createDocument(
+                contentResolver,
+                parent,
+                "application/octet-stream",
+                temporaryName,
+            ) ?: throw IOException("Android could not create the destination file.")
+            try {
+                contentResolver.openOutputStream(target, "w")?.use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output, 1024 * 1024) }
+                } ?: throw IOException("Android could not open the destination file.")
+                return DocumentsContract.renameDocument(contentResolver, target, finalName)?.toString()
+                    ?: throw IOException("Android could not finalize the received file.")
+            } catch (error: Exception) {
+                runCatching { DocumentsContract.deleteDocument(contentResolver, target) }
+                throw error
+            }
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            throw IOException("Choose a folder with Android's folder picker on this Android version.")
+        }
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/VPadConnect/"
+        val names = existingDownloadNames(relativePath)
+        val finalName = availableTransferName(name, names)
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, finalName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeTypeForName(finalName))
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val target = contentResolver.insert(collection, values)
+            ?: throw IOException("Android could not create a file in Downloads.")
+        try {
+            contentResolver.openOutputStream(target, "w")?.use { output ->
+                FileInputStream(source).use { input -> input.copyTo(output, 1024 * 1024) }
+            } ?: throw IOException("Android could not open the Downloads file.")
+            contentResolver.update(target, ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }, null, null)
+            return target.toString()
+        } catch (error: Exception) {
+            contentResolver.delete(target, null, null)
+            throw error
+        }
+    }
+
+    private fun existingDownloadNames(relativePath: String): Set<String> {
+        val names = mutableSetOf<String>()
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        contentResolver.query(
+            collection,
+            arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+            "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+            arrayOf(relativePath),
+            null,
+        )?.use { cursor ->
+            val column = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (column >= 0) names.add(cursor.getString(column))
+            }
+        }
+        return names
+    }
+
+    private fun mimeTypeForName(name: String): String {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: "application/octet-stream"
+    }
+
+    private fun listTransferFiles(): List<Map<String, Any>> {
+        val treeText = connectionPreferences.getString("transfer_directory_uri", null)
+        val result = mutableListOf<Map<String, Any>>()
+        if (treeText != null) {
+            val tree = Uri.parse(treeText)
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree),
+            )
+            contentResolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val typeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (nameCol < 0 || typeCol < 0 || idCol < 0) continue
+                    val mime = cursor.getString(typeCol)
+                    val documentId = cursor.getString(idCol)
+                    val displayName = cursor.getString(nameCol)
+                    if (displayName.startsWith(".vpadconnect-")) continue
+                    result.add(mapOf(
+                        "name" to displayName,
+                        "size" to if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L,
+                        "uri" to DocumentsContract.buildDocumentUriUsingTree(tree, documentId).toString(),
+                        "isDirectory" to (mime == DocumentsContract.Document.MIME_TYPE_DIR),
+                    ))
+                }
+            }
+            return result.sortedBy { it["name"].toString().lowercase() }
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return result
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        contentResolver.query(
+            collection,
+            arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.SIZE),
+            "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+            arrayOf("${Environment.DIRECTORY_DOWNLOADS}/VPadConnect/"),
+            "${MediaStore.Downloads.DISPLAY_NAME} COLLATE NOCASE ASC",
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
+            val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Downloads.SIZE)
+            while (cursor.moveToNext()) {
+                if (idCol < 0 || nameCol < 0) continue
+                val displayName = cursor.getString(nameCol)
+                if (displayName.startsWith(".vpadconnect-")) continue
+                val uri = ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                result.add(mapOf(
+                    "name" to displayName,
+                    "size" to if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L,
+                    "uri" to uri.toString(),
+                    "isDirectory" to false,
+                ))
+            }
+        }
+        return result
+    }
+
+    private fun isTransferLocationAvailable(uriText: String): Boolean = try {
+        val uri = Uri.parse(uriText)
+        contentResolver.query(uri, arrayOf("_display_name"), null, null, null)?.use { it.moveToFirst() } == true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun openTransferLocation(uriText: String): Boolean {
+        val uri = Uri.parse(uriText)
+        if (!isTransferLocationAvailable(uriText)) return false
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, contentResolver.getType(uri) ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            startActivity(Intent.createChooser(intent, "Open file"))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
     private fun handleDisconnectIntent(source: Intent?) {
         if (source?.action != ConnectionForegroundService.ACTION_DISCONNECT_REQUESTED) return
         pendingDisconnectRequest = true
@@ -248,7 +618,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private fun handleNavigationIntent(source: Intent?) {
         if (source?.action != ConnectionForegroundService.ACTION_NAVIGATE) return
         val tab = source.getIntExtra(ConnectionForegroundService.EXTRA_NAVIGATION_TAB, 0)
-        if (tab !in 0..5) return
+        if (tab !in 0..6) return
         pendingNavigationRequest = tab
         source.action = null
         Handler(Looper.getMainLooper()).post {

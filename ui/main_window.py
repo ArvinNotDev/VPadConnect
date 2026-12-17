@@ -33,6 +33,7 @@ from ui.pages.controller_emulation import ControllerEmulation
 from ui.pages.controllers import ControllersPage
 from ui.pages.settings import SettingsPage
 from ui.pages.web_remote import WebRemotePage
+from ui.pages.file_transfer import FileTransferPage
 from ui.pages.hotkey import HotkeyPage
 from ui.pages.profiles import ProfilesPage
 from core.settings import SettingsManager
@@ -94,13 +95,14 @@ class _CircularProfileAvatar(QLabel):
 
 class MainWindow(QMainWindow):
     gyro_shortcut_requested = Signal()
+    transfer_notification_activated = Signal(str)
 
     WINDOW_TITLE = APP_NAME
     WINDOW_WIDTH = 1180
     WINDOW_HEIGHT = 760
     MIN_WINDOW_WIDTH = 500
     MIN_WINDOW_HEIGHT = 320
-    NAV_PAGE_INDICES = (0, 1, 2, 3, 4)
+    NAV_PAGE_INDICES = (0, 1, 2, 3, 4, 5)
     IDX_CONTROLLER_EMULATION = 0
     IDX_INPUT_TEST = 1
     IDX_HOTKEY = 2
@@ -328,6 +330,7 @@ class MainWindow(QMainWindow):
             ("keyboard", "Hotkeys"),
             ("id-card", "Profiles"),
             ("sliders", "Settings"),
+            ("exchange-alt", "File Transfer"),
         ):
             self.menu.addTab(icon(glyph, "#7787a4"), label)
         self.menu.setIconSize(ICON_SIZE)
@@ -425,6 +428,12 @@ class MainWindow(QMainWindow):
             self._on_full_reset_completed
         )
 
+        self.file_transfer_page = FileTransferPage(self.web_remote_page, self)
+        self.pages.addWidget(self.file_transfer_page)
+        self.web_remote_page.transfer_request_received.connect(
+            self._on_transfer_request_received
+        )
+
         self.page_content_frame = QFrame()
         self.page_content_frame.setObjectName("page_content_frame")
         page_content_layout = QVBoxLayout(self.page_content_frame)
@@ -452,6 +461,12 @@ class MainWindow(QMainWindow):
         self._theme_transition_overlay = None
 
         self._windows_notifications = WindowsNotificationService()
+        self._windows_notifications.set_activation_handler(
+            self.transfer_notification_activated.emit
+        )
+        self.transfer_notification_activated.connect(
+            self._handle_transfer_notification_activation
+        )
         for widget in (self, *self.findChildren(QWidget)):
             widget.setMouseTracking(True)
         app.installEventFilter(self)
@@ -506,9 +521,13 @@ class MainWindow(QMainWindow):
         menu.setMinimumWidth(0)
         menu.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         menu.setElideMode(
-            Qt.TextElideMode.ElideRight
-            if compact_navigation else Qt.TextElideMode.ElideNone
+            Qt.TextElideMode.ElideNone
         )
+        required_tabs = sum(menu.tabSizeHint(i).width() for i in range(menu.count()))
+        required_width = required_tabs + target_profile_width + 12 + 40 + 40
+        self.MIN_WINDOW_WIDTH = max(500, required_width)
+        screen_width = self.screen().availableGeometry().width() if self.screen() else required_width
+        self.setMinimumWidth(min(required_width, max(1, screen_width)))
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._update_minimum_window_width()
@@ -874,7 +893,7 @@ class MainWindow(QMainWindow):
         self._track_screen(screen)
         available = screen.availableGeometry()
         self.setMinimumSize(
-            min(self.MIN_WINDOW_WIDTH, max(1, available.width())),
+            min(max(500, self.MIN_WINDOW_WIDTH), max(1, available.width())),
             min(self.MIN_WINDOW_HEIGHT, max(1, available.height())),
         )
         if self.isMaximized():
@@ -938,7 +957,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_nav_icons(self) -> None:
         colors = desktop_palette()
-        for index, glyph in enumerate(("gamepad", "chart-line", "keyboard", "id-card", "sliders")):
+        for index, glyph in enumerate(("gamepad", "chart-line", "keyboard", "id-card", "sliders", "exchange-alt")):
             tint = colors.accent_text if index == self.menu.currentIndex() else colors.muted
             self.menu.setTabIcon(index, icon(glyph, tint))
 
@@ -946,6 +965,42 @@ class MainWindow(QMainWindow):
         if 0 <= index < len(self.NAV_PAGE_INDICES):
             self.pages.setCurrentIndex(self.NAV_PAGE_INDICES[index])
             self._refresh_nav_icons()
+
+    def _on_transfer_request_received(self, request: dict) -> None:
+        if (
+            hasattr(self, "file_transfer_page")
+            and request.get("status") != "transferring"
+        ):
+            self.file_transfer_page.refresh()
+        name = str(request.get("name", "File"))
+        device = str(request.get("device_name", "Mobile device"))
+        size = FileTransferPage._size(request.get("size", 0))
+        if request.get("status") == "waiting" and request.get("direction") == "mobile_to_pc":
+            self._windows_notifications.notify_transfer_request(
+                str(request.get("request_id", "")),
+                "File transfer request",
+                f"{device} wants to send {name} ({size}).",
+            )
+        if request.get("status") == "accepted":
+            self._focus_transfer_request(str(request.get("request_id", "")))
+
+    def _focus_transfer_request(self, request_id: str) -> None:
+        self.menu.setCurrentIndex(5)
+        self.file_transfer_page.refresh()
+        self.file_transfer_page.open_request(request_id)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _handle_transfer_notification_activation(self, arguments: str) -> None:
+        parts = str(arguments).split(":")
+        if len(parts) < 2 or parts[0] != "transfer":
+            return
+        request_id = parts[1]
+        if len(parts) == 3 and parts[2] in {"accept", "decline"}:
+            accepted = parts[2] == "accept"
+            self.web_remote_page.web_server.resolve_transfer_request(request_id, accepted)
+        self._focus_transfer_request(request_id)
 
     def _sync_caption_controls(self) -> None:
         if not hasattr(self, "_window_close"):

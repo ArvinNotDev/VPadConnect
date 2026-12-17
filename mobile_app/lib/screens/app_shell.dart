@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,9 +9,11 @@ import '../models/pairing_target.dart';
 import '../services/connection_foreground_service.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_input_service.dart';
+import '../services/file_transfer_service.dart';
 import 'gamepad_view.dart' show GamepadView;
 import 'touchpad_view.dart' show TouchpadView;
 import 'remote_view.dart' show RemoteView;
+import 'file_transfer_view.dart' show FileTransferView;
 import 'system_monitor_view.dart' show SystemMonitorView;
 
 class AppShell extends StatefulWidget {
@@ -41,6 +44,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _notificationListenerConnected = false;
   bool _notificationMirroringEnabled = false;
   bool _phoneBatterySharingEnabled = false;
+  final Set<String> _promptedTransferRequests = {};
+  static const _fileChannel = MethodChannel(
+    'com.arvinnotdev.vpadconnect/files',
+  );
   late final PairingService _pairingService;
   late final ConnectionForegroundService _nativeConnectionService;
   late final RemoteInputService _input;
@@ -56,6 +63,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       pairingService: _pairingService,
     );
     _input.status.addListener(_handleConnectionState);
+    _input.transferRequests.addListener(_handleTransferRequests);
     unawaited(
       ConnectionForegroundService.installDisconnectHandler(
         _disconnectFromNotification,
@@ -67,26 +75,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _loadNativePreferences() async {
-    final postNotificationsGranted =
-        await _nativeConnectionService.isPostNotificationsPermissionGranted();
-    final notificationAccess =
-        await _nativeConnectionService.isNotificationAccessEnabled();
-    var notificationListenerConnected =
-        await _nativeConnectionService.isNotificationListenerConnected();
+    final postNotificationsGranted = await _nativeConnectionService
+        .isPostNotificationsPermissionGranted();
+    final notificationAccess = await _nativeConnectionService
+        .isNotificationAccessEnabled();
+    var notificationListenerConnected = await _nativeConnectionService
+        .isNotificationListenerConnected();
     // Android may grant Notification Access before it finishes binding the
     // listener service. Recheck briefly instead of showing a false failure.
-    for (var attempt = 0;
-        notificationAccess && !notificationListenerConnected && attempt < 5;
-        attempt++) {
+    for (
+      var attempt = 0;
+      notificationAccess && !notificationListenerConnected && attempt < 5;
+      attempt++
+    ) {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
-      notificationListenerConnected =
-          await _nativeConnectionService.isNotificationListenerConnected();
+      notificationListenerConnected = await _nativeConnectionService
+          .isNotificationListenerConnected();
     }
-    final notificationMirror =
-        await _nativeConnectionService.loadNotificationMirroringEnabled();
-    final clipboardSync = await _nativeConnectionService.loadClipboardSyncEnabled();
-    final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
+    final notificationMirror = await _nativeConnectionService
+        .loadNotificationMirroringEnabled();
+    final clipboardSync = await _nativeConnectionService
+        .loadClipboardSyncEnabled();
+    final batterySharing = await _nativeConnectionService
+        .loadPhoneBatterySharingEnabled();
     if (!mounted) return;
     setState(() {
       _postNotificationsGranted = postNotificationsGranted;
@@ -103,8 +115,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) setState(() => _notificationMirroringEnabled = enabled);
     if (!enabled) return;
 
-    final accessGranted =
-        await _nativeConnectionService.isNotificationAccessEnabled();
+    final accessGranted = await _nativeConnectionService
+        .isNotificationAccessEnabled();
     if (!accessGranted) {
       await _nativeConnectionService.openNotificationAccessSettings();
     } else {
@@ -114,17 +126,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshNotificationListenerState() async {
-    final accessGranted =
-        await _nativeConnectionService.isNotificationAccessEnabled();
-    var listenerConnected =
-        await _nativeConnectionService.isNotificationListenerConnected();
-    for (var attempt = 0;
-        accessGranted && !listenerConnected && attempt < 5;
-        attempt++) {
+    final accessGranted = await _nativeConnectionService
+        .isNotificationAccessEnabled();
+    var listenerConnected = await _nativeConnectionService
+        .isNotificationListenerConnected();
+    for (
+      var attempt = 0;
+      accessGranted && !listenerConnected && attempt < 5;
+      attempt++
+    ) {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
-      listenerConnected =
-          await _nativeConnectionService.isNotificationListenerConnected();
+      listenerConnected = await _nativeConnectionService
+          .isNotificationListenerConnected();
     }
     if (!mounted) return;
     setState(() {
@@ -134,8 +148,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _repairNotificationListener() async {
-    final accessGranted =
-        await _nativeConnectionService.isNotificationAccessEnabled();
+    final accessGranted = await _nativeConnectionService
+        .isNotificationAccessEnabled();
     if (!accessGranted) {
       await _nativeConnectionService.openNotificationAccessSettings();
     } else {
@@ -154,7 +168,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _navigateFromNotification(int index) {
-    if (!mounted || index < 0 || index > 5) return;
+    if (!mounted || index < 0 || index > 6) return;
     _selectTab(index);
   }
 
@@ -166,6 +180,185 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       });
     }
     unawaited(_syncForegroundNotification());
+  }
+
+  void _handleTransferRequests() {
+    for (final request in _input.transferRequests.value) {
+      final id = request['request_id']?.toString();
+      if (id == null ||
+          request['status'] != 'waiting' ||
+          !_promptedTransferRequests.add(id)) {
+        continue;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_promptForTransfer(request));
+      });
+      break;
+    }
+  }
+
+  Future<void> _promptForTransfer(Map<String, dynamic> request) async {
+    final id = request['request_id']?.toString() ?? '';
+    if (id.isEmpty || !mounted) return;
+    final transfer = FileTransferService(widget.session);
+    var busy = false;
+    var receiving = false;
+    var settled = false;
+    var status = 'Accept to receive this file into your selected folder.';
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, updateDialog) => AlertDialog(
+          title: const Text('Incoming file'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                (request['name'] ?? 'File').toString(),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                '${request['device_name'] ?? 'PC'} · ${_transferSize(request['size'])}',
+                style: const TextStyle(color: AppTheme.muted),
+              ),
+              const SizedBox(height: 12),
+              if (busy) const LinearProgressIndicator(),
+              const SizedBox(height: 8),
+              Text(status, style: const TextStyle(color: AppTheme.muted)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy && !receiving
+                  ? null
+                  : () async {
+                      if (receiving) {
+                        try {
+                          await transfer.cancelRequest(id);
+                          _input.updateTransferRequest(id, 'cancelled');
+                          updateDialog(() {
+                            busy = false;
+                            receiving = false;
+                            settled = true;
+                            status = 'Transfer cancelled.';
+                          });
+                          if (dialogContext.mounted) {
+                            Navigator.of(dialogContext).pop();
+                          }
+                        } catch (error) {
+                          updateDialog(() {
+                            status = error.toString();
+                          });
+                        }
+                        return;
+                      }
+                      updateDialog(() {
+                        busy = true;
+                        status = 'Declining request…';
+                      });
+                      try {
+                        await transfer.decideRequest(id, accepted: false);
+                        _input.updateTransferRequest(id, 'declined');
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                      } catch (error) {
+                        updateDialog(() {
+                          busy = false;
+                          status = error.toString();
+                        });
+                      }
+                    },
+              child: Text(receiving ? 'Cancel transfer' : 'Decline'),
+            ),
+            FilledButton(
+              onPressed: settled
+                  ? () => Navigator.of(dialogContext).pop()
+                  : busy
+                  ? null
+                  : () async {
+                      updateDialog(() {
+                        busy = true;
+                        receiving = true;
+                        status = 'Waiting for the file…';
+                      });
+                      _selectTab(5);
+                      try {
+                        final location = await transfer.acceptAndDownload(
+                          request,
+                          onProgress: (received, total) {
+                            if (dialogContext.mounted) {
+                              updateDialog(() {
+                                status =
+                                    'Receiving ${_transferSize(received)} of ${_transferSize(total)}';
+                              });
+                            }
+                          },
+                        );
+                        _input.updateTransferRequest(id, 'complete');
+                        await _saveMobileTransferHistory({
+                          'direction': 'Received',
+                          'name': (request['name'] ?? 'File').toString(),
+                          'size': request['size'] ?? 0,
+                          'location': location,
+                          'createdAt': DateTime.now().millisecondsSinceEpoch,
+                        });
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                      } catch (error) {
+                        final cancelled = _input.transferRequests.value.any(
+                          (item) =>
+                              item['request_id'] == id &&
+                              item['status'] == 'cancelled',
+                        );
+                        if (!cancelled) {
+                          _input.updateTransferRequest(id, 'failed');
+                        }
+                        if (dialogContext.mounted) {
+                          updateDialog(() {
+                            busy = false;
+                            receiving = false;
+                            settled = true;
+                            status = error.toString();
+                          });
+                        }
+                      }
+                    },
+              child: Text(settled ? 'Close' : 'Accept'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveMobileTransferHistory(Map<String, dynamic> entry) async {
+    try {
+      final raw = await _fileChannel.invokeMethod<String>('getTransferHistory');
+      final decoded = jsonDecode(raw ?? '[]');
+      final history = decoded is List
+          ? decoded
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
+          : <Map<String, dynamic>>[];
+      await _fileChannel.invokeMethod<void>('setTransferHistory', {
+        'history': jsonEncode([entry, ...history].take(100).toList()),
+      });
+    } on PlatformException {
+      // The received file remains saved if the history store is unavailable.
+    }
+  }
+
+  String _transferSize(dynamic value) {
+    final bytes = value is int ? value : int.tryParse('$value') ?? 0;
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   Future<void> _syncForegroundNotification() async {
@@ -188,8 +381,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       try {
         // Request Android 13+ notification permission before starting the
         // persistent foreground service, matching Auralis's native bridge flow.
-        final permissionGranted =
-            await _nativeConnectionService.requestPostNotificationsPermission();
+        final permissionGranted = await _nativeConnectionService
+            .requestPostNotificationsPermission();
         if (!mounted) return;
         setState(() => _postNotificationsGranted = permissionGranted);
         if (!_input.connected.value ||
@@ -229,6 +422,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _input.status.removeListener(_handleConnectionState);
+    _input.transferRequests.removeListener(_handleTransferRequests);
     _input.dispose();
     if (_foregroundServiceStarted) {
       unawaited(_nativeConnectionService.stop());
@@ -245,13 +439,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (resumed) {
       _input.onAppResumed();
-      if (_selectedIndex == 5) _input.startMonitor();
+      if (_selectedIndex == 6) _input.startMonitor();
       _loadNativePreferences();
       unawaited(_syncForegroundNotification());
     } else {
       _input.releaseAll();
       _input.onAppPaused();
-      if (_selectedIndex == 5) _input.stopMonitor();
+      if (_selectedIndex == 6) _input.stopMonitor();
     }
   }
 
@@ -266,7 +460,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_selectedIndex == 5) {
+    if (_selectedIndex == 6) {
       return SystemMonitorView(
         input: _input,
         pcName: widget.session.pcName.isEmpty
@@ -297,6 +491,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
       ),
       RemoteView(session: widget.session, input: _input),
+      FileTransferView(session: widget.session, input: _input),
       InfoView(
         session: widget.session,
         disconnecting: _disconnecting,
@@ -400,6 +595,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   label: 'PC Remote',
                 ),
                 NavigationDestination(
+                  icon: Icon(Icons.swap_horiz_rounded),
+                  label: 'File Transfer',
+                ),
+                NavigationDestination(
                   icon: Icon(Icons.info_outline_rounded),
                   label: 'Info',
                 ),
@@ -461,8 +660,7 @@ class _ConnectionHeader extends StatelessWidget {
           ValueListenableBuilder<String>(
             valueListenable: input.status,
             builder: (context, value, _) {
-              final terminal =
-                  value == 'Session expired';
+              final terminal = value == 'Session expired';
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -539,7 +737,10 @@ class HomeView extends StatelessWidget {
               children: [
                 const _PageEyebrow('YOUR WORKSPACE'),
                 const SizedBox(height: 8),
-                const Text('Your PC,\nwithin reach.', style: AppTheme.pageTitle),
+                const Text(
+                  'Your PC,\nwithin reach.',
+                  style: AppTheme.pageTitle,
+                ),
                 const SizedBox(height: 8),
                 const Text(
                   'Gaming, touch controls and desktop tools in one place.',
@@ -577,7 +778,9 @@ class HomeView extends StatelessWidget {
                             ),
                           ),
                           _StatePill(
-                            label: session.gamepadAvailable ? 'READY' : 'LIMITED',
+                            label: session.gamepadAvailable
+                                ? 'READY'
+                                : 'LIMITED',
                             positive: session.gamepadAvailable,
                           ),
                         ],
@@ -754,10 +957,7 @@ class InfoView extends StatelessWidget {
                   const SizedBox(height: 5),
                   SelectableText(
                     session.baseUri.toString(),
-                    style: const TextStyle(
-                      color: AppTheme.muted,
-                      fontSize: 12,
-                    ),
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
                   ),
                   const SizedBox(height: 14),
                   const Text(
@@ -795,10 +995,7 @@ class InfoView extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     session.deviceName,
-                    style: const TextStyle(
-                      color: AppTheme.muted,
-                      fontSize: 12,
-                    ),
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -882,15 +1079,19 @@ class InfoView extends StatelessWidget {
                       !notificationAccessEnabled
                           ? 'Android Notification Access is not granted. Enable mirroring to open the system permission screen.'
                           : !notificationMirroringEnabled
-                              ? 'Android access is granted. Enable this switch to start mirroring to the connected Windows PC.'
-                              : notificationListenerConnected
-                                  ? 'Android listener is connected. The Windows device must also have Phone notification mirroring enabled.'
-                                  : 'Android access is granted, but its listener is disconnected. Use the repair action to rebind it.',
-                      style: const TextStyle(color: AppTheme.muted, fontSize: 11),
+                          ? 'Android access is granted. Enable this switch to start mirroring to the connected Windows PC.'
+                          : notificationListenerConnected
+                          ? 'Android listener is connected. The Windows device must also have Phone notification mirroring enabled.'
+                          : 'Android access is granted, but its listener is disconnected. Use the repair action to rebind it.',
+                      style: const TextStyle(
+                        color: AppTheme.muted,
+                        fontSize: 11,
+                      ),
                     ),
                   ),
                   if (!notificationAccessEnabled ||
-                      (notificationMirroringEnabled && !notificationListenerConnected))
+                      (notificationMirroringEnabled &&
+                          !notificationListenerConnected))
                     Align(
                       alignment: Alignment.centerLeft,
                       child: OutlinedButton.icon(
@@ -1085,10 +1286,7 @@ class _ToolCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     subtitle,
-                    style: const TextStyle(
-                      color: AppTheme.muted,
-                      fontSize: 10,
-                    ),
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 10),
                   ),
                 ],
               ),

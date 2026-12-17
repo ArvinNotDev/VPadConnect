@@ -54,7 +54,6 @@ PAIRING_LIFETIME_SECONDS = 300.0
 MAX_WEB_SESSIONS = 8
 DISCOVERY_PORT = 8766
 DISCOVERY_SERVICE = "vpadconnect-discovery-v1"
-MAX_FILE_TRANSFER_BYTES = 100 * 1024 * 1024
 MAX_SYNC_CLIPBOARD_CHARS = 4096
 
 
@@ -227,6 +226,7 @@ class WebRemoteServer:
         mapper_added: Callable[[Any], None] | None = None,
         session_added: Callable[[dict[str, Any]], None] | None = None,
         session_removed: Callable[[dict[str, Any]], None] | None = None,
+        transfer_request_received: Callable[[dict[str, Any]], None] | None = None,
         *, host: str = "0.0.0.0", port: int = 8765,
     ):
         self.settings = settings
@@ -235,6 +235,7 @@ class WebRemoteServer:
         self.mapper_added = mapper_added
         self.session_added = session_added
         self.session_removed = session_removed
+        self.transfer_request_received = transfer_request_received
         self.host = host
         self.port = int(port)
         self.device_id = _read_or_create_pc_id()
@@ -255,6 +256,8 @@ class WebRemoteServer:
         self._clipboard_consumers: set[str] = set()
         self._clipboard_thread: threading.Thread | None = None
         self._clipboard_digest: str | None = None
+        self._transfer_requests: dict[str, dict[str, Any]] = {}
+        self._transfer_history_path = data_path("remote_transfers", "history.json")
         self._mobile_notification_service = None
         self._server = None
         self._thread: threading.Thread | None = None
@@ -264,7 +267,6 @@ class WebRemoteServer:
         root = Path(__file__).resolve().parent.parent / "ui" / "web"
         self.app = Flask("vpadconnect_web_remote", template_folder=str(root / "templates"),
                          static_folder=str(root / "static"), static_url_path="/static")
-        self.app.config["MAX_CONTENT_LENGTH"] = MAX_FILE_TRANSFER_BYTES + 16 * 1024
         self._register_routes()
 
     def _trusted_devices(self) -> dict[str, dict[str, str]]:
@@ -454,8 +456,10 @@ class WebRemoteServer:
         permissions = session.get("permissions") or {}
         return {
             "session_id": str(session.get("uuid") or ""),
+            "stream_connected": session.get("stream_ws") is not None and not session.get("closed", False),
             "device_id": str(session.get("device_id") or ""),
             "name": str(session.get("name") or "Mobile Device"),
+            "file_transfer_enabled": bool(permissions.get("file_transfer", False)),
             "gamepad_available": gamepad_available,
             "capabilities": capabilities,
             "phone_battery_percent": (
@@ -1144,16 +1148,199 @@ class WebRemoteServer:
     def _transfer_directory(self, device_id: str) -> Path:
         return data_path("remote_transfers", device_id)
 
+    def _downloads_directory(self) -> Path:
+        settings_path = data_path("remote_transfers", "destination.json")
+        try:
+            saved = json.loads(settings_path.read_text(encoding="utf-8"))
+            directory = Path(str(saved.get("directory", "")))
+            if directory.is_absolute():
+                return directory
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return Path.home() / "Downloads" / "VPadConnect"
+
+    def set_transfer_destination(self, directory: str | Path) -> bool:
+        target = Path(directory).expanduser()
+        if not target.is_absolute() or not target.is_dir():
+            return False
+        try:
+            settings_path = data_path("remote_transfers", "destination.json")
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = settings_path.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps({"directory": str(target.resolve())}), encoding="utf-8")
+            os.replace(temporary, settings_path)
+        except OSError:
+            return False
+        return True
+
+    @staticmethod
+    def _unique_transfer_path(directory: Path, name: str) -> Path:
+        candidate = directory / name
+        if not candidate.exists():
+            return candidate
+        suffix = Path(name).suffix
+        stem = name[:-len(suffix)] if suffix else name
+        index = 1
+        while True:
+            candidate = directory / f"{stem} ({index}){suffix}"
+            if not candidate.exists():
+                return candidate
+            index += 1
+
+    @staticmethod
+    def _transfer_request_payload(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "request_id": item["request_id"],
+            "name": item["name"],
+            "size": item["size"],
+            "direction": item["direction"],
+            "status": item["status"],
+            "transferred": item.get("transferred", 0),
+            "device_name": item.get("device_name", "Mobile device"),
+            "created_at": item["created_at"],
+        }
+
+    def pending_transfer_requests_snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    **self._transfer_request_payload(item),
+                    "error": item.get("error"),
+                    "location": item.get("location") or item.get("source_path"),
+                }
+                for item in self._transfer_requests.values()
+            ]
+
+    def transfer_history_snapshot(self) -> list[dict[str, Any]]:
+        try:
+            history = json.loads(self._transfer_history_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return []
+        if not isinstance(history, list):
+            return []
+        result = []
+        for item in history[-200:]:
+            if not isinstance(item, dict):
+                continue
+            location = item.get("location")
+            result.append({
+                **item,
+                "available": bool(isinstance(location, str) and Path(location).is_file()),
+            })
+        return list(reversed(result))
+
+    def resolve_transfer_request(self, request_id: str, accepted: bool) -> bool:
+        with self._lock:
+            item = self._transfer_requests.get(str(request_id))
+            if item is None or item["status"] != "waiting":
+                return False
+            item["status"] = "accepted" if accepted else "declined"
+            item["updated_at"] = time.time()
+            session = self._sessions.get(item["token"])
+            if session is None or session.get("closed", False):
+                item["status"] = "failed"
+                item["error"] = "The mobile device disconnected."
+                return False
+            if item["direction"] == "pc_to_mobile":
+                self._queue_session_packet(session, {
+                    "type": "file_transfer_decision",
+                    "request_id": item["request_id"],
+                    "status": item["status"],
+                })
+            payload = self._transfer_request_payload(item)
+        if self.transfer_request_received is not None:
+            try:
+                self.transfer_request_received(payload)
+            except Exception:
+                self.app.logger.exception("Could not publish a file transfer decision")
+        return True
+
+    def create_pc_transfer_request(self, session_id: str, source_path: str | Path) -> str | None:
+        source = Path(source_path)
+        try:
+            if source.is_symlink() or not source.is_file():
+                return None
+            size = source.stat().st_size
+        except OSError:
+            return None
+        name = self._safe_transfer_name(source.name)
+        if name is None:
+            return None
+        with self._lock:
+            session = next((
+                item for item in self._sessions.values()
+                if item.get("uuid") == str(session_id)
+                and not item.get("closed", False)
+                and item.get("stream_ws") is not None
+            ), None)
+            if session is None or not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return None
+            request_id = uuid.uuid4().hex
+            transfer = {
+                "request_id": request_id,
+                "name": name,
+                "size": size,
+                "direction": "pc_to_mobile",
+                "status": "waiting",
+                "transferred": 0,
+                "created_at": int(time.time()),
+                "token": next((key for key, value in self._sessions.items() if value is session), ""),
+                "device_id": str(session.get("device_id") or ""),
+                "device_name": str(session.get("name") or "Mobile device"),
+                "source_path": str(source.resolve()),
+            }
+            self._transfer_requests[request_id] = transfer
+            self._queue_session_packet(session, {
+                "type": "file_transfer_request",
+                **self._transfer_request_payload(transfer),
+            })
+        if self.transfer_request_received is not None:
+            self.transfer_request_received(self._transfer_request_payload(transfer))
+        return request_id
+
+    def _append_transfer_history(self, item: dict[str, Any], location: str) -> None:
+        entry = {
+            "name": item["name"],
+            "size": item["size"],
+            "direction": item["direction"],
+            "status": "complete",
+            "device_name": item.get("device_name", "Mobile device"),
+            "location": location,
+            "created_at": int(time.time()),
+        }
+        with self._lock:
+            try:
+                self._transfer_history_path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    history = json.loads(self._transfer_history_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, TypeError):
+                    history = []
+                if not isinstance(history, list):
+                    history = []
+                history.append(entry)
+                temporary = self._transfer_history_path.with_suffix(".json.tmp")
+                temporary.write_text(json.dumps(history[-500:], ensure_ascii=False), encoding="utf-8")
+                os.replace(temporary, self._transfer_history_path)
+            except OSError:
+                self.app.logger.exception("Could not persist completed file transfer history")
+
     @staticmethod
     def _safe_transfer_name(value: Any) -> str | None:
         if not isinstance(value, str) or not value or len(value) > 180:
             return None
-        name = value.strip()
+        name = value
         if (
-            name in {".", ".."}
+            not name.strip() or name in {".", ".."}
             or "/" in name or "\\" in name
             or any(ord(char) < 32 or ord(char) == 127 for char in name)
+            or any(char in '<>:"|?*' for char in name)
+            or name.endswith((".", " "))
         ):
+            return None
+        if name.split(".", 1)[0].upper() in {
+            "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10)),
+        }:
             return None
         return name
 
@@ -1601,6 +1788,364 @@ class WebRemoteServer:
                     pass
             return ""
 
+        @app.post("/api/files/requests")
+        def create_mobile_file_request():
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            payload = request.get_json(silent=True)
+            direction = payload.get("direction", "mobile_to_pc") if isinstance(payload, dict) else None
+            if direction == "pc_to_mobile":
+                file_id = payload.get("file_id")
+                if not isinstance(file_id, str) or not re.fullmatch(r"pc_[a-f0-9]{32}", file_id):
+                    return jsonify({"ok": False, "error": "Invalid PC file identifier."}), 400
+                shared = data_path("remote_transfers", "shared")
+                source = None
+                try:
+                    for candidate in shared.iterdir():
+                        if (
+                            candidate.is_file() and not candidate.is_symlink()
+                            and hashlib.sha256(candidate.name.encode("utf-8")).hexdigest()[:32]
+                            == file_id.removeprefix("pc_")
+                        ):
+                            source = candidate.resolve()
+                            break
+                except OSError:
+                    pass
+                if source is None:
+                    return jsonify({"ok": False, "error": "That PC file is no longer available."}), 404
+                name = self._safe_transfer_name(source.name)
+                size = source.stat().st_size
+                transfer_direction = "pc_to_mobile"
+            else:
+                name = self._safe_transfer_name(payload.get("name") if isinstance(payload, dict) else None)
+                size = payload.get("size") if isinstance(payload, dict) else None
+                transfer_direction = "mobile_to_pc"
+            if transfer_direction == "mobile_to_pc" and (name is None or type(size) is not int or size < 0):
+                return jsonify({"ok": False, "error": "Invalid file name or size."}), 400
+            with self._lock:
+                active = sum(
+                    1 for item in self._transfer_requests.values()
+                    if item["token"] == token and item["status"] in {"waiting", "accepted", "transferring"}
+                )
+                if active >= 4:
+                    return jsonify({"ok": False, "error": "This device already has four active transfers."}), 429
+                request_id = uuid.uuid4().hex
+                item = {
+                    "request_id": request_id,
+                    "name": name,
+                    "size": size,
+                    "direction": transfer_direction,
+                    "status": "waiting",
+                    "transferred": 0,
+                    "created_at": int(time.time()),
+                    "token": token,
+                    "device_id": str(session.get("device_id") or ""),
+                    "device_name": str(session.get("name") or "Mobile device"),
+                }
+                if transfer_direction == "pc_to_mobile":
+                    item["source_path"] = str(source)
+                self._transfer_requests[request_id] = item
+                if transfer_direction == "pc_to_mobile":
+                    self._queue_session_packet(session, {
+                        "type": "file_transfer_request",
+                        **self._transfer_request_payload(item),
+                    })
+            if self.transfer_request_received is not None:
+                try:
+                    self.transfer_request_received(self._transfer_request_payload(item))
+                except Exception:
+                    app.logger.exception("Could not publish an incoming file request")
+            return jsonify({"ok": True, "request": self._transfer_request_payload(item)})
+
+        @app.get("/api/files/requests/<request_id>")
+        def get_file_request(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if item is None or item["token"] != token:
+                    return jsonify({"ok": False, "error": "Transfer request not found."}), 404
+                payload = self._transfer_request_payload(item)
+                payload["error"] = item.get("error")
+            return jsonify({"ok": True, "request": payload})
+
+        @app.post("/api/files/requests/<request_id>/decision")
+        def mobile_transfer_decision(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            payload = request.get_json(silent=True)
+            accepted = payload.get("accepted") if isinstance(payload, dict) else None
+            if type(accepted) is not bool:
+                return jsonify({"ok": False, "error": "Invalid transfer decision."}), 400
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if (
+                    item is None or item["token"] != token
+                    or item["direction"] != "pc_to_mobile"
+                    or item["status"] != "waiting"
+                ):
+                    return jsonify({"ok": False, "error": "This request is no longer waiting."}), 409
+                item["status"] = "accepted" if accepted else "declined"
+                item["updated_at"] = time.time()
+                result = self._transfer_request_payload(item)
+            if self.transfer_request_received is not None:
+                self.transfer_request_received(result)
+            return jsonify({"ok": True, "request": result})
+
+        @app.put("/api/files/requests/<request_id>/content")
+        def upload_approved_file(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if (
+                    item is None or item["token"] != token
+                    or item["direction"] != "mobile_to_pc"
+                    or item["status"] != "accepted"
+                ):
+                    return jsonify({"ok": False, "error": "The PC has not accepted this transfer."}), 409
+                item["status"] = "transferring"
+                item["transferred"] = 0
+
+            if request.content_length is not None and request.content_length != item["size"]:
+                with self._lock:
+                    item["status"] = "failed"
+                    item["error"] = "The sender's advertised size does not match the upload."
+                return jsonify({"ok": False, "error": item["error"]}), 400
+
+            directory = self._downloads_directory()
+            temporary = None
+            target = None
+            target_created = False
+            total = 0
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                target = self._unique_transfer_path(directory, item["name"])
+                with tempfile.NamedTemporaryFile(
+                    "wb", dir=directory, prefix=".vpadconnect-", suffix=".part", delete=False
+                ) as stream:
+                    temporary = Path(stream.name)
+                    while True:
+                        block = request.stream.read(1024 * 1024)
+                        if not block:
+                            break
+                        with self._lock:
+                            if item["status"] == "cancelled":
+                                raise InterruptedError("Transfer cancelled by the sender.")
+                        total += len(block)
+                        stream.write(block)
+                        with self._lock:
+                            item["transferred"] = total
+                    if total != item["size"]:
+                        raise ValueError("The transfer ended before all advertised bytes arrived.")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                while True:
+                    if target.exists():
+                        target = self._unique_transfer_path(directory, item["name"])
+                    try:
+                        os.rename(temporary, target)
+                        target_created = True
+                        break
+                    except FileExistsError:
+                        target = self._unique_transfer_path(directory, item["name"])
+                temporary = None
+                metadata_dir = self._transfer_directory(item["device_id"])
+                metadata_dir.mkdir(parents=True, exist_ok=True)
+                metadata = {
+                    "name": item["name"], "size": total,
+                    "location": str(target), "uploaded_at": int(time.time()),
+                }
+                metadata_target = metadata_dir / (request_id + ".json")
+                metadata_temp = metadata_dir / (request_id + ".json.tmp")
+                metadata_temp.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+                os.replace(metadata_temp, metadata_target)
+            except ValueError as exc:
+                with self._lock:
+                    item["status"] = "failed"
+                    item["error"] = str(exc)
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                if target_created and target is not None:
+                    target.unlink(missing_ok=True)
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            except InterruptedError as exc:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                if target_created and target is not None:
+                    target.unlink(missing_ok=True)
+                with self._lock:
+                    if item["status"] != "cancelled":
+                        item["status"] = "failed"
+                    item["error"] = str(exc)
+                return jsonify({"ok": False, "error": str(exc)}), 409
+            except OSError as exc:
+                with self._lock:
+                    item["status"] = "failed"
+                    item["error"] = f"The PC could not save this file: {exc}"
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                if target_created and target is not None:
+                    target.unlink(missing_ok=True)
+                app.logger.exception("Could not store an approved mobile file transfer")
+                return jsonify({"ok": False, "error": item["error"]}), 507
+            except Exception as exc:
+                with self._lock:
+                    item["status"] = "failed"
+                    item["error"] = f"The file transfer failed: {exc}"
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+                if target_created and target is not None:
+                    target.unlink(missing_ok=True)
+                app.logger.exception("Unexpected failure while receiving a mobile file")
+                return jsonify({"ok": False, "error": item["error"]}), 500
+
+            with self._lock:
+                item["status"] = "complete"
+                item["transferred"] = total
+                item["location"] = str(target)
+                completed = self._transfer_request_payload(item)
+            self._append_transfer_history(item, str(target))
+            if self.transfer_request_received is not None:
+                self.transfer_request_received(completed)
+            return jsonify({
+                "ok": True, "id": "mobile_" + request_id,
+                "name": item["name"], "size": total,
+                "direction": "phone_to_pc", "location": str(target),
+            })
+
+        @app.get("/api/files/requests/<request_id>/content")
+        def download_approved_file(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if (
+                    item is None or item["token"] != token
+                    or item["direction"] != "pc_to_mobile"
+                    or item["status"] != "accepted"
+                ):
+                    return jsonify({"ok": False, "error": "The mobile device has not accepted this transfer."}), 409
+                source = Path(item["source_path"])
+                try:
+                    actual_size = source.stat().st_size
+                except OSError:
+                    item["status"] = "failed"
+                    item["error"] = "The offered file is no longer available on the PC."
+                    return jsonify({"ok": False, "error": item["error"]}), 404
+                if actual_size != item["size"]:
+                    item["status"] = "failed"
+                    item["error"] = "The offered file changed after it was selected."
+                    return jsonify({"ok": False, "error": item["error"]}), 409
+                item["status"] = "transferring"
+            response = send_file(
+                source, as_attachment=True, download_name=item["name"],
+                conditional=True, max_age=0,
+            )
+            original_iterator = response.response
+
+            def tracked_stream():
+                sent_normally = False
+                try:
+                    for block in original_iterator:
+                        if not block:
+                            continue
+                        with self._lock:
+                            if item["status"] == "cancelled":
+                                return
+                            item["transferred"] += len(block)
+                        yield block
+                    sent_normally = True
+                finally:
+                    try:
+                        response.close()
+                    except Exception:
+                        pass
+                    with self._lock:
+                        if not sent_normally and item["status"] == "transferring":
+                            item["status"] = "failed"
+                            item["error"] = "The connection ended before all file bytes were sent."
+                            failed = self._transfer_request_payload(item)
+                        else:
+                            failed = None
+                    if failed is not None and self.transfer_request_received is not None:
+                        self.transfer_request_received(failed)
+
+            response.response = tracked_stream()
+            return response
+
+        @app.post("/api/files/requests/<request_id>/complete")
+        def complete_pc_to_mobile_transfer(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            payload = request.get_json(silent=True)
+            received = payload.get("size") if isinstance(payload, dict) else None
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if (
+                    item is None or item["token"] != token
+                    or item["direction"] != "pc_to_mobile"
+                    or item["status"] != "transferring"
+                ):
+                    return jsonify({"ok": False, "error": "This transfer is no longer active."}), 409
+                if type(received) is not int or received != item["size"]:
+                    item["status"] = "failed"
+                    item["error"] = "The mobile device did not confirm the complete file size."
+                    return jsonify({"ok": False, "error": item["error"]}), 400
+                item["status"] = "complete"
+                item["transferred"] = received
+                completed = self._transfer_request_payload(item)
+            self._append_transfer_history(
+                item, str(item.get("source_path") or "Mobile Downloads")
+            )
+            if self.transfer_request_received is not None:
+                self.transfer_request_received(completed)
+            return jsonify({"ok": True, "request": completed})
+
+        @app.delete("/api/files/requests/<request_id>")
+        def cancel_file_transfer(request_id: str):
+            token, session = self._authorize(request.headers.get("Authorization", ""))
+            if session is None:
+                return jsonify({"ok": False, "error": "Session expired."}), 401
+            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
+                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
+            with self._lock:
+                item = self._transfer_requests.get(request_id)
+                if item is None or item["token"] != token:
+                    return jsonify({"ok": False, "error": "Transfer request not found."}), 404
+                if item["status"] not in {"waiting", "accepted", "transferring"}:
+                    return jsonify({"ok": True, "request": self._transfer_request_payload(item)})
+                item["status"] = "cancelled"
+                item["updated_at"] = time.time()
+                if item["direction"] == "pc_to_mobile":
+                    self._queue_session_packet(session, {
+                        "type": "file_transfer_decision",
+                        "request_id": item["request_id"],
+                        "status": "cancelled",
+                    })
+                cancelled = self._transfer_request_payload(item)
+            if self.transfer_request_received is not None:
+                self.transfer_request_received(cancelled)
+            return jsonify({"ok": True, "request": cancelled})
+
         @app.get("/api/files")
         def list_transfer_files():
             _token, session = self._authorize(request.headers.get("Authorization", ""))
@@ -1634,16 +2179,19 @@ class WebRemoteServer:
                     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
                     file_id = metadata_path.stem
                     data_path_item = incoming / (file_id + ".bin")
+                    stored_path = Path(str(metadata.get("location", ""))) if isinstance(metadata, dict) else data_path_item
+                    if not stored_path.is_absolute() or stored_path.parent.resolve() != self._downloads_directory().resolve():
+                        stored_path = data_path_item
                     if (
                         re.fullmatch(r"[a-f0-9]{32}", file_id)
-                        and data_path_item.is_file()
-                        and not data_path_item.is_symlink()
+                        and stored_path.is_file()
+                        and not stored_path.is_symlink()
                         and isinstance(metadata, dict)
                     ):
                         files.append({
                             "id": "mobile_" + file_id,
                             "name": str(metadata.get("name", "Transferred file"))[:180],
-                            "size": data_path_item.stat().st_size,
+                            "size": stored_path.stat().st_size,
                             "direction": "phone_to_pc",
                         })
                 except (OSError, ValueError, TypeError):
@@ -1653,60 +2201,10 @@ class WebRemoteServer:
 
         @app.put("/api/files/upload")
         def upload_transfer_file():
-            _token, session = self._authorize(request.headers.get("Authorization", ""))
-            if session is None:
-                return jsonify({"ok": False, "error": "Session expired."}), 401
-            if not bool((session.get("permissions") or {}).get("file_transfer", False)):
-                return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
-            device_id = str(session.get("device_id") or "")
-            if not re.fullmatch(r"[a-f0-9]{32}", device_id):
-                return jsonify({"ok": False, "error": "Invalid trusted device."}), 400
-            name = self._safe_transfer_name(request.args.get("name", ""))
-            if name is None:
-                return jsonify({"ok": False, "error": "Invalid file name."}), 400
-            if request.content_length is not None and request.content_length > MAX_FILE_TRANSFER_BYTES:
-                return jsonify({"ok": False, "error": "File exceeds the 100 MB transfer limit."}), 413
-
-            directory = self._transfer_directory(device_id)
-            directory.mkdir(parents=True, exist_ok=True)
-            file_id = uuid.uuid4().hex
-            temporary = None
-            total = 0
-            try:
-                with tempfile.NamedTemporaryFile(
-                    "wb", dir=directory, prefix=".upload-", suffix=".part", delete=False
-                ) as stream:
-                    temporary = Path(stream.name)
-                    while True:
-                        block = request.stream.read(1024 * 1024)
-                        if not block:
-                            break
-                        total += len(block)
-                        if total > MAX_FILE_TRANSFER_BYTES:
-                            raise ValueError("File exceeds the 100 MB transfer limit.")
-                        stream.write(block)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                target = directory / (file_id + ".bin")
-                os.replace(temporary, target)
-                metadata = {"name": name, "size": total, "uploaded_at": int(time.time())}
-                metadata_target = directory / (file_id + ".json")
-                metadata_temp = directory / (file_id + ".json.tmp")
-                metadata_temp.write_text(json.dumps(metadata), encoding="utf-8")
-                os.replace(metadata_temp, metadata_target)
-            except ValueError as exc:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-                return jsonify({"ok": False, "error": str(exc)}), 413
-            except OSError:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-                app.logger.exception("Could not store a mobile file transfer")
-                return jsonify({"ok": False, "error": "The PC could not store this file."}), 500
             return jsonify({
-                "ok": True, "id": "mobile_" + file_id,
-                "name": name, "size": total, "direction": "phone_to_pc",
-            })
+                "ok": False,
+                "error": "The PC must accept the file request before upload begins.",
+            }), 410
 
         @app.get("/api/files/<file_id>")
         def download_transfer_file(file_id: str):
@@ -1728,25 +2226,22 @@ class WebRemoteServer:
                 candidate = directory / (file_key + ".bin")
                 try:
                     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    saved_location = Path(str(metadata.get("location", "")))
+                    if (
+                        saved_location.is_absolute()
+                        and saved_location.parent.resolve() == self._downloads_directory().resolve()
+                    ):
+                        candidate = saved_location
                     if candidate.is_file() and not candidate.is_symlink():
                         target = candidate
                         download_name = str(metadata.get("name", download_name))
                 except (OSError, ValueError, TypeError):
                     pass
             elif file_id.startswith("pc_") and re.fullmatch(r"pc_[a-f0-9]{32}", file_id):
-                file_key = file_id.removeprefix("pc_")
-                shared = data_path("remote_transfers", "shared")
-                try:
-                    for candidate in shared.iterdir():
-                        if (
-                            candidate.is_file() and not candidate.is_symlink()
-                            and hashlib.sha256(candidate.name.encode("utf-8")).hexdigest()[:32] == file_key
-                        ):
-                            target = candidate
-                            download_name = candidate.name
-                            break
-                except OSError:
-                    pass
+                return jsonify({
+                    "ok": False,
+                    "error": "The PC must offer this file before it can be downloaded.",
+                }), 410
             if target is None:
                 return jsonify({"ok": False, "error": "File not found."}), 404
             try:
@@ -1769,8 +2264,16 @@ class WebRemoteServer:
             device_id = str(session.get("device_id") or "")
             directory = self._transfer_directory(device_id)
             file_key = file_id.removeprefix("mobile_")
+            metadata_path = directory / (file_key + ".json")
+            try:
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                location = Path(str(metadata.get("location", "")))
+                if location.is_absolute() and location.parent.resolve() == self._downloads_directory().resolve():
+                    location.unlink(missing_ok=True)
+            except (OSError, ValueError, TypeError):
+                pass
             (directory / (file_key + ".bin")).unlink(missing_ok=True)
-            (directory / (file_key + ".json")).unlink(missing_ok=True)
+            metadata_path.unlink(missing_ok=True)
             return jsonify({"ok": True})
 
         @app.post("/api/mobile/status")

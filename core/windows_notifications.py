@@ -39,11 +39,13 @@ class WindowsNotificationService:
     _GENERIC_FALLBACK_MESSAGE = "VPadConnect reported a status update."
 
     def __init__(self) -> None:
-        self._queue: queue.Queue[tuple[str, str, str] | None] = queue.Queue()
+        self._queue: queue.Queue[tuple | None] = queue.Queue()
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
         self._closing = False
         self._initialization_failed = False
+        self._activation_handler = None
+        self._toast_handlers = []
 
     @staticmethod
     def _clean_text(value: str | None) -> str:
@@ -103,7 +105,39 @@ class WindowsNotificationService:
         title, message, _kind = payload
         document = xml_document_type()
         document.load_xml(WindowsNotificationService.build_toast_xml(title, message))
-        notifier.show(toast_notification_type(document))
+        toast = toast_notification_type(document)
+        notifier.show(toast)
+
+    def set_activation_handler(self, handler) -> None:
+        self._activation_handler = handler
+
+    @staticmethod
+    def build_transfer_toast_xml(title: str, message: str, request_id: str) -> str:
+        request_id = escape(request_id)
+        return (
+            f'<toast launch="transfer:{request_id}"><visual><binding template="ToastGeneric">'
+            f'<text>{escape(title)}</text><text>{escape(message)}</text>'
+            '</binding></visual><actions>'
+            f'<action content="Accept" arguments="transfer:{request_id}:accept" activationType="foreground" />'
+            f'<action content="Decline" arguments="transfer:{request_id}:decline" activationType="foreground" />'
+            '</actions></toast>'
+        )
+
+    def _send_transfer_toast(self, notifier, xml_document_type, toast_notification_type, payload):
+        title, message, _kind, request_id = payload
+        document = xml_document_type()
+        document.load_xml(self.build_transfer_toast_xml(title, message, request_id))
+        toast = toast_notification_type(document)
+        if self._activation_handler is not None:
+            callback = lambda _sender, args: self._activation_handler(
+                str(getattr(args, "arguments", ""))
+            )
+            try:
+                toast.add_activated(callback)
+                self._toast_handlers.append((toast, callback))
+            except Exception:
+                logger.exception("Could not attach a handler to the file request notification")
+        notifier.show(toast)
 
     def notify(self, title: str | None, message: str | None, kind: str = "success") -> bool:
         """Queue a Windows notification. No in-app or tray-balloon fallback is used."""
@@ -147,6 +181,20 @@ class WindowsNotificationService:
                 self._worker.start()
         return True
 
+    def notify_transfer_request(self, request_id: str, title: str, message: str) -> bool:
+        """Queue a native file request notification with Accept and Decline actions."""
+        if not sys.platform.startswith("win") or not request_id:
+            return False
+        payload = (self._clean_text(title)[:100], self._clean_text(message)[:500], "info", request_id)
+        with self._lock:
+            if self._closing or self._initialization_failed:
+                return False
+            self._queue.put(payload)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="VPadConnect-WindowsNotifications", daemon=True)
+                self._worker.start()
+        return True
+
     def _run(self) -> None:
         try:
             xml_document_type, toast_notification_type, notifier = self._load_backend()
@@ -165,7 +213,10 @@ class WindowsNotificationService:
                 if payload is None:
                     return
                 try:
-                    self._send_toast(notifier, xml_document_type, toast_notification_type, payload)
+                    if len(payload) == 4:
+                        self._send_transfer_toast(notifier, xml_document_type, toast_notification_type, payload)
+                    else:
+                        self._send_toast(notifier, xml_document_type, toast_notification_type, payload)
                 except Exception:
                     logger.exception("Windows Notification Center rejected a VPadConnect notification")
             finally:

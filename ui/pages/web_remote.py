@@ -40,6 +40,7 @@ class _WebRemoteSignals(QObject):
     mapper_added = Signal(object)
     session_added = Signal(object)
     session_removed = Signal(object)
+    transfer_request_received = Signal(object)
 
 
 class WebRemotePage(QWidget):
@@ -50,6 +51,7 @@ class WebRemotePage(QWidget):
     server_state_changed = Signal(bool, str)
     mobile_session_added = Signal(object)
     mobile_session_removed = Signal(str)
+    transfer_request_received = Signal(object)
 
     def __init__(
         self, settings, controllers_page, hotkey_page, status_changed=None, *,
@@ -75,6 +77,7 @@ class WebRemotePage(QWidget):
         self._signals.mapper_added.connect(self._register_mapper)
         self._signals.session_added.connect(self._on_mobile_session_added)
         self._signals.session_removed.connect(self._on_mobile_session_removed)
+        self._signals.transfer_request_received.connect(self.transfer_request_received.emit)
         self.web_server = WebRemoteServer(
             settings,
             controllers_page,
@@ -82,6 +85,7 @@ class WebRemotePage(QWidget):
             mapper_added=self._signals.mapper_added.emit,
             session_added=self._signals.session_added.emit,
             session_removed=self._signals.session_removed.emit,
+            transfer_request_received=self._signals.transfer_request_received.emit,
             port=self.FIXED_PORT,
         )
         self._build_ui()

@@ -97,7 +97,10 @@ class _RemoteViewState extends State<RemoteView> {
     }
     setState(() => _transferringFile = true);
     try {
-      final result = await _fileTransfers.upload(File(path));
+      final result = await _fileTransfers.upload(
+        File(path),
+        fileName: selection.name,
+      );
       _showTransferMessage('Uploaded ${result.name} to this PC.');
       await _refreshFiles();
     } catch (error) {
@@ -109,14 +112,10 @@ class _RemoteViewState extends State<RemoteView> {
 
   Future<void> _downloadFile(RemoteFile file) async {
     if (!_allowed('file_transfer') || _transferringFile) return;
-    final directoryPath = await FilePicker.getDirectoryPath(
-      dialogTitle: 'Choose a destination folder',
-    );
-    if (directoryPath == null) return;
     setState(() => _transferringFile = true);
     try {
-      final saved = await _fileTransfers.download(file, Directory(directoryPath));
-      _showTransferMessage('Saved ${saved.path}.');
+      await _fileTransfers.requestPcFile(file);
+      _showTransferMessage('Request sent. Accept the file in the incoming transfer prompt.');
     } catch (error) {
       _showTransferMessage(error.toString());
     } finally {
@@ -897,10 +896,10 @@ class _RemoteViewState extends State<RemoteView> {
                 onChanged: !_allowed('clipboard_sync') || _loading
                     ? null
                     : widget.input.setClipboardSyncEnabled,
-                title: const Text('Automatic two-way sync'),
+                title: const Text('Auto Clipboard Sync'),
                 subtitle: Text(
                   _allowed('clipboard_sync')
-                      ? 'Keep phone and PC text in sync while permitted by Android.'
+                      ? 'PC sync works in the background. Phone clipboard reads pause in background; use Send to PC for manual text.'
                       : 'Enable this permission for this phone in the Windows app.',
                   style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                 ),
@@ -940,8 +939,8 @@ class _RemoteViewState extends State<RemoteView> {
         ),
         const SizedBox(height: 10),
         _RemoteCard(
-          title: 'File transfer',
-          subtitle: 'Send files to the PC and download files from its shared folder (100 MB limit).',
+          title: 'File Transfer',
+          subtitle: 'Send files to the PC and review incoming requests in the File Transfer tab.',
           enabled: _allowed('file_transfer') && !_loading,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
