@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.web_remote import WebRemoteServer
+from core.utils.paths import data_path
 from core.vigem import VIGEMBUS_RELEASES_URL, is_vigem_installed
 from ui.animations import AnimatedDialog
 from ui.i18n import apply_translations, current_language, tr
@@ -185,6 +186,15 @@ class WebRemotePage(QWidget):
         self.start_button.setMinimumHeight(36)
         self.start_button.clicked.connect(self._toggle_server)
         setup_layout.addWidget(self.start_button, 3, 0, 1, 3)
+
+        self.transfer_folder_button = QPushButton("Open PC-to-phone transfer folder")
+        self.transfer_folder_button.setObjectName("webCopyButton")
+        self.transfer_folder_button.setMinimumHeight(32)
+        self.transfer_folder_button.setToolTip(
+            "Place files here to make them available in the Android companion."
+        )
+        self.transfer_folder_button.clicked.connect(self._open_transfer_folder)
+        setup_layout.addWidget(self.transfer_folder_button, 4, 0, 1, 3)
         root.addWidget(setup)
 
         pairing = QFrame()
@@ -552,6 +562,7 @@ class WebRemotePage(QWidget):
         names = tuple(sorted(
             (
                 f"{item.get('name', 'Mobile Device')} · {item['phone_battery_percent']}%"
+                f"{' ⚡' if item.get('phone_charging') else ''}"
                 if type(item.get("phone_battery_percent")) is int
                 else str(item.get("name") or "Mobile Device")
             )
@@ -572,6 +583,24 @@ class WebRemotePage(QWidget):
             tr("Expires in {time}", self._language).format(time=f"{remaining // 60}:{remaining % 60:02d}")
             if remaining else tr("Code expired — generate a new one", self._language)
         )
+
+    def _open_transfer_folder(self) -> None:
+        folder = data_path("remote_transfers", "shared")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            QMessageBox.warning(
+                self,
+                "Transfer folder unavailable",
+                "VPadConnect could not create the shared transfer folder.",
+            )
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder.resolve()))):
+            QMessageBox.warning(
+                self,
+                "Could not open folder",
+                "Windows could not open the shared transfer folder.",
+            )
 
     def _copy_url(self) -> None:
         if not self.web_server.running:
