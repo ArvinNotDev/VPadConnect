@@ -330,7 +330,7 @@ class MainWindow(QMainWindow):
             ("keyboard", "Hotkeys"),
             ("id-card", "Profiles"),
             ("sliders", "Settings"),
-            ("exchange-alt", "File Transfer"),
+            ("right-left", "File Transfer"),
         ):
             self.menu.addTab(icon(glyph, "#7787a4"), label)
         self.menu.setIconSize(ICON_SIZE)
@@ -957,7 +957,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_nav_icons(self) -> None:
         colors = desktop_palette()
-        for index, glyph in enumerate(("gamepad", "chart-line", "keyboard", "id-card", "sliders", "exchange-alt")):
+        for index, glyph in enumerate(("gamepad", "chart-line", "keyboard", "id-card", "sliders", "right-left")):
             tint = colors.accent_text if index == self.menu.currentIndex() else colors.muted
             self.menu.setTabIcon(index, icon(glyph, tint))
 
