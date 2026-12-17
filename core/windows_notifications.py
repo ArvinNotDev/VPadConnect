@@ -127,6 +127,26 @@ class WindowsNotificationService:
                 self._worker.start()
         return True
 
+    def notify_mobile_notification(self, title: str, message: str) -> bool:
+        """Queue a notification received from an explicitly trusted mobile companion."""
+        clean_title = self._clean_text(title)[:100] or "Phone notification"
+        clean_message = self._clean_text(message)[:500]
+        if not clean_message or not sys.platform.startswith("win"):
+            return False
+        payload = (clean_title, clean_message, "info")
+        with self._lock:
+            if self._closing or self._initialization_failed:
+                return False
+            self._queue.put(payload)
+            if self._worker is None:
+                self._worker = threading.Thread(
+                    target=self._run,
+                    name="VPadConnect-WindowsNotifications",
+                    daemon=True,
+                )
+                self._worker.start()
+        return True
+
     def _run(self) -> None:
         try:
             xml_document_type, toast_notification_type, notifier = self._load_backend()
