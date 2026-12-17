@@ -457,8 +457,18 @@ class WebRemoteServer:
             "name": str(session.get("name") or "Mobile Device"),
             "gamepad_available": gamepad_available,
             "capabilities": capabilities,
-            "phone_battery_percent": session.get("phone_battery_percent"),
-            "phone_charging": session.get("phone_charging"),
+            "phone_battery_percent": (
+                session.get("phone_battery_percent")
+                if isinstance(session.get("phone_status_updated_at"), (int, float))
+                and time.monotonic() - session["phone_status_updated_at"] <= 180
+                else None
+            ),
+            "phone_charging": (
+                session.get("phone_charging")
+                if isinstance(session.get("phone_status_updated_at"), (int, float))
+                and time.monotonic() - session["phone_status_updated_at"] <= 180
+                else None
+            ),
         }
 
     def get_session_permissions(self, session_id: str) -> dict[str, bool] | None:
@@ -934,6 +944,7 @@ class WebRemoteServer:
             "monitor_active": False, "monitor_sequence": 0,
             "clipboard_sync_active": False,
             "phone_battery_percent": None, "phone_charging": None,
+            "phone_status_updated_at": None,
             "outbound": queue.Queue(maxsize=8),
         }
         with self._lock:
@@ -1779,6 +1790,7 @@ class WebRemoteServer:
                 return jsonify({"ok": False, "error": "Invalid phone status payload."}), 400
             session["phone_battery_percent"] = payload["battery_percent"]
             session["phone_charging"] = payload["charging"]
+            session["phone_status_updated_at"] = time.monotonic()
             return jsonify({"ok": True})
 
         @app.post("/api/mobile/notification")
