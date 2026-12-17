@@ -9,6 +9,7 @@ import os
 import logging
 import platform
 import queue
+import re
 import secrets
 import socket
 import subprocess
