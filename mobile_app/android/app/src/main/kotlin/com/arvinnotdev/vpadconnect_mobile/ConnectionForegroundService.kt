@@ -17,7 +17,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.net.wifi.WifiManager
-import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /** Holds the active, user-visible PC session while the Android UI is backgrounded. */
@@ -69,25 +68,49 @@ class ConnectionForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                preferences.edit().putBoolean("connection_active", false).apply()
+                preferences.edit().putBoolean("connection_active", false).commit()
+                CompanionCredentialStore.clear(applicationContext)
+                preferences.edit()
+                    .remove(EXTRA_PC_HOST)
+                    .remove(EXTRA_PC_PORT)
+                    .remove(EXTRA_TOKEN)
+                    .remove(EXTRA_FINGERPRINT)
+                    .commit()
+                releaseConnectionLocks()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_START, ACTION_UPDATE -> {
-                preferences.edit().apply {
-                    putBoolean("connection_active", true)
-                    putString(EXTRA_PC_HOST, intent.getStringExtra(EXTRA_PC_HOST).orEmpty())
-                    putInt(EXTRA_PC_PORT, intent.getIntExtra(EXTRA_PC_PORT, 8765))
-                    putString(EXTRA_TOKEN, intent.getStringExtra(EXTRA_TOKEN).orEmpty())
-                    putString(EXTRA_FINGERPRINT, intent.getStringExtra(EXTRA_FINGERPRINT).orEmpty())
-                    apply()
-                }
                 pcName = intent.getStringExtra(EXTRA_PC_NAME)?.take(80)?.ifBlank { null } ?: pcName
                 connectionStatus = intent.getStringExtra(EXTRA_STATUS)?.take(32)?.ifBlank { null } ?: connectionStatus
+                try {
+                    CompanionCredentialStore.save(
+                        applicationContext,
+                        intent.getStringExtra(EXTRA_PC_HOST).orEmpty(),
+                        intent.getIntExtra(EXTRA_PC_PORT, 8765),
+                        intent.getStringExtra(EXTRA_TOKEN).orEmpty(),
+                        intent.getStringExtra(EXTRA_FINGERPRINT).orEmpty(),
+                    )
+                    val persisted = preferences.edit()
+                        .putBoolean("connection_active", true)
+                        .putString(EXTRA_PC_NAME, pcName)
+                        .commit()
+                    check(persisted) { "Could not persist connection state" }
+                } catch (_: Exception) {
+                    preferences.edit().putBoolean("connection_active", false).commit()
+                    CompanionCredentialStore.clear(applicationContext)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
             }
             null -> {
                 if (!preferences.getBoolean("connection_active", false)) return START_NOT_STICKY
+                if (CompanionCredentialStore.load(applicationContext) == null) {
+                    preferences.edit().putBoolean("connection_active", false).commit()
+                    CompanionCredentialStore.clear(applicationContext)
+                    return START_NOT_STICKY
+                }
                 pcName = preferences.getString(EXTRA_PC_NAME, pcName).orEmpty().ifBlank { "Windows PC" }
                 connectionStatus = "Reconnecting"
             }
@@ -200,13 +223,6 @@ class ConnectionForegroundService : Service() {
             .setShowWhen(false)
             .setContentIntent(openPendingIntent)
 
-        addNavigationAction(builder, "Home", android.R.drawable.ic_menu_view, 0, 7310)
-        addNavigationAction(builder, "Gamepad", android.R.drawable.ic_media_play, 1, 7311)
-        addNavigationAction(builder, "Touchpad", android.R.drawable.ic_menu_crop, 2, 7312)
-        addNavigationAction(builder, "PC Remote", android.R.drawable.ic_menu_manage, 3, 7313)
-        addNavigationAction(builder, "Info", android.R.drawable.ic_menu_info_details, 4, 7314)
-        addNavigationAction(builder, "Monitor", android.R.drawable.ic_menu_info_details, 5, 7315)
-
         val disconnectIntent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_DISCONNECT_REQUESTED
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -222,6 +238,13 @@ class ConnectionForegroundService : Service() {
                 disconnectPendingIntent,
             ).build(),
         )
+
+        addNavigationAction(builder, "Home", android.R.drawable.ic_menu_view, 0, 7310)
+        addNavigationAction(builder, "Gamepad", android.R.drawable.ic_media_play, 1, 7311)
+        addNavigationAction(builder, "Touchpad", android.R.drawable.ic_menu_crop, 2, 7312)
+        addNavigationAction(builder, "PC Remote", android.R.drawable.ic_menu_manage, 3, 7313)
+        addNavigationAction(builder, "Info", android.R.drawable.ic_menu_info_details, 4, 7314)
+        addNavigationAction(builder, "Monitor", android.R.drawable.ic_menu_info_details, 5, 7315)
         return builder.build()
     }
 
@@ -268,7 +291,8 @@ class ConnectionForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        preferences.edit().putBoolean("connection_active", false).apply()
+        // Keep the active marker for START_STICKY recovery after system process eviction.
+        // Explicit user disconnects clear it in ACTION_STOP before this callback.
         releaseConnectionLocks()
         batteryWorker.shutdownNow()
         super.onDestroy()
