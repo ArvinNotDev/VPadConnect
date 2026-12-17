@@ -146,7 +146,7 @@ class VPadNotificationListenerService : NotificationListenerService() {
             .firstOrNull()
         if (directText != null) return directText
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val messageBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
                 ?.mapNotNull { it as? Bundle }
                 ?.toTypedArray()
