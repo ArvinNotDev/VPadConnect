@@ -1219,3 +1219,49 @@ def test_file_transfer_endpoint_rejects_disabled_permission_and_unsafe_names(mon
         content_type="application/octet-stream",
     )
     assert invalid_name.status_code == 400
+
+
+
+def test_mobile_clipboard_sync_is_permission_gated_and_deduplicated(monkeypatch):
+    import threading
+
+    import core.remote_actions as remote_actions
+    from core.web_remote import WebRemoteServer
+
+    server = WebRemoteServer.__new__(WebRemoteServer)
+    server._lock = threading.RLock()
+    server._clipboard_digest = None
+    primary = {
+        "clipboard_sync_active": True,
+        "permissions": {"clipboard_sync": False},
+        "closed": False,
+    }
+    secondary = {
+        "clipboard_sync_active": True,
+        "permissions": {"clipboard_sync": True},
+        "closed": False,
+    }
+    server._sessions = {"primary-token": primary, "secondary-token": secondary}
+    copied = []
+    queued = []
+    monkeypatch.setattr(remote_actions, "_clipboard_copy", copied.append)
+    monkeypatch.setattr(
+        server,
+        "_queue_session_packet",
+        lambda session, packet: queued.append((session, packet)),
+    )
+
+    assert server._receive_mobile_clipboard("primary-token", primary, "hello") is False
+    assert copied == []
+
+    primary["permissions"]["clipboard_sync"] = True
+    assert server._receive_mobile_clipboard("primary-token", primary, "hello") is True
+    assert server._receive_mobile_clipboard("primary-token", primary, "hello") is True
+    assert server._receive_mobile_clipboard("primary-token", primary, "x" * 4097) is False
+    assert copied == ["hello"]
+    assert queued == [
+        (
+            secondary,
+            {"type": "clipboard_update", "origin": "mobile", "text": "hello"},
+        )
+    ]
