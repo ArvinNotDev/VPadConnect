@@ -824,9 +824,11 @@ class InfoView extends StatelessWidget {
                     subtitle: Text(
                       !notificationAccessEnabled
                           ? 'Android Notification Access is not granted. Enable mirroring to open the system permission screen.'
-                          : notificationListenerConnected
-                              ? 'Android listener is connected. The Windows device must also have Phone notification mirroring enabled.'
-                              : 'Android access is granted, but its listener is disconnected. Use the repair action to rebind it.',
+                          : !notificationMirroringEnabled
+                              ? 'Android access is granted. Enable this switch to start mirroring to the connected Windows PC.'
+                              : notificationListenerConnected
+                                  ? 'Android listener is connected. The Windows device must also have Phone notification mirroring enabled.'
+                                  : 'Android access is granted, but its listener is disconnected. Use the repair action to rebind it.',
                       style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                     ),
                   ),
