@@ -32,12 +32,12 @@ class VPadNotificationListenerService : NotificationListenerService() {
         try {
             worker.execute {
                 CompanionTransport.postJson(
-                applicationContext,
-                "/api/mobile/notification",
-                mapOf(
-                    "title" to title,
-                    "text" to body,
-                    "package" to item.packageName.take(160),
+                    applicationContext,
+                    "/api/mobile/notification",
+                    mapOf(
+                        "title" to title,
+                        "text" to body,
+                        "package" to item.packageName.take(160),
                     ),
                 )
             }
