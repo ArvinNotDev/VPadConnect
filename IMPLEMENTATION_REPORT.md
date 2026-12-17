@@ -198,7 +198,7 @@ These are deferred because a complete implementation requires coordinated Window
 
 1. Build the Android APK with the project's pinned Flutter/Gradle toolchain.
 2. Install on Android 7+ and Android 13/14+ devices; verify the foreground notification, notification permission prompt, and notification Disconnect action.
-3. Verify the background timeout for each option and ensure held gamepad buttons, mouse buttons, and modifiers are released.
+3. Verify that ordinary app backgrounding does not disconnect the session; explicit Disconnect and app-task removal must release held gamepad buttons, mouse buttons, and modifiers.
 4. Interrupt Wi-Fi, change the PC's LAN address, restore the network, and verify automatic discovery and secure resume without a second QR scan.
 5. Change the PC certificate or revoke the device and verify that the client refuses to resume and requires explicit pairing.
 6. Test application pause/resume, monitor subscription restoration, and gamepad/mouse responsiveness on a physical phone.
