@@ -1050,3 +1050,172 @@ def test_reset_session_permissions_restores_factory_defaults_for_live_sessions()
 
     assert server._sessions["active"]["permissions"] == DEFAULT_REMOTE_PERMISSIONS
     assert server._sessions["closed"]["permissions"] == {"power": False}
+
+
+
+def _feature_test_server(monkeypatch, tmp_path):
+    import threading
+    import time
+
+    import core.web_remote as web_remote
+    from core.remote_actions import DEFAULT_REMOTE_PERMISSIONS
+
+    server = web_remote.WebRemoteServer(object(), object(), object())
+    device_id = "a" * 32
+    session = {
+        "device_id": device_id,
+        "permissions": dict(DEFAULT_REMOTE_PERMISSIONS),
+        "phone_battery_percent": None,
+        "phone_charging": None,
+        "last_seen": time.monotonic(),
+        "closed": False,
+    }
+    monkeypatch.setattr(
+        server,
+        "_authorize",
+        lambda header: ("feature-test-token", session)
+        if header == "Bearer feature-test-token"
+        else (None, None),
+    )
+    monkeypatch.setattr(
+        web_remote,
+        "data_path",
+        lambda *parts: tmp_path.joinpath(*parts),
+    )
+    return server, session
+
+
+def test_companion_feature_permissions_are_opt_in_by_default():
+    from core.remote_actions import DEFAULT_REMOTE_PERMISSIONS
+
+    assert DEFAULT_REMOTE_PERMISSIONS["clipboard_sync"] is False
+    assert DEFAULT_REMOTE_PERMISSIONS["notifications"] is False
+    assert DEFAULT_REMOTE_PERMISSIONS["phone_status"] is False
+    assert DEFAULT_REMOTE_PERMISSIONS["file_transfer"] is False
+
+
+def test_transfer_filename_validation_rejects_paths_and_control_characters():
+    from core.web_remote import WebRemoteServer
+
+    assert WebRemoteServer._safe_transfer_name("report.pdf") == "report.pdf"
+    assert WebRemoteServer._safe_transfer_name(" report.pdf ") == "report.pdf"
+    assert WebRemoteServer._safe_transfer_name("../secret.txt") is None
+    assert WebRemoteServer._safe_transfer_name("folder\\\\secret.txt") is None
+    assert WebRemoteServer._safe_transfer_name("bad\\nname.txt") is None
+    assert WebRemoteServer._safe_transfer_name("x" * 181) is None
+
+
+def test_phone_status_and_notification_endpoints_enforce_permissions(monkeypatch, tmp_path):
+    server, session = _feature_test_server(monkeypatch, tmp_path)
+    client = server.app.test_client()
+    headers = {"Authorization": "Bearer feature-test-token"}
+
+    denied = client.post(
+        "/api/mobile/status",
+        headers=headers,
+        json={"battery_percent": 73, "charging": True},
+    )
+    assert denied.status_code == 403
+
+    session["permissions"]["phone_status"] = True
+    invalid = client.post(
+        "/api/mobile/status",
+        headers=headers,
+        json={"battery_percent": 101, "charging": True},
+    )
+    assert invalid.status_code == 400
+    accepted = client.post(
+        "/api/mobile/status",
+        headers=headers,
+        json={"battery_percent": 73, "charging": True},
+    )
+    assert accepted.status_code == 200
+    assert session["phone_battery_percent"] == 73
+    assert session["phone_charging"] is True
+
+    mirrored = []
+    monkeypatch.setattr(
+        server,
+        "_notify_phone_notification",
+        lambda title, body: mirrored.append((title, body)) or True,
+    )
+    denied_notification = client.post(
+        "/api/mobile/notification",
+        headers=headers,
+        json={"title": "Message", "text": "Hello", "package": "example.app"},
+    )
+    assert denied_notification.status_code == 403
+
+    session["permissions"]["notifications"] = True
+    accepted_notification = client.post(
+        "/api/mobile/notification",
+        headers=headers,
+        json={"title": "Message", "text": "Hello", "package": "example.app"},
+    )
+    assert accepted_notification.status_code == 200
+    assert mirrored == [("Message", "Hello")]
+
+
+def test_two_way_file_transfer_upload_listing_and_download(monkeypatch, tmp_path):
+    import hashlib
+
+    server, session = _feature_test_server(monkeypatch, tmp_path)
+    client = server.app.test_client()
+    headers = {"Authorization": "Bearer feature-test-token"}
+    session["permissions"]["file_transfer"] = True
+
+    shared = tmp_path / "remote_transfers" / "shared"
+    shared.mkdir(parents=True)
+    pc_file = shared / "from-pc.txt"
+    pc_file.write_bytes(b"desktop to phone")
+
+    listing = client.get("/api/files", headers=headers)
+    assert listing.status_code == 200
+    files = listing.get_json()["files"]
+    pc_id = "pc_" + hashlib.sha256(pc_file.name.encode("utf-8")).hexdigest()[:32]
+    assert any(item["id"] == pc_id and item["direction"] == "pc_to_phone" for item in files)
+
+    pc_download = client.get(f"/api/files/{pc_id}", headers=headers)
+    assert pc_download.status_code == 200
+    assert pc_download.data == b"desktop to phone"
+
+    upload = client.put(
+        "/api/files/upload?name=from-phone.txt",
+        headers=headers,
+        data=b"phone to desktop",
+        content_type="application/octet-stream",
+    )
+    assert upload.status_code == 200
+    uploaded = upload.get_json()
+    assert uploaded["direction"] == "phone_to_pc"
+    assert uploaded["name"] == "from-phone.txt"
+
+    refreshed = client.get("/api/files", headers=headers)
+    assert refreshed.status_code == 200
+    assert any(item["id"] == uploaded["id"] for item in refreshed.get_json()["files"])
+
+    phone_download = client.get(f"/api/files/{uploaded['id']}", headers=headers)
+    assert phone_download.status_code == 200
+    assert phone_download.data == b"phone to desktop"
+
+    deleted = client.delete(f"/api/files/{uploaded['id']}", headers=headers)
+    assert deleted.status_code == 200
+    assert client.get(f"/api/files/{uploaded['id']}", headers=headers).status_code == 404
+
+
+def test_file_transfer_endpoint_rejects_disabled_permission_and_unsafe_names(monkeypatch, tmp_path):
+    server, session = _feature_test_server(monkeypatch, tmp_path)
+    client = server.app.test_client()
+    headers = {"Authorization": "Bearer feature-test-token"}
+
+    denied = client.get("/api/files", headers=headers)
+    assert denied.status_code == 403
+
+    session["permissions"]["file_transfer"] = True
+    invalid_name = client.put(
+        "/api/files/upload?name=..%2Fsecret.txt",
+        headers=headers,
+        data=b"not stored",
+        content_type="application/octet-stream",
+    )
+    assert invalid_name.status_code == 400
