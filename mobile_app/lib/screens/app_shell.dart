@@ -36,6 +36,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _gamepadImmersiveMode = false;
   bool _foregroundServiceStarted = false;
   bool _notificationAccessEnabled = false;
+  bool _notificationListenerConnected = false;
   bool _notificationMirroringEnabled = false;
   bool _phoneBatterySharingEnabled = false;
   late final PairingService _pairingService;
@@ -65,12 +66,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _loadNativePreferences() async {
     final notificationAccess = await _nativeConnectionService.isNotificationAccessEnabled();
+    final notificationListenerConnected =
+        await _nativeConnectionService.isNotificationListenerConnected();
     final notificationMirror = await _nativeConnectionService.loadNotificationMirroringEnabled();
     final clipboardSync = await _nativeConnectionService.loadClipboardSyncEnabled();
     final batterySharing = await _nativeConnectionService.loadPhoneBatterySharingEnabled();
     if (!mounted) return;
     setState(() {
       _notificationAccessEnabled = notificationAccess;
+      _notificationListenerConnected = notificationListenerConnected;
       _notificationMirroringEnabled = notificationMirror;
       _phoneBatterySharingEnabled = batterySharing;
     });
@@ -80,9 +84,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _setNotificationMirroring(bool enabled) async {
     await _nativeConnectionService.saveNotificationMirroringEnabled(enabled);
     if (mounted) setState(() => _notificationMirroringEnabled = enabled);
-    if (enabled && !_notificationAccessEnabled) {
+    if (!enabled) return;
+
+    final accessGranted =
+        await _nativeConnectionService.isNotificationAccessEnabled();
+    if (!accessGranted) {
       await _nativeConnectionService.openNotificationAccessSettings();
+    } else {
+      await _nativeConnectionService.requestNotificationListenerRebind();
     }
+    await _refreshNotificationListenerState();
+  }
+
+  Future<void> _refreshNotificationListenerState() async {
+    final accessGranted =
+        await _nativeConnectionService.isNotificationAccessEnabled();
+    final listenerConnected =
+        await _nativeConnectionService.isNotificationListenerConnected();
+    if (!mounted) return;
+    setState(() {
+      _notificationAccessEnabled = accessGranted;
+      _notificationListenerConnected = listenerConnected;
+    });
+  }
+
+  Future<void> _repairNotificationListener() async {
+    final accessGranted =
+        await _nativeConnectionService.isNotificationAccessEnabled();
+    if (!accessGranted) {
+      await _nativeConnectionService.openNotificationAccessSettings();
+    } else {
+      await _nativeConnectionService.requestNotificationListenerRebind();
+    }
+    await _refreshNotificationListenerState();
   }
 
   Future<void> _setPhoneBatterySharing(bool enabled) async {
@@ -222,9 +256,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         disconnecting: _disconnecting,
         onDisconnect: _disconnect,
         notificationAccessEnabled: _notificationAccessEnabled,
+        notificationListenerConnected: _notificationListenerConnected,
         notificationMirroringEnabled: _notificationMirroringEnabled,
         onNotificationMirroringChanged: _setNotificationMirroring,
-        onOpenNotificationSettings: _nativeConnectionService.openNotificationAccessSettings,
+        onOpenNotificationSettings: _repairNotificationListener,
         phoneBatterySharingEnabled: _phoneBatterySharingEnabled,
         onPhoneBatterySharingChanged: _setPhoneBatterySharing,
       ),
@@ -593,6 +628,7 @@ class InfoView extends StatelessWidget {
     required this.disconnecting,
     required this.onDisconnect,
     required this.notificationAccessEnabled,
+    required this.notificationListenerConnected,
     required this.notificationMirroringEnabled,
     required this.onNotificationMirroringChanged,
     required this.onOpenNotificationSettings,
@@ -605,6 +641,7 @@ class InfoView extends StatelessWidget {
   final bool disconnecting;
   final VoidCallback onDisconnect;
   final bool notificationAccessEnabled;
+  final bool notificationListenerConnected;
   final bool notificationMirroringEnabled;
   final ValueChanged<bool> onNotificationMirroringChanged;
   final VoidCallback onOpenNotificationSettings;
@@ -773,19 +810,26 @@ class InfoView extends StatelessWidget {
                     onChanged: onNotificationMirroringChanged,
                     title: const Text('Mirror phone notifications'),
                     subtitle: Text(
-                      notificationAccessEnabled
-                          ? 'Notification access is granted. Mirroring is controlled by the Windows device permission too.'
-                          : 'Enable the switch, then grant Notification Access in Android Settings.',
+                      !notificationAccessEnabled
+                          ? 'Android Notification Access is not granted. Enable mirroring to open the system permission screen.'
+                          : notificationListenerConnected
+                              ? 'Android listener is connected. The Windows device must also have Phone notification mirroring enabled.'
+                              : 'Android access is granted, but its listener is disconnected. Use the repair action to rebind it.',
                       style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                     ),
                   ),
-                  if (notificationMirroringEnabled && !notificationAccessEnabled)
+                  if (!notificationAccessEnabled ||
+                      (notificationMirroringEnabled && !notificationListenerConnected))
                     Align(
                       alignment: Alignment.centerLeft,
                       child: OutlinedButton.icon(
                         onPressed: onOpenNotificationSettings,
                         icon: const Icon(Icons.notifications_active_outlined),
-                        label: const Text('Open notification access settings'),
+                        label: Text(
+                          notificationAccessEnabled
+                              ? 'Reconnect notification listener'
+                              : 'Open notification access settings',
+                        ),
                       ),
                     ),
                   const Divider(height: 18),
