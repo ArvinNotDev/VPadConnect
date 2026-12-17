@@ -98,17 +98,39 @@ class VPadNotificationListenerService : NotificationListenerService() {
         if (worker.isShutdown) return
         try {
             worker.execute {
-                // The native service uses the encrypted Android Keystore credentials,
+                // The native service uses encrypted Android Keystore credentials,
                 // the pinned desktop certificate, and the per-device Windows permission.
-                CompanionTransport.postJson(
-                    applicationContext,
-                    "/api/mobile/notification",
-                    mapOf(
-                        "title" to safeTitle,
-                        "text" to safeBody,
-                        "package" to safePackageName,
-                    ),
+                val payload = mapOf(
+                    "title" to safeTitle,
+                    "text" to safeBody,
+                    "package" to safePackageName,
                 )
+                for (attempt in 0..1) {
+                    val currentPreferences = getSharedPreferences(
+                        "vpadconnect_connection",
+                        MODE_PRIVATE,
+                    )
+                    if (
+                        Thread.currentThread().isInterrupted ||
+                        !currentPreferences.getBoolean("connection_active", false) ||
+                        !currentPreferences.getBoolean("mirror_notifications", false)
+                    ) return@execute
+                    if (CompanionTransport.postJson(
+                            applicationContext,
+                            "/api/mobile/notification",
+                            payload,
+                        )
+                    ) return@execute
+                    if (attempt == 0) {
+                        try {
+                            Thread.sleep(500L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return@execute
+                        }
+                    }
+                }
+                Log.w(TAG, "Could not deliver a mirrored notification to the paired PC")
             }
         } catch (_: RejectedExecutionException) {
             // The listener may be shutting down while Android delivers a final callback.
