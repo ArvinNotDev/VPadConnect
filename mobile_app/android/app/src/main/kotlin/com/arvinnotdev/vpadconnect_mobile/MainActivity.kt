@@ -1,6 +1,8 @@
 package com.arvinnotdev.vpadconnect_mobile
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -9,6 +11,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import android.view.WindowManager
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,6 +27,12 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var gravitySensor: Sensor? = null
     private var gravityListening = false
     private lateinit var sensorManager: SensorManager
+    private var connectionChannel: MethodChannel? = null
+    private var pendingDisconnectRequest = false
+
+    private val connectionPreferences by lazy {
+        getSharedPreferences("vpadconnect_connection", Context.MODE_PRIVATE)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -37,6 +47,63 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     result.notImplemented()
                 }
             }
+
+        connectionChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.arvinnotdev.vpadconnect/connection",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start", "update" -> {
+                        val pcName = call.argument<String>("pcName") ?: "Windows PC"
+                        val status = call.argument<String>("status") ?: "Connected"
+                        try {
+                            startConnectionService(pcName, status, call.method == "start")
+                            if (call.method == "start" && Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED &&
+                                !connectionPreferences.getBoolean("notification_permission_requested", false)) {
+                                connectionPreferences.edit()
+                                    .putBoolean("notification_permission_requested", true)
+                                    .apply()
+                                requestPermissions(
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    7303,
+                                )
+                            }
+                            result.success(null)
+                        } catch (error: SecurityException) {
+                            result.error("FOREGROUND_SERVICE_DENIED", error.message, null)
+                        } catch (error: Exception) {
+                            result.error("FOREGROUND_SERVICE_FAILED", error.message, null)
+                        }
+                    }
+                    "stop" -> {
+                        stopService(Intent(this, ConnectionForegroundService::class.java))
+                        result.success(null)
+                    }
+                    "getBackgroundTimeout" -> {
+                        result.success(connectionPreferences.getInt("background_timeout_minutes", 5))
+                    }
+                    "setBackgroundTimeout" -> {
+                        val minutes = call.argument<Int>("minutes")
+                        if (minutes == null || minutes !in setOf(1, 5, 15, 30)) {
+                            result.error("INVALID_TIMEOUT", "Unsupported background timeout.", null)
+                        } else {
+                            connectionPreferences.edit().putInt("background_timeout_minutes", minutes).apply()
+                            result.success(null)
+                        }
+                    }
+                    "consumeDisconnectRequest" -> {
+                        val pending = pendingDisconnectRequest
+                        pendingDisconnectRequest = false
+                        result.success(pending)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        handleDisconnectIntent(intent)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.arvinnotdev.vpadconnect/dock")
             .setMethodCallHandler { call, result ->
@@ -102,6 +169,35 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     sensorManager.unregisterListener(this@MainActivity)
                 }
             })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDisconnectIntent(intent)
+    }
+
+    private fun handleDisconnectIntent(source: Intent?) {
+        if (source?.action != ConnectionForegroundService.ACTION_DISCONNECT_REQUESTED) return
+        pendingDisconnectRequest = true
+        source.action = null
+        Handler(Looper.getMainLooper()).post {
+            connectionChannel?.invokeMethod("disconnectRequested", null)
+        }
+    }
+
+    private fun startConnectionService(pcName: String, status: String, isStart: Boolean) {
+        val serviceIntent = Intent(this, ConnectionForegroundService::class.java).apply {
+            action = if (isStart) ConnectionForegroundService.ACTION_START
+                else ConnectionForegroundService.ACTION_UPDATE
+            putExtra(ConnectionForegroundService.EXTRA_PC_NAME, pcName.take(80))
+            putExtra(ConnectionForegroundService.EXTRA_STATUS, status.take(32))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {

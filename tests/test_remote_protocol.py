@@ -55,3 +55,21 @@ def test_remote_response_contains_matching_request_id_and_explicit_status():
     assert success["request_id"] == "req_01" and success["ok"] is True
     assert failure["request_id"] == "req_02" and failure["ok"] is False
     assert failure["error"] == "Denied"
+
+
+def test_protocol_version_negotiation_accepts_legacy_and_current_v1_requests():
+    legacy = validate_remote_request({
+        "request_id": "legacy_01", "action": "pc_status", "payload": {}
+    })
+    current = validate_remote_request(_request("pc_status", {}, "current_01"))
+    assert legacy is not None and legacy["protocol_version"] == 1
+    assert current is not None and current["protocol_version"] == 1
+
+
+def test_protocol_rejects_unsupported_major_versions_and_boolean_versions():
+    unsupported = _request("pc_status", {})
+    unsupported["protocol_version"] = 2
+    boolean_version = _request("pc_status", {})
+    boolean_version["protocol_version"] = True
+    assert validate_remote_request(unsupported) is None
+    assert validate_remote_request(boolean_version) is None

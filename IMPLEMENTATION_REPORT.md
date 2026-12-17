@@ -88,3 +88,85 @@ Current validation:
 - GitHub Release `v0.2.1-beta.5` — published with the Android APK, Windows Setup, and SHA-256 checksums. Physical Android validation remains outstanding; the release notes state this limitation.
 
 The mobile implementation was integrated into `main` at `05952465815327aa4ba5369c3c435997289ea355`; release artifacts were built from `a664d0acdefa587d1e44ff84c9f384829a585cf9`. Physical device behavior remains unverified; the automated axis and gesture tests do not establish real-handset sensor directions or latency. The published release is available at `https://github.com/ArvinNotDev/VPadConnect/releases/tag/v0.2.1-beta.5`.
+
+
+# Remote Companion reliability upgrade — 17 December 2026
+
+## Scope completed in this pass
+
+This pass builds on the supplied 0.3.0 repository and implements a focused, end-to-end reliability and protocol-compatibility group. It does **not** claim that the entire broader roadmap in the task brief is complete.
+
+### Android foreground connection lifecycle
+
+- Added `ConnectionForegroundService`, declared with the Android `connectedDevice` foreground-service type and its required manifest permissions.
+- The service shows a persistent notification containing the connected PC name and current connection state. Its Disconnect action routes back through Flutter's active session owner, which calls the existing desktop disconnect endpoint and stops the service.
+- Added a persisted background timeout in Android `SharedPreferences`, with 1, 5, 15, and 30 minute choices and a 5 minute default. When the app remains backgrounded until expiry, the client releases active controls, disconnects the session, and stops the service.
+- Added a connection settings control to the Info page.
+- Notification permission is requested once on Android 13 and newer when the foreground service first starts. The foreground service remains a user-visible connection notification; the live WebSocket is still owned by the Flutter process, not a separate headless Flutter engine. Force-stop or process termination can still end the live socket.
+
+### Automatic trusted-session recovery
+
+- `PairedSession` now allows its active base URI and session token to be refreshed in place so the input service and PC Remote service share the new token. The long-lived resume credential and pinned identity remain unchanged.
+- `PairingService.resumeSession` first verifies the saved PC identity and pinned certificate at the saved address, then calls the existing `/api/reconnect` endpoint. After an address failure it performs a bounded UDP discovery and retries only a device whose PC ID and certificate fingerprint match the saved values.
+- `RemoteInputService` now invokes secure resume after the server reports an expired/shutdown stream, and after repeated transport failures. A desktop shutdown is surfaced separately from ordinary reconnecting while retry attempts continue. It does not silently re-pair. An HTTP 401 from the resume endpoint is treated as revoked trust and returns the user to pairing.
+- On application resume, the service cancels obsolete retry timers, sends an immediate ping when the socket is still open, reconnects immediately when it is not, and restores requested monitor subscriptions. Existing input reset and stale-relative-motion discard behavior is retained.
+
+### Protocol negotiation
+
+- Added the supported protocol-version list and a stable capability list to `core.remote_protocol`.
+- `/api/info` now exposes `supported_protocol_versions`, `capabilities`, and bounded action/session limits while retaining the existing `protocol_version` field.
+- `/api/action` accepts the legacy three-field V1 body and the explicit four-field V1 body. Unknown fields remain rejected; unsupported or malformed versions are rejected with HTTP 426 and the supported-version list.
+- Android only sends the explicit version field when `/api/info` advertises version negotiation. Older V1 desktop builds that reject the extra field retain the legacy request shape.
+
+## Performance and regression protection
+
+The protected Windows input components listed in the task brief were not edited: `core/mapper.py`, `core/mouse.py`, `core/emulator.py`, `core/controller.py`, `core/hid.py`, `core/hid_manager.py`, and `core/vigem.py`. The Android high-frequency methods `setStick`, `setButton`, `moveMouse`, `_scheduleFlush`, `_flush`, and sensor processing were not redesigned. The existing approximately 8 ms coalescing timer, immediate button edges, WebSocket-first transport, and HTTP fallback remain in place.
+
+No latency improvement is claimed. No Windows hardware or physical Android device was available for measurement.
+
+## Files changed in this pass
+
+- `.gitignore` (anchor Python packaging exclusions at the repository root so new Flutter `lib/` sources are not ignored)
+- `CHANGELOG.md`
+- `README.md`
+- `docs/remote-companion-architecture.md` (new)
+- `core/remote_protocol.py`
+- `core/web_remote.py`
+- `tests/test_remote_protocol.py`
+- `tests/test_web_remote.py`
+- `mobile_app/lib/services/pairing_service.dart`
+- `mobile_app/lib/services/remote_action_service.dart`
+- `mobile_app/lib/services/remote_input_service.dart`
+- `mobile_app/lib/services/connection_foreground_service.dart` (new)
+- `mobile_app/lib/screens/app_shell.dart`
+- `mobile_app/android/app/src/main/AndroidManifest.xml`
+- `mobile_app/android/app/src/main/kotlin/com/arvinnotdev/vpadconnect_mobile/MainActivity.kt`
+- `mobile_app/android/app/src/main/kotlin/com/arvinnotdev/vpadconnect_mobile/ConnectionForegroundService.kt` (new)
+- `mobile_app/android/app/src/main/res/drawable/ic_stat_vpadconnect.xml` (new)
+- `mobile_app/README.md`
+
+## Validation actually performed
+
+- `python -m compileall -q core ui tests main.py` — passed.
+- `python -m pytest -q tests/test_remote_protocol.py tests/test_remote_actions.py tests/test_remote_security.py` — 24 passed.
+- `node --test tests/test_web_frontend.cjs` — 35 passed.
+- Android manifest and notification vector XML parsing — passed; `git diff --check` — passed.
+- `tests/test_web_remote.py` could not be collected because Flask is not installed. Two persistent-pairing tests were blocked by missing `vgamepad` and Flask dependencies. GUI/mouse test collection is unavailable because PySide6 and an X display are absent.
+- Flutter/Dart, Android SDK, and a connected Android device are not available in this environment. Therefore `dart format`, `flutter analyze`, `flutter test`, `flutter build apk --release`, Android manifest merge, and physical notification/lifecycle/reconnect checks were not run.
+- No Windows host or ViGEmBus device was available; real Windows service behavior and physical input responsiveness were not tested.
+
+## Deliberately deferred roadmap items
+
+The following have not been implemented in this pass and must not be considered functional: secure two-way file transfer and transfer history; a general typed event bus and notification delivery; Now Playing and absolute master-volume control; per-app audio; configurable app launcher, custom commands and Macro Deck; window/process control; automatic clipboard synchronization; Android notification mirroring; phone battery reporting; three-finger gestures and the extended touchpad/keyboard preference set; expanded disk/process monitoring; paired-PC favorites/quick switching; onboarding/troubleshooter/localization; activity logging; Wake-on-LAN, Find My Phone, and Quick Settings/widget integration.
+
+These are deferred because a complete implementation requires coordinated Windows, protocol, Android UI, permission, storage, and device validation. No placeholder controls or false completion claims were added for them.
+
+## Manual verification still required
+
+1. Build the Android APK with the project's pinned Flutter/Gradle toolchain.
+2. Install on Android 7+ and Android 13/14+ devices; verify the foreground notification, notification permission prompt, and notification Disconnect action.
+3. Verify the background timeout for each option and ensure held gamepad buttons, mouse buttons, and modifiers are released.
+4. Interrupt Wi-Fi, change the PC's LAN address, restore the network, and verify automatic discovery and secure resume without a second QR scan.
+5. Change the PC certificate or revoke the device and verify that the client refuses to resume and requires explicit pairing.
+6. Test application pause/resume, monitor subscription restoration, and gamepad/mouse responsiveness on a physical phone.
+7. Run the full Python suite and Web Companion route tests on a Windows-capable development environment with the declared dependencies installed.

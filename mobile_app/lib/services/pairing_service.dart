@@ -10,15 +10,16 @@ import '../models/paired_device.dart';
 import '../models/pairing_target.dart';
 
 class PairingException implements Exception {
-  const PairingException(this.message);
+  const PairingException(this.message, {this.statusCode});
   final String message;
+  final int? statusCode;
 
   @override
   String toString() => message;
 }
 
 class PairedSession {
-  const PairedSession({
+  PairedSession({
     required this.baseUri,
     required this.token,
     required this.deviceName,
@@ -30,12 +31,12 @@ class PairedSession {
     this.resumeToken = '',
   });
 
-  final Uri baseUri;
-  final String token;
-  final String deviceName;
+  Uri baseUri;
+  String token;
+  String deviceName;
   final String fingerprint;
-  final bool gamepadAvailable;
-  final String pcName;
+  bool gamepadAvailable;
+  String pcName;
   final String pcId;
   final String deviceId;
   final String resumeToken;
@@ -427,6 +428,7 @@ class PairingService {
           data['ok'] != true) {
         throw PairingException(
           (data['error'] ?? 'Could not reconnect to this PC.').toString(),
+          statusCode: response.statusCode,
         );
       }
       final token = data['token'];
@@ -464,6 +466,10 @@ class PairingService {
       throw const PairingException(
         'Could not find this PC on the local network. Refresh discovery and try again.',
       );
+    } on TimeoutException {
+      throw const PairingException(
+        'The PC did not respond in time. Check the local network and try again.',
+      );
     } on HandshakeException {
       throw const PairingException(
         'The PC certificate did not match its saved fingerprint.',
@@ -479,6 +485,61 @@ class PairingService {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// Securely resumes the current trusted PC session. If its saved LAN address
+  /// is stale, rediscovery is attempted, but the PC ID and pinned certificate
+  /// must still match before the resume token is sent.
+  Future<void> resumeSession(PairedSession session) async {
+    if (session.pcId.isEmpty ||
+        session.deviceId.isEmpty ||
+        session.resumeToken.isEmpty ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(
+          normalizeFingerprint(session.fingerprint),
+        )) {
+      throw const PairingException(
+        'This session has no complete trusted-device credentials. Pair this PC again.',
+        statusCode: 401,
+      );
+    }
+
+    final trusted = PairedDevice(
+      pcId: session.pcId,
+      deviceId: session.deviceId,
+      name: session.pcName.isEmpty ? session.deviceName : session.pcName,
+      baseUri: session.baseUri,
+      fingerprint: session.fingerprint,
+      resumeToken: session.resumeToken,
+      gamepadAvailable: session.gamepadAvailable,
+    );
+
+    late PairedSession resumed;
+    try {
+      resumed = await reconnect(trusted);
+    } on PairingException catch (firstError) {
+      // A 401 means desktop-side trust was revoked. Never attempt a silent
+      // re-pair or bypass the explicit trust decision.
+      if (firstError.statusCode == HttpStatus.unauthorized) rethrow;
+
+      final discovered = await discoverLocalPcs(
+        timeout: const Duration(seconds: 2),
+      );
+      final match = discovered.where((pc) =>
+          pc.pcId == session.pcId &&
+          normalizeFingerprint(pc.fingerprint) ==
+              normalizeFingerprint(session.fingerprint));
+      if (match.isEmpty) rethrow;
+      resumed = await reconnect(trusted, discoveredAddress: match.first.baseUri);
+    }
+
+    // PairedSession is shared by the input and PC Remote services. Updating
+    // it in place atomically switches both to the freshly issued session token.
+    session
+      ..baseUri = resumed.baseUri
+      ..token = resumed.token
+      ..deviceName = resumed.deviceName
+      ..pcName = resumed.pcName
+      ..gamepadAvailable = resumed.gamepadAvailable;
   }
 
   Future<void> disconnect(PairedSession session) async {
@@ -525,9 +586,20 @@ class PairingService {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw PairingException(
         'Could not read the PC identity (HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
       );
     }
-    return _decodeObject(body);
+    final info = _decodeObject(body);
+    final supported = info['supported_protocol_versions'];
+    final compatible = supported is List
+        ? supported.any((value) => value == 1)
+        : info['protocol_version'] == 1; // Legacy V1 servers omit the list.
+    if (!compatible) {
+      throw const PairingException(
+        'This PC uses an incompatible remote protocol version. Update VPadConnect on the PC.',
+      );
+    }
+    return info;
   }
 
   Map<String, dynamic> _decodeObject(String body) {

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
 import '../models/pairing_target.dart';
+import '../services/connection_foreground_service.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_input_service.dart';
 import 'gamepad_view.dart' show GamepadView;
@@ -31,34 +34,86 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _isForeground = true;
   bool _touchpadFocusMode = false;
   bool _gamepadImmersiveMode = false;
+  int _backgroundTimeoutMinutes = 5;
+  bool _foregroundServiceStarted = false;
+  Timer? _backgroundTimeoutTimer;
+  late final PairingService _pairingService;
+  late final ConnectionForegroundService _nativeConnectionService;
   late final RemoteInputService _input;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _input = RemoteInputService(widget.session);
-    _input.status.addListener(_handleTerminalConnection);
+    _pairingService = PairingService();
+    _nativeConnectionService = ConnectionForegroundService();
+    _input = RemoteInputService(
+      widget.session,
+      pairingService: _pairingService,
+    );
+    _input.status.addListener(_handleConnectionState);
+    unawaited(
+      ConnectionForegroundService.installDisconnectHandler(
+        _disconnectFromNotification,
+      ),
+    );
+    _nativeConnectionService.loadBackgroundTimeoutMinutes().then((minutes) {
+      if (mounted) setState(() => _backgroundTimeoutMinutes = minutes);
+    });
     _input.connect();
   }
 
-  void _handleTerminalConnection() {
-    if (_terminalStatusHandled ||
-        (_input.status.value != 'Session expired' &&
-            _input.status.value != 'Desktop stopped')) {
+  void _handleConnectionState() {
+    if (_input.status.value == 'Session expired' && !_terminalStatusHandled) {
+      _terminalStatusHandled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onDisconnect();
+      });
+    }
+    unawaited(_syncForegroundNotification());
+  }
+
+  Future<void> _syncForegroundNotification() async {
+    final status = _input.status.value;
+    if (status == 'Session expired' || status == 'Disconnected') {
+      if (_foregroundServiceStarted) {
+        _foregroundServiceStarted = false;
+        await _nativeConnectionService.stop();
+      }
       return;
     }
-    _terminalStatusHandled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onDisconnect();
-    });
+
+    if (!_input.connected.value && !_foregroundServiceStarted) return;
+    final pcName = widget.session.pcName.isEmpty
+        ? widget.session.baseUri.host
+        : widget.session.pcName;
+    if (!_foregroundServiceStarted) {
+      _foregroundServiceStarted = true;
+      await _nativeConnectionService.start(pcName: pcName, status: status);
+    } else {
+      await _nativeConnectionService.update(pcName: pcName, status: status);
+    }
+  }
+
+  void _disconnectFromNotification() {
+    if (mounted) unawaited(_disconnect());
+  }
+
+  Future<void> _changeBackgroundTimeout(int minutes) async {
+    await _nativeConnectionService.saveBackgroundTimeoutMinutes(minutes);
+    if (mounted) setState(() => _backgroundTimeoutMinutes = minutes);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _input.status.removeListener(_handleTerminalConnection);
+    _backgroundTimeoutTimer?.cancel();
+    _input.status.removeListener(_handleConnectionState);
     _input.dispose();
+    if (_foregroundServiceStarted) {
+      unawaited(_nativeConnectionService.stop());
+      _foregroundServiceStarted = false;
+    }
     super.dispose();
   }
 
@@ -69,18 +124,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       setState(() => _isForeground = resumed);
     }
     if (resumed) {
-      _input.connect();
+      _backgroundTimeoutTimer?.cancel();
+      _backgroundTimeoutTimer = null;
+      _input.onAppResumed();
       if (_selectedIndex == 5) _input.startMonitor();
+      unawaited(_syncForegroundNotification());
     } else {
       _input.releaseAll();
       if (_selectedIndex == 5) _input.stopMonitor();
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden) {
+        _backgroundTimeoutTimer?.cancel();
+        _backgroundTimeoutTimer = Timer(
+          Duration(minutes: _backgroundTimeoutMinutes),
+          _disconnectFromNotification,
+        );
+      }
     }
   }
 
   Future<void> _disconnect() async {
     if (_disconnecting) return;
     setState(() => _disconnecting = true);
-    await PairingService().disconnect(widget.session);
+    _backgroundTimeoutTimer?.cancel();
+    await _pairingService.disconnect(widget.session);
+    _foregroundServiceStarted = false;
+    await _nativeConnectionService.stop();
     if (mounted) widget.onDisconnect();
   }
 
@@ -121,6 +190,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         session: widget.session,
         disconnecting: _disconnecting,
         onDisconnect: _disconnect,
+        backgroundTimeoutMinutes: _backgroundTimeoutMinutes,
+        onBackgroundTimeoutChanged: _changeBackgroundTimeout,
       ),
     ];
 
@@ -273,7 +344,7 @@ class _ConnectionHeader extends StatelessWidget {
             valueListenable: input.status,
             builder: (context, value, _) {
               final terminal =
-                  value == 'Session expired' || value == 'Desktop stopped';
+                  value == 'Session expired';
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -486,12 +557,16 @@ class InfoView extends StatelessWidget {
     required this.session,
     required this.disconnecting,
     required this.onDisconnect,
+    required this.backgroundTimeoutMinutes,
+    required this.onBackgroundTimeoutChanged,
     super.key,
   });
 
   final PairedSession session;
   final bool disconnecting;
   final VoidCallback onDisconnect;
+  final int backgroundTimeoutMinutes;
+  final ValueChanged<int> onBackgroundTimeoutChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -617,6 +692,54 @@ class InfoView extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.timer_outlined, color: AppTheme.primary),
+                      SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          'Background connection',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'When the app stays in the background for this long, '
+                    'VPadConnect releases active controls and disconnects safely.',
+                    style: TextStyle(
+                      color: AppTheme.muted,
+                      fontSize: 12,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    value: backgroundTimeoutMinutes,
+                    decoration: const InputDecoration(
+                      labelText: 'Disconnect after',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [1, 5, 15, 30]
+                        .map((minutes) => DropdownMenuItem<int>(
+                              value: minutes,
+                              child: Text('$minutes minute${minutes == 1 ? '' : 's'}'),
+                            ))
+                        .toList(growable: false),
+                    onChanged: (minutes) {
+                      if (minutes != null) onBackgroundTimeoutChanged(minutes);
+                    },
                   ),
                 ],
               ),

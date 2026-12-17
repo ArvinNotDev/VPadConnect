@@ -3,6 +3,27 @@
 All notable user-facing changes to VPadConnect are documented
 here. Version numbers follow semantic-versioning conventions where practical.
 
+## [Unreleased] — Remote Companion reliability upgrade
+
+### Android connection lifecycle
+
+- Added an Android `connectedDevice` foreground service with a persistent PC-name and connection-state notification and a working notification Disconnect action.
+- Added a persisted background timeout with 1, 5, 15, and 30 minute choices (5 minute default); expiry releases controls and disconnects the active session.
+- Integrated secure resume into the active input service. Expired sessions use the existing trusted-device resume token; after repeated transport failures, bounded LAN discovery can locate a changed PC address. PC ID and the pinned TLS certificate must match before credentials are sent.
+- App resume now cancels obsolete reconnect timers, sends an immediate heartbeat, and restores requested monitor subscriptions. Input state is reset on stream loss and stale mouse deltas are not replayed.
+
+### Protocol compatibility
+
+- `/api/info` now advertises supported protocol versions, server capabilities, and action/session limits.
+- `/api/action` accepts both legacy V1 requests and explicitly versioned V1 requests, and returns HTTP 426 for unsupported protocol versions.
+- Android uses explicit protocol negotiation only when the desktop advertises it, preserving compatibility with older V1 servers.
+
+### Validation notes
+
+- Focused Python protocol and remote-action tests pass. Python compile checks pass.
+- The Web Companion route suite could not be collected in this environment because Flask and simple-websocket are not installed and package-network access is unavailable. Flutter/Dart and the Android SDK are not installed here, so Android analysis, tests, APK build, and device checks remain outstanding.
+- Secure file transfer, the general event bus, media/absolute-volume integration, custom launcher/commands/macros, clipboard sync, notification mirroring, expanded monitor views, and the remaining roadmap items are deferred rather than represented as implemented.
+
 ## [0.3.0] — 2026-12-06
 
 The first 0.3.0 release brings the native PS Vita edition into the cross-platform

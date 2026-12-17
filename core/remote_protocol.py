@@ -5,8 +5,18 @@ import re
 from typing import Any
 
 PROTOCOL_VERSION = 1
+SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
 MAX_FRAME_BYTES = 16 * 1024
 MAX_REMOTE_TEXT_CHARS = 4096
+PROTOCOL_CAPABILITIES = (
+    "websocket_input",
+    "http_input_fallback",
+    "resume_sessions",
+    "system_monitor",
+    "controller_layout_preview",
+    "remote_actions",
+    "tls_certificate_pinning",
+)
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 KEY_NAMES = {
@@ -52,7 +62,7 @@ def validate_remote_request(candidate: Any) -> dict[str, Any] | None:
     version = candidate.get("protocol_version", PROTOCOL_VERSION)
     if (
         not isinstance(request_id, str) or not _REQUEST_ID_RE.fullmatch(request_id)
-        or type(version) is not int or version != PROTOCOL_VERSION
+        or type(version) is not int or version not in SUPPORTED_PROTOCOL_VERSIONS
         or not isinstance(action, str) or action not in ACTION_PERMISSION
         or not isinstance(payload, dict)
     ):

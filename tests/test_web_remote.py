@@ -320,6 +320,61 @@ def test_public_server_info_reports_the_tls_fingerprint_and_https_scheme():
     assert response.get_json()["secure"] is True
 
 
+def test_server_info_advertises_protocol_capabilities_and_limits():
+    from core.remote_protocol import PROTOCOL_VERSION
+    from core.web_remote import WebRemoteServer
+
+    info = WebRemoteServer(object(), object(), object()).app.test_client().get(
+        "/api/info"
+    ).get_json()
+    assert info["protocol_version"] == PROTOCOL_VERSION
+    assert info["supported_protocol_versions"] == [PROTOCOL_VERSION]
+    assert "websocket_input" in info["capabilities"]
+    assert "resume_sessions" in info["capabilities"]
+    assert info["limits"]["max_action_frame_bytes"] > 0
+    assert info["limits"]["max_sessions"] == 8
+
+
+def test_action_endpoint_accepts_legacy_and_negotiated_v1_but_rejects_unknown_major(monkeypatch):
+    from core.web_remote import WebRemoteServer
+
+    _install_mock_mappers(monkeypatch)
+    server = WebRemoteServer(object(), object(), object())
+    token = _pair_browser(server, "Protocol test")
+    client = server.app.test_client()
+    headers = {"Authorization": f"Bearer {token}"}
+
+    legacy = client.post(
+        "/api/action",
+        headers=headers,
+        json={"request_id": "legacy-01", "action": "pc_status", "payload": {}},
+    )
+    negotiated = client.post(
+        "/api/action",
+        headers=headers,
+        json={
+            "protocol_version": 1,
+            "request_id": "current-01",
+            "action": "pc_status",
+            "payload": {},
+        },
+    )
+    unsupported = client.post(
+        "/api/action",
+        headers=headers,
+        json={
+            "protocol_version": 2,
+            "request_id": "future-01",
+            "action": "pc_status",
+            "payload": {},
+        },
+    )
+
+    assert legacy.status_code == 200
+    assert negotiated.status_code == 200
+    assert unsupported.status_code == 426
+    assert unsupported.get_json()["supported_protocol_versions"] == [1]
+
 def test_connected_browser_names_are_sorted_for_the_desktop_list():
     from core.web_remote import WebRemoteServer
 

@@ -22,6 +22,7 @@ class RemoteActionService {
   final PairedSession session;
   HttpClient? _client;
   bool _identityVerified = false;
+  bool _includeProtocolVersion = false;
   final Random _random = Random.secure();
 
   HttpClient _getClient() {
@@ -61,6 +62,20 @@ class RemoteActionService {
         fingerprint != _normalize(session.fingerprint)) {
       throw const RemoteActionException('The PC certificate changed. Disconnect and pair again.');
     }
+    final supportedVersions = decoded['supported_protocol_versions'];
+    final compatible = supportedVersions is List
+        ? supportedVersions.contains(1)
+        : decoded['protocol_version'] == 1;
+    if (!compatible) {
+      throw const RemoteActionException(
+        'The PC uses an incompatible remote protocol version. Update VPadConnect on the PC.',
+      );
+    }
+    // Older desktop builds expose protocol_version=1 but do not advertise a
+    // version list and reject the optional field on /api/action. Keep those
+    // clients working while using explicit negotiation with upgraded servers.
+    _includeProtocolVersion = supportedVersions is List &&
+        supportedVersions.contains(1);
     _identityVerified = true;
   }
 
@@ -77,15 +92,17 @@ class RemoteActionService {
       final requestId = 'mobile_${List<int>.generate(12, (_) => _random.nextInt(16))
           .map((value) => value.toRadixString(16))
           .join()}';
-      request.add(utf8.encode(jsonEncode({
+      final requestBody = <String, dynamic>{
         'request_id': requestId,
         'action': action,
         'payload': payload,
-      })));
+      };
+      if (_includeProtocolVersion) requestBody['protocol_version'] = 1;
+      request.add(utf8.encode(jsonEncode(requestBody)));
 
       final response = await request.close().timeout(const Duration(seconds: 12));
-      final body = await response.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body);
+      final responseBody = await response.transform(utf8.decoder).join();
+      final decoded = jsonDecode(responseBody);
       if (decoded is! Map<String, dynamic>) {
         throw const RemoteActionException('The PC returned an invalid response.');
       }

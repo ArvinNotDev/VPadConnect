@@ -29,7 +29,10 @@ from core.remote_actions import (
     load_device_remote_permissions,
     save_device_remote_permissions,
 )
-from core.remote_protocol import PROTOCOL_VERSION
+from core.remote_protocol import (
+    MAX_FRAME_BYTES, MAX_REMOTE_TEXT_CHARS, PROTOCOL_CAPABILITIES,
+    PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS,
+)
 from core.remote_security import create_web_server_ssl_context
 from core.controller_layouts import (
     ControllerLayoutError, load_controller_layouts, save_controller_layout,
@@ -1055,13 +1058,24 @@ class WebRemoteServer:
 
         @app.get("/api/info")
         def info():
-            return jsonify({"app": "VPadConnect Web Companion", "protocol_version": PROTOCOL_VERSION,
-                            "pc_id": self.device_id, "name": self.device_name,
-                            "port": self.port,
-                            "fingerprint": self.fingerprint,
-                            "pairing_seconds": max(0, int(self.pairing_deadline - time.monotonic())),
-                            "gamepad_available": is_vigem_installed(),
-                            "secure": request.is_secure})
+            return jsonify({
+                "app": "VPadConnect Web Companion",
+                "protocol_version": PROTOCOL_VERSION,
+                "supported_protocol_versions": list(SUPPORTED_PROTOCOL_VERSIONS),
+                "capabilities": list(PROTOCOL_CAPABILITIES),
+                "limits": {
+                    "max_action_frame_bytes": MAX_FRAME_BYTES,
+                    "max_remote_text_chars": MAX_REMOTE_TEXT_CHARS,
+                    "max_sessions": MAX_WEB_SESSIONS,
+                },
+                "pc_id": self.device_id,
+                "name": self.device_name,
+                "port": self.port,
+                "fingerprint": self.fingerprint,
+                "pairing_seconds": max(0, int(self.pairing_deadline - time.monotonic())),
+                "gamepad_available": is_vigem_installed(),
+                "secure": request.is_secure,
+            })
 
         @app.post("/api/pair")
         def pair():
@@ -1411,16 +1425,27 @@ class WebRemoteServer:
             if session is None:
                 return jsonify({"ok": False, "error": "Session expired. Pair this browser again."}), 401
             payload = request.get_json(silent=True)
-            if not isinstance(payload, dict) or set(payload) != {"request_id", "action", "payload"}:
+            if not isinstance(payload, dict) or set(payload) - {
+                "request_id", "action", "payload", "protocol_version"
+            } or not {"request_id", "action", "payload"}.issubset(payload):
                 return jsonify({"ok": False, "error": "Invalid remote-action request."}), 400
             name = payload.get("action")
+            requested_version = payload.get("protocol_version", PROTOCOL_VERSION)
+            if type(requested_version) is not int or requested_version not in SUPPORTED_PROTOCOL_VERSIONS:
+                return jsonify({
+                    "ok": False,
+                    "error": "Unsupported protocol version.",
+                    "supported_protocol_versions": list(SUPPORTED_PROTOCOL_VERSIONS),
+                }), 426
             try:
                 with session["lock"]:
                     if session.get("closed", False):
                         return jsonify({"ok": False, "error": "Session expired. Pair this browser again."}), 401
                     result = session["remote"].execute({
-                        "protocol_version": PROTOCOL_VERSION, "request_id": payload.get("request_id"),
-                        "action": name, "payload": payload.get("payload")
+                        "protocol_version": requested_version,
+                        "request_id": payload.get("request_id"),
+                        "action": name,
+                        "payload": payload.get("payload"),
                     }, dict(session.get("permissions") or DEFAULT_REMOTE_PERMISSIONS))
                 return jsonify({"ok": True, "action": name, "result": result})
             except PermissionError as exc:

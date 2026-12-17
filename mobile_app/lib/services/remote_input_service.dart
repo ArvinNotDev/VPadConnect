@@ -9,9 +9,14 @@ import '../core/motion_axis_mapper.dart';
 import 'pairing_service.dart';
 
 class RemoteInputService {
-  RemoteInputService(this.session, {@visibleForTesting this.onStateFrame});
+  RemoteInputService(
+    this.session, {
+    @visibleForTesting this.onStateFrame,
+    PairingService? pairingService,
+  }) : _pairingService = pairingService ?? PairingService();
 
   final PairedSession session;
+  final PairingService _pairingService;
   @visibleForTesting
   final void Function(Map<String, Object> state)? onStateFrame;
   final ValueNotifier<String> status = ValueNotifier<String>('Connecting');
@@ -35,8 +40,11 @@ class RemoteInputService {
   bool _fallbackSending = false;
   bool _dirty = false;
   bool _sessionEnded = false;
+  bool _needsResume = false;
+  bool _desktopStopped = false;
   String _sessionEndStatus = 'Session expired';
   int _reconnectAttempt = 0;
+  int _consecutiveConnectFailures = 0;
   double _fractionalDx = 0;
   double _fractionalDy = 0;
   DateTime _lastPong = DateTime.now();
@@ -83,11 +91,16 @@ class RemoteInputService {
   Future<void> connect() async {
     if (_disposed || _sessionEnded || _connecting || connected.value) return;
     _connecting = true;
-    status.value = 'Connecting';
-    final client = _newPinnedClient(const Duration(seconds: 6));
-    _client = client;
+    status.value = _needsResume ? 'Reconnecting' : 'Connecting';
 
     try {
+      if (_needsResume) {
+        await _pairingService.resumeSession(session);
+        _needsResume = false;
+      }
+
+      final client = _newPinnedClient(const Duration(seconds: 6));
+      _client = client;
       final wsUri = session.baseUri.replace(
         scheme: 'wss',
         path: '/api/stream',
@@ -133,6 +146,8 @@ class RemoteInputService {
 
       connected.value = true;
       status.value = 'Connected';
+      _desktopStopped = false;
+      _consecutiveConnectFailures = 0;
       _stableConnectionTimer?.cancel();
       _stableConnectionTimer = Timer(const Duration(seconds: 15), () {
         _reconnectAttempt = 0;
@@ -146,7 +161,19 @@ class RemoteInputService {
         socket.add(jsonEncode({'type': 'monitor_start'}));
       }
       _scheduleFlush();
+    } on PairingException catch (error) {
+      if (error.statusCode == HttpStatus.unauthorized) {
+        _endSession('Session expired');
+      } else {
+        _handleClosed(error.toString());
+        _scheduleReconnect();
+      }
     } catch (error) {
+      _consecutiveConnectFailures++;
+      // After repeated failures, refresh the session through the trusted
+      // resume endpoint. This also triggers bounded LAN rediscovery if the
+      // desktop's IP address changed; the TLS pin is still mandatory.
+      if (_consecutiveConnectFailures >= 2) _needsResume = true;
       _handleClosed(error.toString());
       _scheduleReconnect();
     } finally {
@@ -194,14 +221,12 @@ class RemoteInputService {
     if (packet['type'] == 'error') {
       final reason = packet['error']?.toString() ?? 'Remote session error';
       if (reason == 'session_expired' || reason == 'server_shutdown') {
-        _sessionEnded = true;
-        _sessionEndStatus = reason == 'session_expired'
-            ? 'Session expired'
-            : 'Desktop stopped';
+        // A stream token is short-lived. Resume only through the existing
+        // trusted-device token and the already pinned PC identity.
+        _needsResume = true;
+        _desktopStopped = reason == 'server_shutdown';
         connected.value = false;
-        status.value = _sessionEndStatus;
-        _reconnectTimer?.cancel();
-        _reconnectTimer = null;
+        status.value = _desktopStopped ? 'Desktop stopped' : 'Reconnecting';
         _heartbeatTimer?.cancel();
         _heartbeatTimer = null;
         _stableConnectionTimer?.cancel();
@@ -218,7 +243,9 @@ class RemoteInputService {
   void _handleClosed(String reason) {
     if (_disposed) return;
     connected.value = false;
-    status.value = _sessionEnded ? _sessionEndStatus : 'Reconnecting';
+    status.value = _sessionEnded
+        ? _sessionEndStatus
+        : (_desktopStopped ? 'Desktop stopped' : 'Reconnecting');
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _flushTimer?.cancel();
@@ -234,7 +261,7 @@ class RemoteInputService {
   }
 
   /// Cancels the pending automatic retry and starts one immediate attempt.
-  /// Terminal server/session errors require pairing again and cannot be retried.
+  /// A revoked trusted-device credential remains terminal and requires pairing.
   void retryNow() {
     if (_disposed || _sessionEnded || _connecting || connected.value) return;
     _reconnectTimer?.cancel();
@@ -245,14 +272,33 @@ class RemoteInputService {
 
   void _scheduleReconnect() {
     if (_disposed || _sessionEnded || _reconnectTimer != null) return;
-    status.value = 'Reconnecting';
+    if (!_desktopStopped) status.value = 'Reconnecting';
     final exponent = _reconnectAttempt < 5 ? _reconnectAttempt : 5;
-    final delaySeconds = (1 << exponent).clamp(1, 30).toInt();
+    final delaySeconds = _desktopStopped
+        ? (5 * (1 << exponent)).clamp(5, 60).toInt()
+        : (1 << exponent).clamp(1, 30).toInt();
     _reconnectAttempt++;
     _reconnectTimer = Timer(Duration(seconds: delaySeconds), () {
       _reconnectTimer = null;
       connect();
     });
+  }
+
+  /// Called when Android returns to the foreground. It discards stale retry
+  /// timers, resets the heartbeat deadline and immediately verifies the stream.
+  void onAppResumed() {
+    if (_disposed || _sessionEnded) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    if (connected.value && _socket?.readyState == WebSocket.open) {
+      _lastPong = DateTime.now();
+      _sendHeartbeat();
+      if (_monitorRequested) {
+        _socket?.add(jsonEncode({'type': 'monitor_start'}));
+      }
+      return;
+    }
+    connect();
   }
 
   void _sendHeartbeat() {
@@ -402,7 +448,9 @@ class RemoteInputService {
 
   void releaseAll() {
     _resetInput();
-    _scheduleFlush();
+    // Lifecycle/navigation cleanup is a safety edge, not a continuous sample.
+    // Flush immediately so Android suspension cannot strand a held control.
+    _scheduleFlush(immediate: true);
   }
 
   void _resetInput() {
@@ -536,7 +584,8 @@ class RemoteInputService {
       );
       await response.drain<void>().timeout(const Duration(seconds: 3));
       if (response.statusCode == HttpStatus.unauthorized) {
-        _endSession('Session expired');
+        _needsResume = true;
+        _scheduleReconnect();
       } else if (response.statusCode < 200 || response.statusCode >= 300) {
         status.value = 'Reconnecting';
       }
