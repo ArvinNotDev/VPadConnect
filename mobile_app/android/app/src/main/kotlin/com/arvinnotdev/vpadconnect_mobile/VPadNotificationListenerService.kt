@@ -1,52 +1,158 @@
 package com.arvinnotdev.vpadconnect_mobile
 
 import android.app.Notification
+import android.content.ComponentName
+import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import java.util.concurrent.Executors
+import android.util.Log
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
-/** Mirrors notification text only after the user enables Android Notification Access. */
+/** Mirrors user-visible notification content through the native Android listener binding. */
 class VPadNotificationListenerService : NotificationListenerService() {
-    private val worker = Executors.newSingleThreadExecutor()
+    companion object {
+        private const val TAG = "VPadNotificationMirror"
+        private const val MAX_TITLE_CHARS = 100
+        private const val MAX_BODY_CHARS = 500
+        private const val MAX_PACKAGE_CHARS = 160
+        private const val QUEUE_CAPACITY = 32
+
+        @Volatile
+        var listenerConnected: Boolean = false
+            private set
+    }
+
+    // Notification callbacks must never perform network I/O on Android's listener thread.
+    // A bounded queue prevents notification storms from growing memory without a limit.
+    private val worker = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(QUEUE_CAPACITY),
+        ThreadFactory { task ->
+            Thread(task, "VPadConnect-NotificationMirror").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.DiscardOldestPolicy(),
+    )
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        listenerConnected = true
+        Log.i(TAG, "Android Notification Access listener connected")
+    }
+
+    override fun onListenerDisconnected() {
+        listenerConnected = false
+        super.onListenerDisconnected()
+        try {
+            // Android can temporarily detach notification listeners. Ask the system
+            // to bind this declared service again instead of waiting for an app restart.
+            requestRebind(ComponentName(applicationContext, VPadNotificationListenerService::class.java))
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Notification listener rebind was denied; access may have been revoked", error)
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Notification listener could not be rebound", error)
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val item = sbn ?: return
         val preferences = getSharedPreferences("vpadconnect_connection", MODE_PRIVATE)
         if (
+            !listenerConnected ||
             !preferences.getBoolean("connection_active", false) ||
             !preferences.getBoolean("mirror_notifications", false)
         ) return
-        if (item.packageName == packageName || item.isOngoing) return
 
-        val extras = item.notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            ?.take(100).orEmpty()
-        val body = (
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-                ?: extras.getCharSequence(Notification.EXTRA_TEXT)
-                ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)
-            )?.toString()?.take(500).orEmpty()
+        val notification = item.notification ?: return
+        if (
+            item.packageName == packageName ||
+            item.isOngoing ||
+            notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        ) return
+
+        val extras = notification.extras ?: return
+        val title = (
+            extras.getCharSequence(Notification.EXTRA_TITLE)
+                ?: extras.getCharSequence("android.title.big")
+                ?: extras.getCharSequence("android.conversationTitle")
+        )?.toString()?.trim()?.take(MAX_TITLE_CHARS).orEmpty()
+        val body = extractNotificationBody(extras)
+            .trim()
+            .take(MAX_BODY_CHARS)
+
         if (title.isBlank() && body.isBlank()) return
+
+        val safePackageName = item.packageName.take(MAX_PACKAGE_CHARS)
+        val safeTitle = title.ifBlank { appLabelFor(safePackageName) }
+        val safeBody = body.ifBlank { "New notification" }
 
         if (worker.isShutdown) return
         try {
             worker.execute {
+                // The native service uses the encrypted Android Keystore credentials,
+                // the pinned desktop certificate, and the per-device Windows permission.
                 CompanionTransport.postJson(
                     applicationContext,
                     "/api/mobile/notification",
                     mapOf(
-                        "title" to title,
-                        "text" to body,
-                        "package" to item.packageName.take(160),
+                        "title" to safeTitle,
+                        "text" to safeBody,
+                        "package" to safePackageName,
                     ),
                 )
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             // The listener may be shutting down while Android delivers a final callback.
         }
     }
 
+    private fun extractNotificationBody(extras: Bundle): String {
+        val directText = sequenceOf(
+            Notification.EXTRA_BIG_TEXT,
+            Notification.EXTRA_TEXT,
+            Notification.EXTRA_SUB_TEXT,
+        ).mapNotNull { key -> extras.getCharSequence(key)?.toString()?.takeIf(String::isNotBlank) }
+            .firstOrNull()
+        if (directText != null) return directText
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val messageBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                ?.mapNotNull { it as? Bundle }
+                ?.toTypedArray()
+            if (!messageBundles.isNullOrEmpty()) {
+                val latestMessage = Notification.MessagingStyle.Message
+                    .getMessagesFromBundleArray(messageBundles)
+                    .lastOrNull()
+                    ?.text
+                    ?.toString()
+                if (!latestMessage.isNullOrBlank()) return latestMessage
+            }
+        }
+
+        return extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString(separator = "\n") { it.toString() }
+            .orEmpty()
+    }
+
+    private fun appLabelFor(packageName: String): String {
+        return try {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(packageName, 0),
+            ).toString().take(MAX_TITLE_CHARS)
+        } catch (_: Exception) {
+            packageName
+        }
+    }
+
     override fun onDestroy() {
+        listenerConnected = false
         worker.shutdownNow()
         super.onDestroy()
     }
