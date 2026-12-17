@@ -150,6 +150,26 @@ class ConnectionForegroundService {
     }
   }
 
+  Future<bool> loadClipboardSyncEnabled() async {
+    try {
+      return await _channel.invokeMethod<bool>('getClipboardSyncEnabled') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> saveClipboardSyncEnabled(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setClipboardSyncEnabled', {'enabled': enabled});
+    } on PlatformException {
+      // The preference remains session-scoped if native persistence is unavailable.
+    } on MissingPluginException {
+      // No native preferences outside Android.
+    }
+  }
+
   Future<bool> loadPhoneBatterySharingEnabled() async {
     try {
       return await _channel.invokeMethod<bool>('getPhoneBatterySharingEnabled') ?? false;
