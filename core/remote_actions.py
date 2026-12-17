@@ -13,13 +13,24 @@ from typing import Any
 from core.remote_protocol import ACTION_PERMISSION, KEY_NAMES, MODIFIER_KEYS, SHORTCUTS, validate_remote_request
 from core.utils.paths import data_path
 
-DEFAULT_REMOTE_PERMISSIONS = {"keyboard": True, "media": True, "clipboard": True, "app_launch": True, "presentation": True, "power": True}
+DEFAULT_REMOTE_PERMISSIONS = {
+    "keyboard": True,
+    "media": True,
+    "clipboard": True,
+    "app_launch": True,
+    "presentation": True,
+    "power": True,
+    "clipboard_sync": False,
+    "notifications": False,
+    "phone_status": False,
+    "file_transfer": False,
+}
 PERMISSION_FILE = data_path("remote_permissions.json")
 _PERMISSION_LOCK = threading.RLock()
 _MEDIA_VKEYS = {"volume_up": 0xAF, "volume_down": 0xAE, "mute": 0xAD, "play_pause": 0xB3, "previous_track": 0xB1, "next_track": 0xB0, "stop": 0xB2}
 
 
-PERMISSION_SCHEMA_VERSION = 2
+PERMISSION_SCHEMA_VERSION = 3
 DEVICE_PERMISSION_SCHEMA_VERSION = 1
 DEVICE_PERMISSION_FILE = data_path("remote_device_permissions.json")
 _DEVICE_PERMISSION_LOCK = threading.RLock()
@@ -207,7 +218,10 @@ def remote_capabilities(permissions: dict[str, bool] | None = None) -> dict[str,
         for name in current:
             if isinstance(permissions.get(name), bool):
                 current[name] = permissions[name]
-    return {"pc_status": True, "keyboard": current["keyboard"], "media": current["media"], "clipboard": current["clipboard"], "app_launch": current["app_launch"], "presentation": current["presentation"], "power": current["power"]}
+    return {
+        "pc_status": True,
+        **{name: bool(current.get(name, False)) for name in current},
+    }
 
 
 def _keyboard_call(method: str, value: str) -> None:
