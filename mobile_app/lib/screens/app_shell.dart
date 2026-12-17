@@ -111,8 +111,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _refreshNotificationListenerState() async {
     final accessGranted =
         await _nativeConnectionService.isNotificationAccessEnabled();
-    final listenerConnected =
+    var listenerConnected =
         await _nativeConnectionService.isNotificationListenerConnected();
+    for (var attempt = 0;
+        accessGranted && !listenerConnected && attempt < 5;
+        attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (!mounted) return;
+      listenerConnected =
+          await _nativeConnectionService.isNotificationListenerConnected();
+    }
     if (!mounted) return;
     setState(() {
       _notificationAccessEnabled = accessGranted;
