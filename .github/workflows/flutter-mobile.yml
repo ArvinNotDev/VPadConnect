@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - feature/remote-companion-background-sync
       - feat/flutter-mobile-companion
       - fix/flutter-mobile-controls
       - fix/flutter-mobile-controls-mainline

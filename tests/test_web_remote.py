@@ -1272,11 +1272,14 @@ def test_file_transfer_endpoint_rejects_disabled_permission_and_unsafe_names(mon
     assert denied.status_code == 403
 
     session["permissions"]["file_transfer"] = True
-    invalid_name = client.put(
-        "/api/files/upload?name=..%2Fsecret.txt",
+    invalid_name = client.post(
+        "/api/files/requests",
         headers=headers,
-        data=b"not stored",
-        content_type="application/octet-stream",
+        json={
+            "name": "../secret.txt",
+            "size": 10,
+            "sha256": "0" * 64,
+        },
     )
     assert invalid_name.status_code == 400
 
@@ -1290,6 +1293,7 @@ def test_mobile_clipboard_sync_is_permission_gated_and_deduplicated(monkeypatch)
 
     server = WebRemoteServer.__new__(WebRemoteServer)
     server._lock = threading.RLock()
+    server._clipboard_apply_lock = threading.Lock()
     server._clipboard_digest = None
     primary = {
         "clipboard_sync_active": True,
@@ -1382,3 +1386,61 @@ def test_failed_host_clipboard_write_does_not_consume_the_mobile_digest(monkeypa
     assert server._receive_mobile_clipboard("primary-token", primary, "retry me") is False
     assert server._clipboard_digest is None
     assert attempts == ["retry me"]
+
+
+
+def test_transfer_notification_callback_failures_do_not_change_http_results(monkeypatch, tmp_path):
+    import hashlib
+
+    server, session = _feature_test_server(monkeypatch, tmp_path)
+    session["permissions"]["file_transfer"] = True
+    client = server.app.test_client()
+    headers = {"Authorization": "Bearer feature-test-token"}
+
+    def broken_callback(_payload):
+        raise RuntimeError("UI callback is temporarily unavailable")
+
+    server.transfer_request_received = broken_callback
+    shared = tmp_path / "remote_transfers" / "shared"
+    shared.mkdir(parents=True)
+    pc_file = shared / "callback-test.txt"
+    pc_file.write_bytes(b"callback test")
+    pc_id = "pc_" + hashlib.sha256(pc_file.name.encode("utf-8")).hexdigest()[:32]
+
+    created_pc = client.post(
+        "/api/files/requests",
+        headers=headers,
+        json={"direction": "pc_to_mobile", "file_id": pc_id},
+    )
+    assert created_pc.status_code == 200
+    pc_request_id = created_pc.get_json()["request"]["request_id"]
+
+    accepted = client.post(
+        f"/api/files/requests/{pc_request_id}/decision",
+        headers=headers,
+        json={"accepted": True},
+    )
+    assert accepted.status_code == 200
+    assert accepted.get_json()["request"]["status"] == "accepted"
+
+    cancelled_pc = client.delete(
+        f"/api/files/requests/{pc_request_id}",
+        headers=headers,
+    )
+    assert cancelled_pc.status_code == 200
+    assert cancelled_pc.get_json()["request"]["status"] == "cancelled"
+
+    created_phone = client.post(
+        "/api/files/requests",
+        headers=headers,
+        json={"name": "phone.txt", "size": 4, "sha256": hashlib.sha256(b"data").hexdigest()},
+    )
+    assert created_phone.status_code == 200
+    phone_request_id = created_phone.get_json()["request"]["request_id"]
+
+    cancelled_phone = client.delete(
+        f"/api/files/requests/{phone_request_id}",
+        headers=headers,
+    )
+    assert cancelled_phone.status_code == 200
+    assert cancelled_phone.get_json()["request"]["status"] == "cancelled"
