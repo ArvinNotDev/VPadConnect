@@ -488,6 +488,8 @@ def test_browser_remote_permissions_are_isolated_per_session(monkeypatch):
     baseline = {
         "keyboard": True, "media": True, "clipboard": True,
         "app_launch": True, "presentation": True, "power": True,
+        "clipboard_sync": False, "notifications": False,
+        "phone_status": False, "file_transfer": False,
     }
     saved_permissions = {}
 

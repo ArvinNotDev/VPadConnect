@@ -9,7 +9,7 @@ import '../models/pairing_target.dart';
 import '../services/connection_foreground_service.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_input_service.dart';
-import '../services/file_transfer_service.dart';
+import '../services/file_transfer_service.dart' hide PlatformException, MissingPluginException;
 import 'gamepad_view.dart' show GamepadView;
 import 'touchpad_view.dart' show TouchpadView;
 import 'remote_view.dart' show RemoteView;
@@ -416,6 +416,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               child: Text(settled ? 'Close' : 'Accept'),
             ),
           ],
+        );
+          },
         ),
       );
     } finally {

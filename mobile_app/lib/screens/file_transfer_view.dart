@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
-import '../services/file_transfer_service.dart';
+import '../services/file_transfer_service.dart' hide PlatformException, MissingPluginException;
 import '../services/pairing_service.dart';
 import '../services/remote_input_service.dart';
 
@@ -380,7 +380,7 @@ class _FileTransferViewState extends State<FileTransferView> {
                   IconButton(
                     tooltip: 'Change destination',
                     onPressed: _busy ? null : _chooseDestination,
-                    icon: const Icon(Icons.drive_file_move_outline_rounded),
+                    icon: const Icon(Icons.folder_open_rounded),
                   ),
                 ],
               ),

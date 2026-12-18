@@ -1421,9 +1421,11 @@ class WebRemoteServer:
 
     @staticmethod
     def _safe_transfer_name(value: Any) -> str | None:
-        if not isinstance(value, str) or not value or len(value) > 180:
+        if not isinstance(value, str):
             return None
-        name = value
+        name = value.strip()
+        if not name or len(name) > 180:
+            return None
         if (
             not name.strip() or name in {".", ".."}
             or "/" in name or "\\" in name

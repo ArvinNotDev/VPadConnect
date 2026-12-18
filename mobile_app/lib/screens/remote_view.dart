@@ -5,7 +5,7 @@ import '../core/theme/app_theme.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_action_service.dart';
 import '../services/remote_input_service.dart';
-import '../services/file_transfer_service.dart';
+import '../services/file_transfer_service.dart' hide PlatformException, MissingPluginException;
 
 class RemoteView extends StatefulWidget {
   const RemoteView({required this.session, required this.input, super.key});
