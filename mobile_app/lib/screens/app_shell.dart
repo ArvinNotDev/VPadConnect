@@ -456,30 +456,33 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _syncForegroundNotification() async {
-    final status = _input.status.value;
-    if (status == 'Session expired' || status == 'Disconnected') {
-      if (_foregroundServiceStarted) {
-        _foregroundServiceStarted = false;
-        if (mounted) setState(() {});
-        await _nativeConnectionService.stop();
+    if (_foregroundServiceStarting) return;
+    _foregroundServiceStarting = true;
+    try {
+      final status = _input.status.value;
+      if (status == 'Session expired' || status == 'Disconnected') {
+        if (_foregroundServiceStarted) {
+          _foregroundServiceStarted = false;
+          if (mounted) setState(() {});
+          await _nativeConnectionService.stop();
+        }
+        return;
       }
-      return;
-    }
 
-    if (!_input.connected.value && !_foregroundServiceStarted) return;
-    final pcName = widget.session.pcName.isEmpty
-        ? widget.session.baseUri.host
-        : widget.session.pcName;
-    if (!_foregroundServiceStarted) {
-      if (_foregroundServiceStarting) return;
-      _foregroundServiceStarting = true;
-      try {
+      if (!_input.connected.value && !_foregroundServiceStarted) return;
+      final pcName = widget.session.pcName.isEmpty
+          ? widget.session.baseUri.host
+          : widget.session.pcName;
+
+      if (!_foregroundServiceStarted) {
         // Check the current grant first. The runtime prompt is shown at most
         // once per paired session; after the user returns from Settings, the
         // current state is re-read without showing another prompt.
         var permissionGranted = await _nativeConnectionService
             .isPostNotificationsPermissionGranted();
-        if (!permissionGranted && !_postNotificationsPermissionAttempted) {
+        if (permissionGranted) {
+          _postNotificationsPermissionAttempted = true;
+        } else if (!_postNotificationsPermissionAttempted) {
           _postNotificationsPermissionAttempted = true;
           permissionGranted = await _nativeConnectionService
               .requestPostNotificationsPermission();
@@ -505,28 +508,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           await _nativeConnectionService.stop();
           _foregroundServiceStarted = false;
         }
-      } finally {
-        _foregroundServiceStarting = false;
+      } else {
+        final updated = await _nativeConnectionService.update(
+          pcName: pcName,
+          status: status,
+          pcHost: widget.session.baseUri.host,
+          pcPort: widget.session.baseUri.port,
+          token: widget.session.token,
+          fingerprint: widget.session.fingerprint,
+        );
+        if (!updated) {
+          _foregroundServiceStarted = false;
+          if (mounted) setState(() {});
+        }
       }
-    } else {
-      final updated = await _nativeConnectionService.update(
-        pcName: pcName,
-        status: status,
-        pcHost: widget.session.baseUri.host,
-        pcPort: widget.session.baseUri.port,
-        token: widget.session.token,
-        fingerprint: widget.session.fingerprint,
-      );
-      if (!updated) {
-        _foregroundServiceStarted = false;
-        if (mounted) setState(() {});
-      }
+    } finally {
+      _foregroundServiceStarting = false;
     }
-  }
-
-  Future<void> _retryForegroundService() async {
-    if (!_input.connected.value || _disconnecting) return;
-    await _syncForegroundNotification();
   }
 
   void _disconnectFromNotification() {
