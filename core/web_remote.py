@@ -55,6 +55,8 @@ MAX_WEB_SESSIONS = 8
 DISCOVERY_PORT = 8766
 DISCOVERY_SERVICE = "vpadconnect-discovery-v1"
 MAX_SYNC_CLIPBOARD_CHARS = 4096
+TRANSFER_REQUEST_TTL_SECONDS = 300
+TRANSFER_TERMINAL_RETENTION_SECONDS = 24 * 60 * 60
 
 
 def _read_or_create_pc_id() -> str:
@@ -1198,9 +1200,51 @@ class WebRemoteServer:
             "transferred": item.get("transferred", 0),
             "device_name": item.get("device_name", "Mobile device"),
             "created_at": item["created_at"],
+            "sha256": item.get("sha256"),
         }
 
+    @staticmethod
+    def _sha256_file(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def _expire_transfer_requests(self) -> None:
+        now = time.time()
+        expired: list[dict[str, Any]] = []
+        with self._lock:
+            for request_id, item in list(self._transfer_requests.items()):
+                status = str(item.get("status", ""))
+                updated_at = float(item.get("updated_at", item.get("created_at", now)))
+                if status in {"waiting", "accepted", "transferring"}:
+                    if now - updated_at < TRANSFER_REQUEST_TTL_SECONDS:
+                        continue
+                    item["status"] = "expired"
+                    item["error"] = "The transfer request expired before it could finish."
+                    item["updated_at"] = now
+                    session = self._sessions.get(str(item.get("token", "")))
+                    if session is not None and item.get("direction") == "pc_to_mobile":
+                        self._queue_session_packet(session, {
+                            "type": "file_transfer_decision",
+                            "request_id": request_id,
+                            "status": "expired",
+                        })
+                    expired.append(self._transfer_request_payload(item))
+                elif status in {"complete", "declined", "cancelled", "failed", "expired"}:
+                    if now - updated_at >= TRANSFER_TERMINAL_RETENTION_SECONDS:
+                        self._transfer_requests.pop(request_id, None)
+
+        if self.transfer_request_received is not None:
+            for payload in expired:
+                try:
+                    self.transfer_request_received(payload)
+                except Exception:
+                    self.app.logger.exception("Could not publish an expired file transfer request")
+
     def pending_transfer_requests_snapshot(self) -> list[dict[str, Any]]:
+        self._expire_transfer_requests()
         with self._lock:
             return [
                 {
@@ -1230,6 +1274,7 @@ class WebRemoteServer:
         return list(reversed(result))
 
     def resolve_transfer_request(self, request_id: str, accepted: bool) -> bool:
+        self._expire_transfer_requests()
         with self._lock:
             item = self._transfer_requests.get(str(request_id))
             if item is None or item["status"] != "waiting":
@@ -1260,7 +1305,9 @@ class WebRemoteServer:
         try:
             if source.is_symlink() or not source.is_file():
                 return None
-            size = source.stat().st_size
+            source_stat = source.stat()
+            size = source_stat.st_size
+            content_hash = self._sha256_file(source)
         except OSError:
             return None
         name = self._safe_transfer_name(source.name)
@@ -1284,6 +1331,9 @@ class WebRemoteServer:
                 "status": "waiting",
                 "transferred": 0,
                 "created_at": int(time.time()),
+                "updated_at": time.time(),
+                "sha256": content_hash,
+                "source_mtime_ns": source_stat.st_mtime_ns,
                 "token": next((key for key, value in self._sessions.items() if value is session), ""),
                 "device_id": str(session.get("device_id") or ""),
                 "device_name": str(session.get("name") or "Mobile device"),
@@ -1817,11 +1867,24 @@ class WebRemoteServer:
                 if source is None:
                     return jsonify({"ok": False, "error": "That PC file is no longer available."}), 404
                 name = self._safe_transfer_name(source.name)
-                size = source.stat().st_size
+                try:
+                    source_stat = source.stat()
+                    size = source_stat.st_size
+                    content_hash = self._sha256_file(source)
+                except OSError:
+                    return jsonify({"ok": False, "error": "That PC file is no longer available."}), 404
                 transfer_direction = "pc_to_mobile"
             else:
                 name = self._safe_transfer_name(payload.get("name") if isinstance(payload, dict) else None)
                 size = payload.get("size") if isinstance(payload, dict) else None
+                supplied_hash = payload.get("sha256") if isinstance(payload, dict) else None
+                if supplied_hash is not None and (
+                    not isinstance(supplied_hash, str)
+                    or not re.fullmatch(r"[a-fA-F0-9]{64}", supplied_hash)
+                ):
+                    return jsonify({"ok": False, "error": "Invalid file content hash."}), 400
+                content_hash = supplied_hash.lower() if isinstance(supplied_hash, str) else None
+                source_stat = None
                 transfer_direction = "mobile_to_pc"
             if transfer_direction == "mobile_to_pc" and (name is None or type(size) is not int or size < 0):
                 return jsonify({"ok": False, "error": "Invalid file name or size."}), 400
@@ -1841,6 +1904,9 @@ class WebRemoteServer:
                     "status": "waiting",
                     "transferred": 0,
                     "created_at": int(time.time()),
+                    "updated_at": time.time(),
+                    "sha256": content_hash,
+                    "source_mtime_ns": source_stat.st_mtime_ns if source_stat is not None else None,
                     "token": token,
                     "device_id": str(session.get("device_id") or ""),
                     "device_name": str(session.get("name") or "Mobile device"),
@@ -1862,6 +1928,7 @@ class WebRemoteServer:
 
         @app.get("/api/files/requests/<request_id>")
         def get_file_request(request_id: str):
+            self._expire_transfer_requests()
             token, session = self._authorize(request.headers.get("Authorization", ""))
             if session is None:
                 return jsonify({"ok": False, "error": "Session expired."}), 401
@@ -1877,6 +1944,7 @@ class WebRemoteServer:
 
         @app.post("/api/files/requests/<request_id>/decision")
         def mobile_transfer_decision(request_id: str):
+            self._expire_transfer_requests()
             token, session = self._authorize(request.headers.get("Authorization", ""))
             if session is None:
                 return jsonify({"ok": False, "error": "Session expired."}), 401
@@ -1918,6 +1986,7 @@ class WebRemoteServer:
                     return jsonify({"ok": False, "error": "The PC has not accepted this transfer."}), 409
                 item["status"] = "transferring"
                 item["transferred"] = 0
+                item["updated_at"] = time.time()
 
             if request.content_length is not None and request.content_length != item["size"]:
                 with self._lock:
@@ -1930,6 +1999,7 @@ class WebRemoteServer:
             target = None
             target_created = False
             total = 0
+            content_digest = hashlib.sha256()
             try:
                 directory.mkdir(parents=True, exist_ok=True)
                 target = self._unique_transfer_path(directory, item["name"])
@@ -1942,14 +2012,20 @@ class WebRemoteServer:
                         if not block:
                             break
                         with self._lock:
-                            if item["status"] == "cancelled":
-                                raise InterruptedError("Transfer cancelled by the sender.")
+                            if item["status"] in {"cancelled", "expired"}:
+                                raise InterruptedError("Transfer was cancelled or expired.")
                         total += len(block)
+                        content_digest.update(block)
                         stream.write(block)
                         with self._lock:
                             item["transferred"] = total
+                            item["updated_at"] = time.time()
+                    actual_hash = content_digest.hexdigest()
                     if total != item["size"]:
                         raise ValueError("The transfer ended before all advertised bytes arrived.")
+                    expected_hash = item.get("sha256")
+                    if expected_hash and actual_hash != expected_hash:
+                        raise ValueError("The received file failed SHA-256 integrity verification.")
                     stream.flush()
                     os.fsync(stream.fileno())
                 while True:
@@ -1967,6 +2043,7 @@ class WebRemoteServer:
                 metadata = {
                     "name": item["name"], "size": total,
                     "location": str(target), "uploaded_at": int(time.time()),
+                    "sha256": actual_hash,
                 }
                 metadata_target = metadata_dir / (request_id + ".json")
                 metadata_temp = metadata_dir / (request_id + ".json.tmp")
@@ -2015,7 +2092,9 @@ class WebRemoteServer:
             with self._lock:
                 item["status"] = "complete"
                 item["transferred"] = total
+                item["sha256"] = actual_hash
                 item["location"] = str(target)
+                item["updated_at"] = time.time()
                 completed = self._transfer_request_payload(item)
             self._append_transfer_history(item, str(target))
             if self.transfer_request_received is not None:
@@ -2024,6 +2103,7 @@ class WebRemoteServer:
                 "ok": True, "id": "mobile_" + request_id,
                 "name": item["name"], "size": total,
                 "direction": "phone_to_pc", "location": str(target),
+                "sha256": actual_hash,
             })
 
         @app.get("/api/files/requests/<request_id>/content")
@@ -2048,11 +2128,16 @@ class WebRemoteServer:
                     item["status"] = "failed"
                     item["error"] = "The offered file is no longer available on the PC."
                     return jsonify({"ok": False, "error": item["error"]}), 404
-                if actual_size != item["size"]:
+                if actual_size != item["size"] or (
+                    item.get("source_mtime_ns") is not None
+                    and source.stat().st_mtime_ns != item["source_mtime_ns"]
+                ):
                     item["status"] = "failed"
                     item["error"] = "The offered file changed after it was selected."
+                    item["updated_at"] = time.time()
                     return jsonify({"ok": False, "error": item["error"]}), 409
                 item["status"] = "transferring"
+                item["updated_at"] = time.time()
             response = send_file(
                 source, as_attachment=True, download_name=item["name"],
                 conditional=True, max_age=0,
@@ -2066,9 +2151,10 @@ class WebRemoteServer:
                         if not block:
                             continue
                         with self._lock:
-                            if item["status"] == "cancelled":
+                            if item["status"] in {"cancelled", "expired"}:
                                 return
                             item["transferred"] += len(block)
+                            item["updated_at"] = time.time()
                         yield block
                     sent_normally = True
                 finally:
@@ -2098,6 +2184,7 @@ class WebRemoteServer:
                 return jsonify({"ok": False, "error": "File transfer is disabled for this device."}), 403
             payload = request.get_json(silent=True)
             received = payload.get("size") if isinstance(payload, dict) else None
+            received_hash = payload.get("sha256") if isinstance(payload, dict) else None
             with self._lock:
                 item = self._transfer_requests.get(request_id)
                 if (
@@ -2109,9 +2196,16 @@ class WebRemoteServer:
                 if type(received) is not int or received != item["size"]:
                     item["status"] = "failed"
                     item["error"] = "The mobile device did not confirm the complete file size."
+                    item["updated_at"] = time.time()
+                    return jsonify({"ok": False, "error": item["error"]}), 400
+                if item.get("sha256") and received_hash != item["sha256"]:
+                    item["status"] = "failed"
+                    item["error"] = "The mobile device reported a SHA-256 mismatch."
+                    item["updated_at"] = time.time()
                     return jsonify({"ok": False, "error": item["error"]}), 400
                 item["status"] = "complete"
                 item["transferred"] = received
+                item["updated_at"] = time.time()
                 completed = self._transfer_request_payload(item)
             self._append_transfer_history(
                 item, str(item.get("source_path") or "Mobile Downloads")
@@ -2122,6 +2216,7 @@ class WebRemoteServer:
 
         @app.delete("/api/files/requests/<request_id>")
         def cancel_file_transfer(request_id: str):
+            self._expire_transfer_requests()
             token, session = self._authorize(request.headers.get("Authorization", ""))
             if session is None:
                 return jsonify({"ok": False, "error": "Session expired."}), 401
