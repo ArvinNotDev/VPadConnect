@@ -35,7 +35,7 @@ logger = logging.getLogger("vpadconnect.ui.file_transfer")
 
 
 class _FileHashSignals(QObject):
-    finished = Signal(str, str)
+    finished = Signal(str, int, int, str)
 
 
 class _FileHashTask(QRunnable):
@@ -48,13 +48,27 @@ class _FileHashTask(QRunnable):
         import hashlib
 
         try:
+            if self.path.is_symlink():
+                raise OSError("Symbolic links cannot be sent directly.")
+            before = self.path.stat()
             digest = hashlib.sha256()
             with self.path.open("rb") as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(block)
-            self.signals.finished.emit(digest.hexdigest(), "")
+            after = self.path.stat()
+            if (
+                before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns
+            ):
+                raise OSError("The selected file changed while its hash was being calculated.")
+            self.signals.finished.emit(
+                digest.hexdigest(),
+                before.st_size,
+                before.st_mtime_ns,
+                "",
+            )
         except OSError as error:
-            self.signals.finished.emit("", str(error))
+            self.signals.finished.emit("", 0, 0, str(error))
 
 
 class _FolderScanSignals(QObject):
@@ -887,7 +901,13 @@ class FileTransferPage(QWidget):
         self._hash_task = task
         self._thread_pool.start(task)
 
-    def _on_file_hash_ready(self, content_hash: str, error: str) -> None:
+    def _on_file_hash_ready(
+        self,
+        content_hash: str,
+        expected_size: int,
+        expected_mtime_ns: int,
+        error: str,
+    ) -> None:
         path = self._pending_send_path
         session_id = self._pending_session_id
         self._hash_task = None
@@ -904,7 +924,11 @@ class FileTransferPage(QWidget):
             return
 
         request_id = self.remote.web_server.create_pc_transfer_request(
-            session_id, path, content_hash=content_hash
+            session_id,
+            path,
+            content_hash=content_hash,
+            expected_size=expected_size,
+            expected_mtime_ns=expected_mtime_ns,
         )
         if request_id is None:
             self._send_status.setText("Request could not be created.")

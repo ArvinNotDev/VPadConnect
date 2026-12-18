@@ -1338,6 +1338,8 @@ class WebRemoteServer:
         source_path: str | Path,
         *,
         content_hash: str | None = None,
+        expected_size: int | None = None,
+        expected_mtime_ns: int | None = None,
     ) -> str | None:
         source = Path(source_path)
         try:
@@ -1345,6 +1347,13 @@ class WebRemoteServer:
                 return None
             source_stat = source.stat()
             size = source_stat.st_size
+            if expected_size is not None and size != expected_size:
+                return None
+            if (
+                expected_mtime_ns is not None
+                and source_stat.st_mtime_ns != expected_mtime_ns
+            ):
+                return None
             if content_hash is None:
                 content_hash = self._sha256_file(source)
             elif not re.fullmatch(r"[a-fA-F0-9]{64}", content_hash):
