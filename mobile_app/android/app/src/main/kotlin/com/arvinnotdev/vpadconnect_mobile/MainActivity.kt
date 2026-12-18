@@ -95,18 +95,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         startService(stopIntent)
                         result.success(null)
                     }
-                    "getBackgroundTimeout" -> {
-                        result.success(connectionPreferences.getInt("background_timeout_minutes", 5))
-                    }
-                    "setBackgroundTimeout" -> {
-                        val minutes = call.argument<Int>("minutes")
-                        if (minutes == null || minutes !in setOf(1, 5, 15, 30)) {
-                            result.error("INVALID_TIMEOUT", "Unsupported background timeout.", null)
-                        } else {
-                            connectionPreferences.edit().putInt("background_timeout_minutes", minutes).apply()
-                            result.success(null)
-                        }
-                    }
                     "consumeDisconnectRequest" -> {
                         val pending = pendingDisconnectRequest
                         pendingDisconnectRequest = false

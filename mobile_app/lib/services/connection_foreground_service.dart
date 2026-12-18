@@ -6,7 +6,6 @@ class ConnectionForegroundService {
   static const MethodChannel _channel = MethodChannel(
     'com.arvinnotdev.vpadconnect/connection',
   );
-  static const Set<int> supportedTimeouts = {1, 5, 15, 30};
   static void Function()? _disconnectHandler;
   static void Function(int)? _navigationHandler;
   static bool _handlerInstalled = false;
@@ -252,32 +251,6 @@ class ConnectionForegroundService {
       // The service will apply this preference on its next update.
     } on MissingPluginException {
       // No native preferences outside Android.
-    }
-  }
-
-  Future<int> loadBackgroundTimeoutMinutes() async {
-    try {
-      final value = await _channel.invokeMethod<int>('getBackgroundTimeout');
-      return supportedTimeouts.contains(value) ? value! : 5;
-    } on PlatformException {
-      return 5;
-    } on MissingPluginException {
-      return 5;
-    }
-  }
-
-  Future<void> saveBackgroundTimeoutMinutes(int minutes) async {
-    if (!supportedTimeouts.contains(minutes)) {
-      throw ArgumentError.value(minutes, 'minutes', 'Unsupported timeout');
-    }
-    try {
-      await _channel.invokeMethod<void>('setBackgroundTimeout', {
-        'minutes': minutes,
-      });
-    } on PlatformException {
-      // The selected value remains usable for this app session.
-    } on MissingPluginException {
-      // No native preferences on non-Android hosts.
     }
   }
 }

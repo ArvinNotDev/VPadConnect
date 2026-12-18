@@ -40,6 +40,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _foregroundServiceStarted = false;
   bool _foregroundServiceStarting = false;
   bool _postNotificationsGranted = false;
+  bool _postNotificationsPermissionAttempted = false;
   bool _notificationAccessEnabled = false;
   bool _notificationListenerConnected = false;
   bool _notificationMirroringEnabled = false;
@@ -103,6 +104,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final batterySharing = await _nativeConnectionService
         .loadPhoneBatterySharingEnabled();
     if (!mounted) return;
+    if (postNotificationsGranted) {
+      _postNotificationsPermissionAttempted = true;
+    }
     setState(() {
       _postNotificationsGranted = postNotificationsGranted;
       _notificationAccessEnabled = notificationAccess;
@@ -469,10 +473,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (_foregroundServiceStarting) return;
       _foregroundServiceStarting = true;
       try {
-        // Request Android 13+ notification permission before starting the
-        // persistent foreground service, matching Auralis's native bridge flow.
-        final permissionGranted = await _nativeConnectionService
-            .requestPostNotificationsPermission();
+        // Check the current grant first. The runtime prompt is shown at most
+        // once per paired session; after the user returns from Settings, the
+        // current state is re-read without showing another prompt.
+        var permissionGranted = await _nativeConnectionService
+            .isPostNotificationsPermissionGranted();
+        if (!permissionGranted && !_postNotificationsPermissionAttempted) {
+          _postNotificationsPermissionAttempted = true;
+          permissionGranted = await _nativeConnectionService
+              .requestPostNotificationsPermission();
+        }
         if (!mounted) return;
         setState(() => _postNotificationsGranted = permissionGranted);
         if (!_input.connected.value ||
@@ -1135,7 +1145,7 @@ class InfoView extends StatelessWidget {
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
-                      _StatePill(label: 'ALWAYS ON', positive: true),
+                      _StatePill(label: 'BACKGROUND ACTIVE', positive: true),
                     ],
                   ),
                   const SizedBox(height: 8),
