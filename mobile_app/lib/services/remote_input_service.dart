@@ -404,6 +404,7 @@ class RemoteInputService {
   Future<void> _applyIncomingClipboard(String text) async {
     try {
       await Clipboard.setData(ClipboardData(text: text));
+      _lastPhoneClipboard = text;
     } on PlatformException {
       // Android can reject clipboard operations while the Activity is backgrounded.
     } on MissingPluginException {

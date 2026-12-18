@@ -1300,14 +1300,47 @@ class WebRemoteServer:
                 self.app.logger.exception("Could not publish a file transfer decision")
         return True
 
-    def create_pc_transfer_request(self, session_id: str, source_path: str | Path) -> str | None:
+    def cancel_transfer_request(self, request_id: str) -> bool:
+        self._expire_transfer_requests()
+        with self._lock:
+            item = self._transfer_requests.get(str(request_id))
+            if item is None or item.get("status") not in {"waiting", "accepted", "transferring"}:
+                return False
+            item["status"] = "cancelled"
+            item["updated_at"] = time.time()
+            session = self._sessions.get(str(item.get("token", "")))
+            if session is not None and not session.get("closed", False):
+                self._queue_session_packet(session, {
+                    "type": "file_transfer_decision",
+                    "request_id": item["request_id"],
+                    "status": "cancelled",
+                })
+            payload = self._transfer_request_payload(item)
+        if self.transfer_request_received is not None:
+            try:
+                self.transfer_request_received(payload)
+            except Exception:
+                self.app.logger.exception("Could not publish a cancelled file transfer")
+        return True
+
+    def create_pc_transfer_request(
+        self,
+        session_id: str,
+        source_path: str | Path,
+        *,
+        content_hash: str | None = None,
+    ) -> str | None:
         source = Path(source_path)
         try:
             if source.is_symlink() or not source.is_file():
                 return None
             source_stat = source.stat()
             size = source_stat.st_size
-            content_hash = self._sha256_file(source)
+            if content_hash is None:
+                content_hash = self._sha256_file(source)
+            elif not re.fullmatch(r"[a-fA-F0-9]{64}", content_hash):
+                return None
+            content_hash = content_hash.lower()
         except OSError:
             return None
         name = self._safe_transfer_name(source.name)

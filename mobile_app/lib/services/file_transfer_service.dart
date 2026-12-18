@@ -272,9 +272,7 @@ class FileTransferService {
           'The selected file changed while it was sent.',
         );
       }
-      final result = await _jsonResponse(
-        await request.close().timeout(const Duration(minutes: 2)),
-      );
+      final result = await _jsonResponse(await request.close());
       if (result['size'] != size || result['sha256'] != expectedHash) {
         throw const FileTransferException(
           'The PC did not verify the complete file content.',
@@ -355,7 +353,12 @@ class FileTransferService {
       final sink = temporary.openWrite();
       var received = 0;
       try {
-        await for (final chunk in response) {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 45),
+          onTimeout: (sink) => sink.addError(
+            const TimeoutException('The PC stopped sending file data.'),
+          ),
+        )) {
           received += chunk.length;
           sink.add(chunk);
           onProgress?.call(received, size);
@@ -371,8 +374,122 @@ class FileTransferService {
       }
       final actualHash = (await sha256.bind(temporary.openRead()).first).toString();
       final expectedHash = offer['sha256']?.toString();
-      if (expectedHash != null &&
-          expectedHash.isNotEmpty &&
+      if (expectedHash == null ||
+          !RegExp(r'^[a-f0-9]{64}
+        throw const FileTransferException(
+          'The received file failed SHA-256 integrity verification.',
+        );
+      }
+
+      final location = await _saveToDeviceDownloads(temporary.path, name);
+      await _requestJson(
+        'POST',
+        '/api/files/requests/$requestId/complete',
+        body: {'size': received, 'sha256': actualHash},
+      );
+      completed = true;
+      onStatus?.call('Complete');
+      return location;
+    } on FileTransferException {
+      if (!completed) await _cancelQuietly(requestId);
+      rethrow;
+    } on SocketException {
+      if (!completed) await _cancelQuietly(requestId);
+      rethrow;
+    } on HandshakeException {
+      if (!completed) await _cancelQuietly(requestId);
+      throw const FileTransferException(
+        'The PC certificate changed. Pair again.',
+      );
+    } on PlatformException catch (error) {
+      if (!completed) await _cancelQuietly(requestId);
+      throw FileTransferException(
+        error.message ??
+            'Android could not save the file to the selected folder.',
+      );
+    } on TimeoutException {
+      if (!completed) await _cancelQuietly(requestId);
+      throw const FileTransferException('The download timed out.');
+    } on HttpException {
+      if (!completed) await _cancelQuietly(requestId);
+      throw const FileTransferException('The download was interrupted.');
+    } catch (error) {
+      if (!completed) await _cancelQuietly(requestId);
+      throw FileTransferException(
+        'The incoming file could not be saved: $error',
+      );
+    } finally {
+      if (temporary != null) {
+        try {
+          if (await temporary.exists()) await temporary.delete();
+        } catch (_) {}
+      }
+      client.close(force: true);
+      if (_activeTransferClient == client) _activeTransferClient = null;
+      if (_activeRequestId == requestId) _activeRequestId = null;
+    }
+  }
+
+  Future<void> cancelActiveTransfer(String requestId) async {
+    if (_activeRequestId == requestId) {
+      _activeTransferClient?.close(force: true);
+    }
+    await cancelRequest(requestId);
+  }
+
+  Future<void> _cancelQuietly(String requestId) async {
+    try {
+      await cancelRequest(requestId);
+    } catch (_) {}
+  }
+
+  Future<String> _saveToDeviceDownloads(String sourcePath, String name) async {
+    try {
+      return await _nativeFiles.invokeMethod<String>('saveIncomingFile', {
+            'sourcePath': sourcePath,
+            'name': name,
+          }) ??
+          '';
+    } on MissingPluginException {
+      throw const FileTransferException(
+        'Saving to Downloads is available only on the Android companion.',
+      );
+    }
+  }
+
+  Future<void> delete(RemoteFile file) async {
+    if (!RegExp(r'^mobile_[a-f0-9]{32}$').hasMatch(file.id)) {
+      throw const FileTransferException(
+        'This file cannot be deleted from the PC.',
+      );
+    }
+    await _requestJson('DELETE', '/api/files/${file.id}');
+  }
+
+  static String _validateFileName(String value) {
+    final name = value;
+    if (name.isEmpty ||
+        name.trim().isEmpty ||
+        name.length > 180 ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        name.contains(r'\') ||
+        name.endsWith('.') ||
+        name.endsWith(' ') ||
+        name.codeUnits.any((unit) => unit < 32 || unit == 127)) {
+      throw const FileTransferException('Invalid file name.');
+    }
+    return name;
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+).hasMatch(expectedHash.toLowerCase()) ||
           actualHash != expectedHash.toLowerCase()) {
         throw const FileTransferException(
           'The received file failed SHA-256 integrity verification.',

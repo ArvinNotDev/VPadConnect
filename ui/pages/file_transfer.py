@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QDir, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QDir, QObject, QRunnable, QThreadPool, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -31,6 +32,29 @@ from PySide6.QtWidgets import (
 from ui.desktop_palette import desktop_palette
 
 logger = logging.getLogger("vpadconnect.ui.file_transfer")
+
+
+class _FileHashSignals(QObject):
+    finished = Signal(str, str)
+
+
+class _FileHashTask(QRunnable):
+    def __init__(self, path: Path):
+        super().__init__()
+        self.path = path
+        self.signals = _FileHashSignals()
+
+    def run(self) -> None:
+        import hashlib
+
+        try:
+            digest = hashlib.sha256()
+            with self.path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            self.signals.finished.emit(digest.hexdigest(), "")
+        except OSError as error:
+            self.signals.finished.emit("", str(error))
 
 
 class TransferFileManagerDialog(QDialog):
@@ -328,6 +352,9 @@ class TransferFileManagerDialog(QDialog):
         menu = QMenu(self)
         open_action = menu.addAction("Open")
         reveal_action = menu.addAction("Open containing folder")
+        menu.addSeparator()
+        rename_action = menu.addAction("Rename")
+        delete_action = menu.addAction("Delete")
         selected = menu.exec(self.files.viewport().mapToGlobal(position))
         if selected == open_action and path is not None:
             if path.is_dir():
@@ -337,6 +364,10 @@ class TransferFileManagerDialog(QDialog):
         elif selected == reveal_action and path is not None:
             target = path if path.is_dir() else path.parent
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        elif selected == rename_action and path is not None:
+            self._rename_path(path)
+        elif selected == delete_action and path is not None:
+            self._delete_path(path)
 
     def _create_folder(self) -> None:
         name, accepted = QInputDialog.getText(self, "New folder", "Folder name:")
@@ -353,6 +384,51 @@ class TransferFileManagerDialog(QDialog):
             QMessageBox.information(self, "New folder", "An item with that name already exists.")
         except OSError as error:
             QMessageBox.warning(self, "New folder", f"Could not create the folder:\n{error}")
+
+    def _rename_path(self, path: Path) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Rename item", "New name:", text=path.name
+        )
+        if not accepted:
+            return
+        name = name.strip()
+        if (
+            not name or name in {".", ".."}
+            or any(char in name for char in ("/", "\\", "\0"))
+        ):
+            QMessageBox.warning(self, "Rename item", "Enter a valid file or folder name.")
+            return
+        target = path.with_name(name)
+        if target.exists():
+            QMessageBox.warning(self, "Rename item", "An item with that name already exists.")
+            return
+        try:
+            path.rename(target)
+            self._refresh()
+        except OSError as error:
+            QMessageBox.warning(self, "Rename item", f"Could not rename this item:\n{error}")
+
+    def _delete_path(self, path: Path) -> None:
+        if path.is_symlink():
+            QMessageBox.warning(self, "Delete item", "Symbolic links cannot be deleted here.")
+            return
+        answer = QMessageBox.question(
+            self,
+            "Delete item",
+            f"Move this item out of the selected folder?\n\n{path.name}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            self._refresh()
+        except OSError as error:
+            QMessageBox.warning(self, "Delete item", f"Could not delete this item:\n{error}")
 
     def _open_in_explorer(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._current_path)))
@@ -377,6 +453,11 @@ class FileTransferPage(QWidget):
         super().__init__(parent)
         self.remote = web_remote_page
         self._requests: dict[str, dict] = {}
+        self._send_in_progress = False
+        self._pending_send_path: Path | None = None
+        self._pending_session_id: str | None = None
+        self._hash_task: _FileHashTask | None = None
+        self._thread_pool = QThreadPool.globalInstance()
         self.setObjectName("fileTransferPage")
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 18)
@@ -427,6 +508,8 @@ class FileTransferPage(QWidget):
         actions.setSpacing(8)
         self.send_button = QPushButton("Send file to mobile")
         self.send_button.clicked.connect(self._send_file)
+        self._send_status = QLabel("")
+        self._send_status.setObjectName("transferMuted")
         self.manager_button = QPushButton("Open File Manager")
         self.manager_button.clicked.connect(self._open_file_manager)
         self.choose_button = QPushButton("Change receive folder")
@@ -434,6 +517,7 @@ class FileTransferPage(QWidget):
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self.refresh)
         actions.addWidget(self.send_button)
+        actions.addWidget(self._send_status)
         actions.addWidget(self.manager_button)
         actions.addWidget(self.choose_button)
         actions.addStretch(1)
@@ -579,6 +663,20 @@ class FileTransferPage(QWidget):
                 progress.setFormat(f"{self._size(transferred)} / {self._size(total)}")
                 card_layout.addWidget(progress)
 
+            if status in {"waiting", "accepted", "transferring"} and (
+                item.get("direction") == "pc_to_mobile"
+                or status in {"accepted", "transferring"}
+            ):
+                cancel_row = QHBoxLayout()
+                cancel_row.addStretch(1)
+                cancel = QPushButton("Cancel transfer")
+                request_id = str(item["request_id"])
+                cancel.clicked.connect(
+                    lambda _=False, rid=request_id: self._cancel_request(rid)
+                )
+                cancel_row.addWidget(cancel)
+                card_layout.addLayout(cancel_row)
+
             row.setSizeHint(card.sizeHint())
             self.requests.setItemWidget(row, card)
             if item.get("request_id") == selected_request_id:
@@ -670,6 +768,8 @@ class FileTransferPage(QWidget):
                 return
 
     def _send_file(self) -> None:
+        if self._send_in_progress:
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Choose a file to send")
         if not path:
             return
@@ -693,14 +793,53 @@ class FileTransferPage(QWidget):
         )
         if not accepted:
             return
+
+        self._pending_send_path = Path(path)
+        self._pending_session_id = str(eligible[choices.index(choice)]["session_id"])
+        self._send_in_progress = True
+        self.send_button.setEnabled(False)
+        self._send_status.setText(f"Preparing {Path(path).name}…")
+        task = _FileHashTask(Path(path))
+        task.signals.finished.connect(self._on_file_hash_ready)
+        self._hash_task = task
+        self._thread_pool.start(task)
+
+    def _on_file_hash_ready(self, content_hash: str, error: str) -> None:
+        path = self._pending_send_path
+        session_id = self._pending_session_id
+        self._hash_task = None
+        self._pending_send_path = None
+        self._pending_session_id = None
+        self._send_in_progress = False
+        self.send_button.setEnabled(True)
+        if error or path is None or session_id is None:
+            self._send_status.setText("Could not prepare the selected file.")
+            QMessageBox.warning(
+                self, "File Transfer",
+                f"Could not prepare the selected file: {error or 'Invalid send request.'}",
+            )
+            return
+
         request_id = self.remote.web_server.create_pc_transfer_request(
-            eligible[choices.index(choice)]["session_id"], Path(path)
+            session_id, path, content_hash=content_hash
         )
         if request_id is None:
+            self._send_status.setText("Request could not be created.")
             QMessageBox.warning(
                 self, "File Transfer",
                 "Could not create the request. Check the device connection and permission.",
             )
-        else:
+            return
+        self._send_status.setText(f"Waiting for mobile approval · {path.name}")
+        self.refresh()
+        self.open_request(request_id)
+
+    def _cancel_request(self, request_id: str) -> None:
+        if self.remote.web_server.cancel_transfer_request(request_id):
+            self.note.setText("Cancellation sent to the connected device.")
             self.refresh()
-            self.open_request(request_id)
+        else:
+            QMessageBox.information(
+                self, "File Transfer",
+                "This transfer has already finished, expired or been cancelled.",
+            )

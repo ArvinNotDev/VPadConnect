@@ -240,12 +240,38 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     var receiving = false;
     var settled = false;
     var status = 'Accept to receive this file into your selected folder.';
+    StateSetter? updateDialogState;
+    void handleRemoteTransferState() {
+      final currentRequest = _input.transferRequests.value.where(
+        (item) => item['request_id'] == id,
+      );
+      if (currentRequest.isEmpty) return;
+      final remoteStatus = currentRequest.first['status']?.toString();
+      if (!{'cancelled', 'expired', 'failed', 'declined'}.contains(remoteStatus)) {
+        return;
+      }
+      final update = updateDialogState;
+      if (update == null || !mounted) return;
+      update(() {
+        busy = false;
+        receiving = false;
+        settled = true;
+        status = switch (remoteStatus) {
+          'cancelled' => 'The other device cancelled this transfer.',
+          'expired' => 'This request expired. Ask the PC to send it again.',
+          'declined' => 'The other device declined this transfer.',
+          _ => 'The transfer failed on the other device.',
+        };
+      });
+    }
+    _input.transferRequests.addListener(handleRemoteTransferState);
     try {
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, updateDialog) {
+            updateDialogState = updateDialog;
             if (!expiryTimerStarted && !receiving && !settled) {
               expiryTimerStarted = true;
               expiryTimer = Timer(
@@ -391,6 +417,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     } finally {
       expiryTimer?.cancel();
+      _input.transferRequests.removeListener(handleRemoteTransferState);
     }
   }
 
