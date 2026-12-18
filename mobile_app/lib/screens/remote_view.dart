@@ -899,7 +899,7 @@ class _RemoteViewState extends State<RemoteView> {
                 title: const Text('Auto Clipboard Sync'),
                 subtitle: Text(
                   _allowed('clipboard_sync')
-                      ? 'PC sync works in the background. Phone clipboard reads pause in background; use Send to PC for manual text.'
+                      ? 'PC-to-phone clipboard updates apply when the app is foregrounded. Phone-to-PC automatic reads pause in background; use Send to PC for manual text.'
                       : 'Enable this permission for this phone in the Windows app.',
                   style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                 ),

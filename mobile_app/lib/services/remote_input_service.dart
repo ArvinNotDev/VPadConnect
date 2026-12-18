@@ -72,6 +72,7 @@ class RemoteInputService {
   bool _clipboardSyncRequested = false;
   bool _appInForeground = true;
   String? _lastPhoneClipboard;
+  String? _pendingIncomingClipboard;
 
   final Map<String, int> _buttons = {
     for (final key in const [
@@ -229,6 +230,7 @@ class RemoteInputService {
       if (packet['enabled'] != true) {
         clipboardSyncEnabled.value = false;
         _clipboardSyncRequested = false;
+        _pendingIncomingClipboard = null;
         _stopClipboardPolling();
       }
       return;
@@ -237,7 +239,7 @@ class RemoteInputService {
       final text = packet['text'] as String;
       if (text.length <= 4096) {
         clipboardUpdates.value = text;
-        _lastPhoneClipboard = text;
+        _pendingIncomingClipboard = text;
         unawaited(_applyIncomingClipboard(text));
       }
       return;
@@ -359,6 +361,7 @@ class RemoteInputService {
       ).catchError((Object _) {}),
     );
     if (!enabled) {
+      _pendingIncomingClipboard = null;
       _stopClipboardPolling();
       sendProtocolMessage({'type': 'clipboard_sync_stop'});
       return;
@@ -387,6 +390,11 @@ class RemoteInputService {
       return;
     }
     try {
+      final pending = _pendingIncomingClipboard;
+      if (pending != null) {
+        await _applyIncomingClipboard(pending);
+        if (_pendingIncomingClipboard != null) return;
+      }
       final data = await Clipboard.getData('text/plain');
       final text = data?.text;
       if (text == null || text.length > 4096 || text == _lastPhoneClipboard) {
@@ -405,12 +413,15 @@ class RemoteInputService {
     try {
       await Clipboard.setData(ClipboardData(text: text));
       _lastPhoneClipboard = text;
+      if (_pendingIncomingClipboard == text) {
+        _pendingIncomingClipboard = null;
+      }
     } on PlatformException {
-      // Android can reject clipboard operations while the Activity is backgrounded.
+      _pendingIncomingClipboard = text;
     } on MissingPluginException {
-      // Clipboard access may be unavailable in non-Android tests.
+      _pendingIncomingClipboard = text;
     } catch (_) {
-      // Platform clipboard failures must not terminate the WebSocket listener.
+      _pendingIncomingClipboard = text;
     }
   }
 

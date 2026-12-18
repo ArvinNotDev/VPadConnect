@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 
 import 'pairing_service.dart';
@@ -188,7 +189,7 @@ class FileTransferService {
   }
 
   Future<RemoteFile> upload(
-    File file, {
+    PlatformFile file, {
     required String fileName,
     void Function(String requestId)? onRequestCreated,
     void Function(String status)? onStatus,
@@ -196,7 +197,8 @@ class FileTransferService {
   }) async {
     final name = _validateFileName(fileName);
     final size = await file.length();
-    final expectedHash = (await sha256.bind(file.openRead()).first).toString();
+    final expectedHash =
+        (await sha256.bind(file.readAsByteStream()).first).toString();
     final created = await _requestJson(
       'POST',
       '/api/files/requests',
@@ -261,7 +263,7 @@ class FileTransferService {
       request.contentLength = size;
       var transferred = 0;
       await request.addStream(
-        file.openRead().map((chunk) {
+        file.readAsByteStream().map((chunk) {
           transferred += chunk.length;
           onProgress?.call(transferred, size);
           return chunk;

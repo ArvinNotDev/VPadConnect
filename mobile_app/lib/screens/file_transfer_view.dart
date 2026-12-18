@@ -174,15 +174,15 @@ class _FileTransferViewState extends State<FileTransferView> {
   Future<void> _sendFile() async {
     if (_busy) return;
     final selection = await FilePicker.pickFile();
-    if (selection?.path == null) return;
+    if (selection == null) return;
     setState(() {
       _busy = true;
       _progress = null;
-      _status = 'Waiting for the PC to accept ${selection!.name}…';
+      _status = 'Waiting for the PC to accept ${selection.name}…';
     });
     try {
       final result = await _service.upload(
-        File(selection!.path!),
+        selection,
         fileName: selection.name,
         onRequestCreated: (id) {
           if (mounted) setState(() => _activeRequestId = id);
@@ -199,7 +199,12 @@ class _FileTransferViewState extends State<FileTransferView> {
       if (mounted) {
         setState(() => _status = 'Sent ${result.name} successfully.');
       }
-      await _recordHistory('Sent', result.name, result.size, selection.path!);
+      await _recordHistory(
+        'Sent',
+        result.name,
+        result.size,
+        selection.path ?? selection.uri.toString(),
+      );
     } catch (error) {
       if (mounted) setState(() => _status = error.toString());
     } finally {
