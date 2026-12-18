@@ -2211,7 +2211,12 @@ class WebRemoteServer:
                         else:
                             failed = None
                     if failed is not None and self.transfer_request_received is not None:
-                        self.transfer_request_received(failed)
+                        try:
+                            self.transfer_request_received(failed)
+                        except Exception:
+                            app.logger.exception(
+                                "Could not publish a failed PC-to-phone transfer notification"
+                            )
 
             response.response = tracked_stream()
             return response
@@ -2252,7 +2257,12 @@ class WebRemoteServer:
                 item, str(item.get("source_path") or "Mobile Downloads")
             )
             if self.transfer_request_received is not None:
-                self.transfer_request_received(completed)
+                try:
+                    self.transfer_request_received(completed)
+                except Exception:
+                    app.logger.exception(
+                        "The phone file was saved, but its completion notification could not be published"
+                    )
             return jsonify({"ok": True, "request": completed})
 
         @app.delete("/api/files/requests/<request_id>")
