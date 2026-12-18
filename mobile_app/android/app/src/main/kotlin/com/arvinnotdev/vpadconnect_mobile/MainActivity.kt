@@ -29,6 +29,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
@@ -479,7 +480,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             val finalName = availableTransferName(name, existingTreeNames(tree))
             val documentId = DocumentsContract.getTreeDocumentId(tree)
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
-            val temporaryName = ".vpadconnect-${System.currentTimeMillis()}.part"
+            val temporaryName = ".vpadconnect-${UUID.randomUUID()}.part"
             val target = DocumentsContract.createDocument(
                 contentResolver,
                 parent,
@@ -490,8 +491,36 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 contentResolver.openOutputStream(target, "w")?.use { output ->
                     FileInputStream(source).use { input -> input.copyTo(output, 1024 * 1024) }
                 } ?: throw IOException("Android could not open the destination file.")
-                return DocumentsContract.renameDocument(contentResolver, target, finalName)?.toString()
-                    ?: throw IOException("Android could not finalize the received file.")
+                val renamed = try {
+                    DocumentsContract.renameDocument(contentResolver, target, finalName)
+                } catch (_: UnsupportedOperationException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (renamed != null) return renamed.toString()
+
+                // Some document providers support create/write but not rename.
+                // Fall back to copying into the final name instead of rejecting
+                // an otherwise valid destination after the upload has completed.
+                val finalDocument = DocumentsContract.createDocument(
+                    contentResolver,
+                    parent,
+                    mimeTypeForName(finalName),
+                    finalName,
+                ) ?: throw IOException("Android could not create the final destination file.")
+                try {
+                    contentResolver.openInputStream(target)?.use { input ->
+                        contentResolver.openOutputStream(finalDocument, "w")?.use { output ->
+                            input.copyTo(output, 1024 * 1024)
+                        } ?: throw IOException("Android could not write the final destination file.")
+                    } ?: throw IOException("Android could not read the temporary destination file.")
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, target) }
+                    return finalDocument.toString()
+                } catch (error: Exception) {
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, finalDocument) }
+                    throw error
+                }
             } catch (error: Exception) {
                 runCatching { DocumentsContract.deleteDocument(contentResolver, target) }
                 throw error

@@ -166,9 +166,19 @@ class _FileTransferViewState extends State<FileTransferView> {
     };
     final updated = [entry, ..._history].take(100).toList();
     setState(() => _history = updated);
-    await _native.invokeMethod<void>('setTransferHistory', {
-      'history': jsonEncode(updated),
-    });
+    try {
+      await _native.invokeMethod<void>('setTransferHistory', {
+        'history': jsonEncode(updated),
+      });
+    } on PlatformException {
+      if (mounted) {
+        _message('Transfer completed, but its history could not be saved on this device.');
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        _message('Transfer completed, but local history storage is unavailable in this build.');
+      }
+    }
   }
 
   Future<void> _sendFile() async {
@@ -264,7 +274,7 @@ class _FileTransferViewState extends State<FileTransferView> {
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               Text(
-                '${request['device_name'] ?? 'PC'} ? ${_size(request['size'])} ? ${status.toUpperCase()}',
+                '${request['device_name'] ?? 'PC'}  ·  ${_size(request['size'])}  ·  ${status.toUpperCase()}',
                 style: const TextStyle(color: AppTheme.muted, fontSize: 12),
               ),
               if (status == 'waiting')
@@ -281,8 +291,13 @@ class _FileTransferViewState extends State<FileTransferView> {
       );
     }).toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+    return RefreshIndicator(
+      color: AppTheme.primary,
+      backgroundColor: AppTheme.elevated,
+      onRefresh: _refreshAll,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         Container(
           padding: const EdgeInsets.all(18),
@@ -293,9 +308,20 @@ class _FileTransferViewState extends State<FileTransferView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'File Transfer',
-                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'File Transfer',
+                      style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh files and history',
+                    onPressed: _busy ? null : _refreshAll,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               const Text(
@@ -325,7 +351,7 @@ class _FileTransferViewState extends State<FileTransferView> {
         ),
         const SizedBox(height: 14),
         _section(
-          'Incoming requests',
+          'Incoming requests · ${requests.length}',
           requests.isEmpty
               ? const Text(
                   'No pending requests.',
@@ -335,15 +361,28 @@ class _FileTransferViewState extends State<FileTransferView> {
         ),
         const SizedBox(height: 14),
         _section(
-          'Shared folder',
+          'Shared folder · ${_files.length}',
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(_destination, style: const TextStyle(color: AppTheme.muted)),
-              TextButton.icon(
-                onPressed: _chooseDestination,
-                icon: const Icon(Icons.folder_open_rounded),
-                label: const Text('Choose destination'),
+              Row(
+                children: [
+                  const Icon(Icons.folder_outlined, color: AppTheme.cyan, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _destination,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Change destination',
+                    onPressed: _busy ? null : _chooseDestination,
+                    icon: const Icon(Icons.drive_file_move_outline_rounded),
+                  ),
+                ],
               ),
               if (_files.isEmpty)
                 const Text(
@@ -368,7 +407,7 @@ class _FileTransferViewState extends State<FileTransferView> {
         ),
         const SizedBox(height: 14),
         _section(
-          'Transfer history',
+          'Transfer history · ${_history.length}',
           _history.isEmpty
               ? const Text(
                   'Completed transfers will appear here.',
@@ -393,7 +432,7 @@ class _FileTransferViewState extends State<FileTransferView> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          "${entry['direction']} ? ${_size(entry['size'])} ? ${snapshot.data == false ? 'No longer on this device' : 'Available'}",
+                          "${entry['direction']}  ·  ${_size(entry['size'])}  ·  ${snapshot.data == false ? 'No longer on this device' : 'Available'}",
                           style: const TextStyle(color: AppTheme.muted),
                         ),
                         trailing: Icon(
@@ -410,7 +449,16 @@ class _FileTransferViewState extends State<FileTransferView> {
                 ),
         ),
       ],
+      ),
     );
+  }
+
+  Future<void> _refreshAll() async {
+    await Future.wait([
+      _refreshFiles(),
+      _refreshDestination(),
+      _refreshHistory(),
+    ]);
   }
 
   Widget _section(String title, Widget content) => Container(
@@ -462,6 +510,9 @@ class _FileTransferViewState extends State<FileTransferView> {
     final bytes = raw is int ? raw : int.tryParse('$raw') ?? 0;
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1048576) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / 1048576).toStringAsFixed(1)} MB';
+    if (bytes < 1073741824) {
+      return '${(bytes / 1048576).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1073741824).toStringAsFixed(2)} GB';
   }
 }
