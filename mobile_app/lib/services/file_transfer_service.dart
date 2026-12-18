@@ -275,7 +275,7 @@ class FileTransferService {
         file.readAsByteStream().timeout(
           const Duration(seconds: 45),
           onTimeout: (sink) => sink.addError(
-            const TimeoutException('The selected file provider stopped reading.'),
+            TimeoutException('The selected file provider stopped reading.'),
           ),
         ).map((chunk) {
           transferred += chunk.length;
@@ -411,7 +411,7 @@ class FileTransferService {
         await for (final chunk in response.timeout(
           const Duration(seconds: 45),
           onTimeout: (sink) => sink.addError(
-            const TimeoutException('The PC stopped sending file data.'),
+            TimeoutException('The PC stopped sending file data.'),
           ),
         )) {
           received += chunk.length;

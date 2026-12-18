@@ -1,11 +1,11 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide PlatformException, MissingPluginException;
 
 import '../core/theme/app_theme.dart';
 import '../services/pairing_service.dart';
 import '../services/remote_action_service.dart';
 import '../services/remote_input_service.dart';
-import '../services/file_transfer_service.dart' hide PlatformException, MissingPluginException;
+import '../services/file_transfer_service.dart';
 
 class RemoteView extends StatefulWidget {
   const RemoteView({required this.session, required this.input, super.key});
