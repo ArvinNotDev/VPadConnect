@@ -1,6 +1,11 @@
 import logging
-import vgamepad as vg
 import time
+
+try:
+    import vgamepad as vg
+except ImportError:
+    # Input parsing and battery reporting do not require the Windows-only ViGEm backend.
+    vg = None
 import threading
 from core.utils.controller_monitor import controllerMonitor
 from core.utils.hotkeys import Hotkey
@@ -67,6 +72,10 @@ class EmulateX360:
             ListOfAllControllers.controllers_name.append(controller_name)
 
     def instantiate_vg(self):
+        if vg is None:
+            self.could_instantiate = False
+            logger.info("ViGEm is unavailable; XInput emulation cannot start on this platform.")
+            return False
         try:
             self.v_x360 = vg.VX360Gamepad()
             if self.rumble is not None or self._external_rumble_callback is not None:

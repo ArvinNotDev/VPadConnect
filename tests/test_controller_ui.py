@@ -239,7 +239,7 @@ def test_hotkey_dialogs_support_light_theme(qapp):
         manager = SimpleNamespace(list_hotkeys=lambda: [])
         dialog = hotkey_module.HotkeyDialog(instance, "DualSense", manager)
         dialog.apply_theme("light")
-        assert "#f3f6fc" in dialog.styleSheet()
+        assert "#f2f6fc" in dialog.styleSheet()
         assert "#ffffff" in dialog.hotkey_list.styleSheet() or "#ffffff" in dialog.styleSheet()
         dialog.deleteLater()
         _flush_deferred_deletes(qapp)
@@ -706,7 +706,10 @@ def test_wii_remote_low_battery_is_reported(qapp):
         page._on_battery_updated("wii-battery", 18, False)
         assert len(notifications) == 1
         assert notifications[0][0] == "Low controller battery"
-        page.close()
+        # This test constructs a partial QWidget solely to exercise battery events;
+        # it does not initialize the controller-emulation shutdown timers.
+        page.deleteLater()
+        _flush_deferred_deletes(qapp)
 
 
 

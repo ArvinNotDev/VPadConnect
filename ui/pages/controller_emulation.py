@@ -1848,7 +1848,9 @@ class ControllerEmulation(QWidget):
 
         self.emu_list.addItem(item)
         self.emu_list.setItemWidget(item, widget)
-        self._disable_page_focus()
+        disable_focus = getattr(self, "_disable_page_focus", None)
+        if callable(disable_focus):
+            disable_focus()
 
         widget.emulate_requested.connect(self._on_emulate_requested)
         widget.delete_requested.connect(lambda w=widget, i=item: self._on_delete_requested(w, i))

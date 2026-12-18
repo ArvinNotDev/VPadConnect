@@ -607,6 +607,96 @@ class HotkeyDialog(AnimatedDialog):
             lambda _index: self._update_editor_actions()
         )
         self.refresh_hotkey_list()
+        self.apply_theme()
+
+    def apply_theme(self, theme_name: str | None = None) -> None:
+        palette = desktop_palette(theme_name)
+        self.setStyleSheet(f"""
+            QDialog#hotkeyEditorDialog {{
+                background: {palette.canvas};
+                color: {palette.text};
+            }}
+            QLabel#hotkeyEditorTitle {{
+                color: {palette.text};
+                font-size: 19px;
+                font-weight: 750;
+            }}
+            QLabel#hotkeyEditorSubtitle,
+            QLabel#hotkeyPanelSubtitle,
+            QLabel#hotkeyPanelHint {{
+                color: {palette.muted};
+                font-size: 11px;
+            }}
+            QFrame#hotkeyEditorCard {{
+                background: {palette.surface};
+                border: 1px solid {palette.border};
+                border-radius: 12px;
+            }}
+            QLabel#hotkeyPanelTitle {{
+                color: {palette.text};
+                font-size: 14px;
+                font-weight: 700;
+            }}
+            QLabel#hotkeyMappingCount {{
+                color: {palette.accent_text};
+                background: {palette.inset};
+                border: 1px solid {palette.border};
+                border-radius: 9px;
+                padding: 4px 8px;
+                font-weight: 650;
+            }}
+            QComboBox#hotkeyActionCombo,
+            QListWidget#hotkeyEditorList {{
+                background: {palette.inset};
+                color: {palette.text};
+                border: 1px solid {palette.border};
+                border-radius: 8px;
+                padding: 6px;
+            }}
+            QListWidget#hotkeyEditorList::item {{
+                background: {palette.surface};
+                border: 1px solid {palette.border};
+                border-radius: 8px;
+                margin: 3px 1px;
+            }}
+            QListWidget#hotkeyEditorList::item:selected {{
+                background: {palette.selected};
+                border-color: {palette.focus};
+            }}
+            QPushButton {{
+                background: {palette.inset};
+                color: {palette.text};
+                border: 1px solid {palette.control_border};
+                border-radius: 8px;
+                padding: 8px 12px;
+                min-height: 20px;
+                font-weight: 600;
+            }}
+            QPushButton:hover:enabled {{
+                background: {palette.hover};
+                border-color: {palette.focus};
+            }}
+            QPushButton:disabled {{
+                color: {palette.disabled};
+                background: {palette.inset};
+            }}
+            QPushButton#hotkeyCaptureButton,
+            QPushButton#hotkeyDoneButton {{
+                color: #ffffff;
+                background: {palette.primary};
+                border-color: {palette.primary};
+            }}
+            QPushButton#hotkeyCaptureButton:hover:enabled,
+            QPushButton#hotkeyDoneButton:hover:enabled {{
+                background: {palette.primary_hover};
+                border-color: {palette.primary_hover};
+            }}
+            QPushButton#hotkeyRemoveButton {{
+                color: #ffffff;
+                background: {palette.danger};
+                border-color: {palette.danger};
+            }}
+        """)
 
     def _selected_action(self) -> str:
         return str(self.hotkey_combo.currentData() or self.hotkey_combo.currentText())
