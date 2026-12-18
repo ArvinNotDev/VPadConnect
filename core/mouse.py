@@ -3,13 +3,25 @@ from __future__ import annotations
 import math
 import time
 
-import pyautogui
+try:
+    import pyautogui
+except ImportError:
+    pyautogui = None
+
+
+def _mouse_backend():
+    if pyautogui is None:
+        raise RuntimeError(
+            "Desktop mouse control is unavailable because PyAutoGUI is not installed."
+        )
+    return pyautogui
 
 
 # PyAutoGUI otherwise inserts its global PAUSE after every operation. That
 # default is useful for scripts but makes a high-frequency gamepad mouse feel
 # delayed and sticky.
-pyautogui.PAUSE = 0.0
+if pyautogui is not None:
+    pyautogui.PAUSE = 0.0
 
 
 class MouseMotion:
@@ -26,7 +38,12 @@ class MouseMotion:
         self._remainder_x = 0.0
         self._remainder_y = 0.0
 
-    def update(self, target_x: float, target_y: float, now: float | None = None) -> tuple[int, int]:
+    def update(
+        self,
+        target_x: float,
+        target_y: float,
+        now: float | None = None,
+    ) -> tuple[int, int]:
         now = time.monotonic() if now is None else float(now)
         if self._last_time is None:
             dt = 1.0 / 120.0
@@ -51,15 +68,17 @@ class MouseMotion:
 class Mouse:
     @staticmethod
     def size() -> tuple[int, int]:
-        width, height = pyautogui.size()
+        backend = _mouse_backend()
+        width, height = backend.size()
         return int(width), int(height)
 
     @staticmethod
-    def move(x: int, y: int, duration: float = 0.0):
-        pyautogui.moveTo(x, y, duration=duration)
-        
+    def move(x: int, y: int, duration: float = 0.0) -> None:
+        _mouse_backend().moveTo(x, y, duration=duration)
+
     @staticmethod
-    def moveRel(dx, dy, duration=0.0):
+    def moveRel(dx: int, dy: int, duration: float = 0.0) -> None:
+        backend = _mouse_backend()
         dx, dy = int(dx), int(dy)
         if not dx and not dy:
             return
@@ -70,40 +89,39 @@ class Mouse:
         # Only bypass the safeguard for the single move that is rejected at a
         # fail-safe corner, then restore it even if the retry fails.
         try:
-            pyautogui.moveRel(dx, dy, duration=duration)
+            backend.moveRel(dx, dy, duration=duration)
         except Exception as exc:
-            failsafe_exception = getattr(pyautogui, "FailSafeException", None)
+            failsafe_exception = getattr(backend, "FailSafeException", None)
             if (
                 failsafe_exception is None
                 or not isinstance(exc, failsafe_exception)
-                or not bool(pyautogui.FAILSAFE)
+                or not bool(backend.FAILSAFE)
             ):
                 raise
 
-            failsafe_enabled = bool(pyautogui.FAILSAFE)
+            failsafe_enabled = bool(backend.FAILSAFE)
             try:
-                pyautogui.FAILSAFE = False
-                pyautogui.moveRel(dx, dy, duration=duration)
+                backend.FAILSAFE = False
+                backend.moveRel(dx, dy, duration=duration)
             finally:
-                pyautogui.FAILSAFE = failsafe_enabled
+                backend.FAILSAFE = failsafe_enabled
 
     @staticmethod
-    def leftClick():
-        pyautogui.click(button="left")
+    def leftClick() -> None:
+        _mouse_backend().click(button="left")
 
     @staticmethod
-    def rightClick():
-        pyautogui.click(button="right")
-
-
-    @staticmethod
-    def buttonDown(button: str):
-        pyautogui.mouseDown(button=button)
+    def rightClick() -> None:
+        _mouse_backend().click(button="right")
 
     @staticmethod
-    def buttonUp(button: str):
-        pyautogui.mouseUp(button=button)
+    def buttonDown(button: str) -> None:
+        _mouse_backend().mouseDown(button=button)
 
     @staticmethod
-    def scroll(amount: int):
-        pyautogui.scroll(int(amount))
+    def buttonUp(button: str) -> None:
+        _mouse_backend().mouseUp(button=button)
+
+    @staticmethod
+    def scroll(amount: int) -> None:
+        _mouse_backend().scroll(int(amount))

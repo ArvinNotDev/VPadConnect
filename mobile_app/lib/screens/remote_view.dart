@@ -1,5 +1,5 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart' hide PlatformException, MissingPluginException;
+import 'package:material_ui/material_ui.dart';
 
 import '../core/theme/app_theme.dart';
 import '../services/pairing_service.dart';
