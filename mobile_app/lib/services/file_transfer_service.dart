@@ -518,10 +518,15 @@ class FileTransferService {
   }
 
   Future<void> cancelActiveTransfer(String requestId) async {
-    if (_activeRequestId == requestId) {
-      _activeTransferClient?.close(force: true);
+    // Persist the cancellation on the peer before closing the body stream.
+    // Otherwise the server may observe EOF first and mark the transfer failed.
+    try {
+      await cancelRequest(requestId);
+    } finally {
+      if (_activeRequestId == requestId) {
+        _activeTransferClient?.close(force: true);
+      }
     }
-    await cancelRequest(requestId);
   }
 
   Future<void> _cancelQuietly(String requestId) async {
