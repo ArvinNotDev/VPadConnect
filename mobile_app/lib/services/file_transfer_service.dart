@@ -378,6 +378,9 @@ class FileTransferService {
     _activeRequestId = requestId;
     File? temporary;
     HttpClient? client;
+    String? savedLocation;
+    int? savedSize;
+    String? savedHash;
     var completed = false;
     try {
       await decideRequest(requestId, accepted: true);
@@ -435,6 +438,9 @@ class FileTransferService {
       }
 
       final location = await _saveToDeviceDownloads(temporary.path, name);
+      savedLocation = location;
+      savedSize = received;
+      savedHash = actualHash;
       await _requestJson(
         'POST',
         '/api/files/requests/$requestId/complete',
@@ -443,31 +449,42 @@ class FileTransferService {
       completed = true;
       onStatus?.call('Complete');
       return location;
-    } on FileTransferException {
-      if (!completed) await _cancelQuietly(requestId);
-      rethrow;
-    } on SocketException {
-      if (!completed) await _cancelQuietly(requestId);
-      rethrow;
-    } on HandshakeException {
-      if (!completed) await _cancelQuietly(requestId);
-      throw const FileTransferException(
-        'The PC certificate changed. Pair again.',
-      );
-    } on PlatformException catch (error) {
-      if (!completed) await _cancelQuietly(requestId);
-      throw FileTransferException(
-        error.message ??
-            'Android could not save the file to the selected folder.',
-      );
-    } on TimeoutException {
-      if (!completed) await _cancelQuietly(requestId);
-      throw const FileTransferException('The download timed out.');
-    } on HttpException {
-      if (!completed) await _cancelQuietly(requestId);
-      throw const FileTransferException('The download was interrupted.');
     } catch (error) {
+      if (!completed &&
+          savedLocation != null &&
+          savedSize != null &&
+          savedHash != null) {
+        final serverConfirmed = await _recoverCompletedDownload(
+          requestId,
+          expectedSize: savedSize,
+          expectedHash: savedHash,
+        );
+        if (serverConfirmed) {
+          completed = true;
+          onStatus?.call('Complete');
+          return savedLocation;
+        }
+      }
       if (!completed) await _cancelQuietly(requestId);
+      if (error is FileTransferException) rethrow;
+      if (error is HandshakeException) {
+        throw const FileTransferException(
+          'The PC certificate changed. Pair again.',
+        );
+      }
+      if (error is SocketException) rethrow;
+      if (error is TimeoutException) {
+        throw const FileTransferException('The download timed out.');
+      }
+      if (error is PlatformException) {
+        throw FileTransferException(
+          error.message ??
+              'Android could not save the file to the selected folder.',
+        );
+      }
+      if (error is HttpException) {
+        throw const FileTransferException('The download was interrupted.');
+      }
       throw FileTransferException(
         'The incoming file could not be saved: $error',
       );
@@ -482,6 +499,21 @@ class FileTransferService {
         _activeTransferClient = null;
       }
       if (_activeRequestId == requestId) _activeRequestId = null;
+    }
+  }
+
+  Future<bool> _recoverCompletedDownload(
+    String requestId, {
+    required int expectedSize,
+    required String expectedHash,
+  }) async {
+    try {
+      final current = await getRequest(requestId);
+      return current['status'] == 'complete' &&
+          current['size'] == expectedSize &&
+          current['sha256'] == expectedHash;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -500,11 +532,16 @@ class FileTransferService {
 
   Future<String> _saveToDeviceDownloads(String sourcePath, String name) async {
     try {
-      return await _nativeFiles.invokeMethod<String>('saveIncomingFile', {
-            'sourcePath': sourcePath,
-            'name': name,
-          }) ??
-          '';
+      final location = await _nativeFiles.invokeMethod<String>(
+        'saveIncomingFile',
+        {'sourcePath': sourcePath, 'name': name},
+      );
+      if (location == null || location.isEmpty) {
+        throw const FileTransferException(
+          'Android did not return a valid saved-file location.',
+        );
+      }
+      return location;
     } on MissingPluginException {
       throw const FileTransferException(
         'Saving to Downloads is available only on the Android companion.',

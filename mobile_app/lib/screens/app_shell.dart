@@ -439,8 +439,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await _fileChannel.invokeMethod<void>('setTransferHistory', {
         'history': jsonEncode([entry, ...history].take(100).toList()),
       });
-    } on PlatformException {
-      // The received file remains saved if the history store is unavailable.
+    } catch (_) {
+      // The received file is already committed; local history is best-effort.
     }
   }
 
