@@ -415,7 +415,7 @@ class TransferFileManagerDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Delete item",
-            f"Move this item out of the selected folder?\n\n{path.name}",
+            f"Permanently delete this item?\n\n{path.name}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

@@ -375,7 +375,8 @@ class FileTransferService {
       final actualHash = (await sha256.bind(temporary.openRead()).first).toString();
       final expectedHash = offer['sha256']?.toString();
       if (expectedHash == null ||
-          !RegExp(r'^[a-f0-9]{64}
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedHash.toLowerCase()) ||
+          actualHash != expectedHash.toLowerCase()) {
         throw const FileTransferException(
           'The received file failed SHA-256 integrity verification.',
         );

@@ -1378,7 +1378,10 @@ class WebRemoteServer:
                 **self._transfer_request_payload(transfer),
             })
         if self.transfer_request_received is not None:
-            self.transfer_request_received(self._transfer_request_payload(transfer))
+            try:
+                self.transfer_request_received(self._transfer_request_payload(transfer))
+            except Exception:
+                self.app.logger.exception("Could not publish a new file transfer request")
         return request_id
 
     def _append_transfer_history(self, item: dict[str, Any], location: str) -> None:

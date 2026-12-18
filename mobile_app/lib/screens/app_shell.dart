@@ -309,10 +309,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: busy && !receiving
-                  ? null
-                  : () async {
+            if (!settled)
+              TextButton(
+                onPressed: busy && !receiving
+                    ? null
+                    : () async {
                       if (receiving) {
                         try {
                           await transfer.cancelActiveTransfer(id);
@@ -351,8 +352,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         });
                       }
                     },
-              child: Text(receiving ? 'Cancel transfer' : 'Decline'),
-            ),
+                child: Text(receiving ? 'Cancel transfer' : 'Decline'),
+              ),
             FilledButton(
               onPressed: settled
                   ? () => Navigator.of(dialogContext).pop()
@@ -405,7 +406,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             busy = false;
                             receiving = false;
                             settled = true;
-                            status = error.toString();
+                            status = cancelled
+                                ? 'The other device cancelled this transfer.'
+                                : error.toString();
                           });
                         }
                       }
