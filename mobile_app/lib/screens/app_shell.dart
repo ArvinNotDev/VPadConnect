@@ -527,6 +527,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _retryForegroundService() async {
+    if (!_input.connected.value || _disconnecting) return;
+    await _syncForegroundNotification();
+  }
+
   void _disconnectFromNotification() {
     if (mounted) unawaited(_disconnect());
   }
