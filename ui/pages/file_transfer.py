@@ -57,6 +57,44 @@ class _FileHashTask(QRunnable):
             self.signals.finished.emit("", str(error))
 
 
+class _FolderScanSignals(QObject):
+    finished = Signal(int, object, str)
+
+
+class _FolderScanTask(QRunnable):
+    def __init__(self, generation: int, directory: Path):
+        super().__init__()
+        self.generation = generation
+        self.directory = directory
+        self.signals = _FolderScanSignals()
+
+    def run(self) -> None:
+        try:
+            entries = []
+            for path in self.directory.iterdir():
+                if path.is_symlink() or path.name.startswith("."):
+                    continue
+                try:
+                    stat = path.stat()
+                    is_directory = path.is_dir()
+                    size = 0 if is_directory else stat.st_size
+                except OSError:
+                    is_directory = False
+                    size = -1
+                entries.append({
+                    "path": str(path),
+                    "name": path.name,
+                    "is_directory": is_directory,
+                    "size": size,
+                })
+            entries.sort(
+                key=lambda item: (not item["is_directory"], item["name"].casefold())
+            )
+            self.signals.finished.emit(self.generation, entries, "")
+        except OSError as error:
+            self.signals.finished.emit(self.generation, [], str(error))
+
+
 class TransferFileManagerDialog(QDialog):
     """Explorer-style local file browser used to inspect and choose a destination."""
 
@@ -297,11 +335,8 @@ class TransferFileManagerDialog(QDialog):
         self._refresh_item_count()
 
     def _refresh_item_count(self) -> None:
-        try:
-            count = sum(1 for _ in self._current_path.iterdir())
-            self.location_label.setText(f"{self._current_path}   ·   {count} items")
-        except OSError:
-            self.location_label.setText(f"{self._current_path}   ·   Folder unavailable")
+        # QFileSystemModel enumerates the folder asynchronously.
+        self.location_label.setText(str(self._current_path))
 
     def _go_back(self) -> None:
         if self._history_index <= 0:
@@ -453,6 +488,10 @@ class FileTransferPage(QWidget):
         super().__init__(parent)
         self.remote = web_remote_page
         self._requests: dict[str, dict] = {}
+        self._folder_scan_generation = 0
+        self._folder_scan_active = False
+        self._pending_folder_scan: tuple[int, Path] | None = None
+        self._folder_scan_task: _FolderScanTask | None = None
         self._send_in_progress = False
         self._pending_send_path: Path | None = None
         self._pending_session_id: str | None = None
@@ -549,6 +588,15 @@ class FileTransferPage(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(2000)
         self._timer.timeout.connect(self.refresh)
+        self._timer.start()
+        self.refresh()
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
         self._timer.start()
         self.refresh()
 
@@ -694,22 +742,7 @@ class FileTransferPage(QWidget):
             row.setData(Qt.ItemDataRole.UserRole + 1, bool(item.get("available")))
             self.history.addItem(row)
 
-        self.folder_files.clear()
-        try:
-            entries = sorted(destination.iterdir(), key=lambda value: value.name.casefold())
-            for path in entries:
-                if path.is_symlink() or path.name.startswith("."):
-                    continue
-                try:
-                    stat = path.stat()
-                    label = "Folder" if path.is_dir() else self._size(stat.st_size)
-                except OSError:
-                    label = "Unavailable"
-                row = QListWidgetItem(f"{'▸' if path.is_dir() else '•'}  {path.name}\n{label}")
-                row.setData(Qt.ItemDataRole.UserRole, str(path))
-                self.folder_files.addItem(row)
-        except OSError:
-            self.folder_files.addItem("Receive folder is unavailable. Choose another folder.")
+        self._refresh_folder_contents(destination)
 
         if destination.is_dir():
             self.destination_note.setText(f"Receiving to: {destination}")
@@ -720,6 +753,56 @@ class FileTransferPage(QWidget):
         self.note.setText(
             f"{len(requests)} requests/transfers  ·  {len(history)} history records"
         )
+
+    def _refresh_folder_contents(self, directory: Path) -> None:
+        self._folder_scan_generation += 1
+        generation = self._folder_scan_generation
+        if self._folder_scan_active:
+            self._pending_folder_scan = (generation, directory)
+            return
+        self._start_folder_scan(generation, directory)
+
+    def _start_folder_scan(self, generation: int, directory: Path) -> None:
+        self._folder_scan_active = True
+        task = _FolderScanTask(generation, directory)
+        task.signals.finished.connect(self._on_folder_scan_finished)
+        self._folder_scan_task = task
+        self._thread_pool.start(task)
+
+    def _on_folder_scan_finished(
+        self, generation: int, entries: list[dict], error: str
+    ) -> None:
+        self._folder_scan_active = False
+        self._folder_scan_task = None
+        if generation == self._folder_scan_generation:
+            self.folder_files.clear()
+            if error:
+                self.folder_files.addItem(
+                    f"Receive folder could not be read: {error}"
+                )
+            elif not entries:
+                self.folder_files.addItem("No files in the receive folder yet.")
+            else:
+                for entry in entries:
+                    size = entry["size"]
+                    label = (
+                        "Folder"
+                        if entry["is_directory"]
+                        else "Unavailable"
+                        if size < 0
+                        else self._size(size)
+                    )
+                    symbol = "▸" if entry["is_directory"] else "•"
+                    row = QListWidgetItem(
+                        f"{symbol}  {entry['name']}\n{label}"
+                    )
+                    row.setData(Qt.ItemDataRole.UserRole, entry["path"])
+                    self.folder_files.addItem(row)
+
+        pending = self._pending_folder_scan
+        self._pending_folder_scan = None
+        if pending is not None:
+            self._start_folder_scan(*pending)
 
     @staticmethod
     def _size(value) -> str:
