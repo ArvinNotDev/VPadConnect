@@ -261,16 +261,53 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             }
                         }
                     }
-                    "listTransferFiles" -> result.success(listTransferFiles())
+                    "listTransferFiles" -> transferIo.execute {
+                        try {
+                            val files = listTransferFiles()
+                            runOnUiThread { result.success(files) }
+                        } catch (error: SecurityException) {
+                            runOnUiThread {
+                                result.error(
+                                    "TRANSFER_DESTINATION_ACCESS_LOST",
+                                    "Android no longer grants access to the selected folder. Choose it again.",
+                                    null,
+                                )
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                result.error(
+                                    "TRANSFER_LIST_FAILED",
+                                    error.message ?: "Android could not read the destination folder.",
+                                    null,
+                                )
+                            }
+                        }
+                    }
                     "openTransferLocation" -> {
                         val uriText = call.argument<String>("uri")
-                        if (uriText == null || !openTransferLocation(uriText)) {
+                        if (uriText == null) {
                             result.error("FILE_UNAVAILABLE", "This file is no longer available.", null)
-                        } else result.success(null)
+                        } else {
+                            transferIo.execute {
+                                val available = isTransferLocationAvailable(uriText)
+                                runOnUiThread {
+                                    if (!available || !openTransferLocation(uriText)) {
+                                        result.error(
+                                            "FILE_UNAVAILABLE",
+                                            "This file is no longer available or no app can open it.",
+                                            null,
+                                        )
+                                    } else result.success(null)
+                                }
+                            }
+                        }
                     }
                     "isTransferLocationAvailable" -> {
                         val uriText = call.argument<String>("uri") ?: ""
-                        result.success(isTransferLocationAvailable(uriText))
+                        transferIo.execute {
+                            val available = isTransferLocationAvailable(uriText)
+                            runOnUiThread { result.success(available) }
+                        }
                     }
                     "getTransferHistory" -> result.success(
                         connectionPreferences.getString("transfer_history", "[]") ?: "[]",
@@ -446,7 +483,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             val target = DocumentsContract.createDocument(
                 contentResolver,
                 parent,
-                "application/octet-stream",
+                mimeTypeForName(name),
                 temporaryName,
             ) ?: throw IOException("Android could not create the destination file.")
             try {
@@ -593,7 +630,6 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     private fun openTransferLocation(uriText: String): Boolean {
         val uri = Uri.parse(uriText)
-        if (!isTransferLocationAvailable(uriText)) return false
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, contentResolver.getType(uri) ?: "*/*")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -602,6 +638,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             startActivity(Intent.createChooser(intent, "Open file"))
             true
         } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
             false
         }
     }

@@ -236,9 +236,9 @@ class RemoteInputService {
     if (packet['type'] == 'clipboard_update' && packet['text'] is String) {
       final text = packet['text'] as String;
       if (text.length <= 4096) {
-        _lastPhoneClipboard = text;
         clipboardUpdates.value = text;
-        Clipboard.setData(ClipboardData(text: text));
+        _lastPhoneClipboard = text;
+        unawaited(_applyIncomingClipboard(text));
       }
       return;
     }
@@ -398,6 +398,18 @@ class RemoteInputService {
       // Android may restrict clipboard reads while the app is not foregrounded.
     } on MissingPluginException {
       // Clipboard access is unavailable in non-Android tests.
+    }
+  }
+
+  Future<void> _applyIncomingClipboard(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException {
+      // Android can reject clipboard operations while the Activity is backgrounded.
+    } on MissingPluginException {
+      // Clipboard access may be unavailable in non-Android tests.
+    } catch (_) {
+      // Platform clipboard failures must not terminate the WebSocket listener.
     }
   }
 

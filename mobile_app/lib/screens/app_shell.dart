@@ -45,6 +45,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _notificationMirroringEnabled = false;
   bool _phoneBatterySharingEnabled = false;
   final Set<String> _promptedTransferRequests = {};
+  final List<Map<String, dynamic>> _transferPromptQueue = [];
+  bool _transferPromptActive = false;
+  static const int _fileTransferTabIndex = 4;
   static const _fileChannel = MethodChannel(
     'com.arvinnotdev.vpadconnect/files',
   );
@@ -190,26 +193,75 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           !_promptedTransferRequests.add(id)) {
         continue;
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_promptForTransfer(request));
-      });
-      break;
+      _transferPromptQueue.add(Map<String, dynamic>.from(request));
     }
+    _showNextTransferPrompt();
+  }
+
+  void _showNextTransferPrompt() {
+    if (!mounted || _transferPromptActive || _transferPromptQueue.isEmpty) {
+      return;
+    }
+    _transferPromptActive = true;
+    final request = _transferPromptQueue.removeAt(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _transferPromptActive = false;
+        return;
+      }
+      unawaited(
+        _promptForTransfer(request).whenComplete(() {
+          _transferPromptActive = false;
+          _showNextTransferPrompt();
+        }),
+      );
+    });
   }
 
   Future<void> _promptForTransfer(Map<String, dynamic> request) async {
     final id = request['request_id']?.toString() ?? '';
     if (id.isEmpty || !mounted) return;
+    final current = _input.transferRequests.value.where(
+      (item) => item['request_id'] == id,
+    );
+    if (current.isEmpty || current.first['status'] != 'waiting') return;
     final transfer = FileTransferService(widget.session);
+    final createdAtSeconds =
+        num.tryParse(request['created_at']?.toString() ?? '')?.toInt();
+    final createdAt = DateTime.fromMillisecondsSinceEpoch(
+      (createdAtSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000) * 1000,
+    );
+    final expiryRemaining = createdAt
+        .add(const Duration(minutes: 5))
+        .difference(DateTime.now());
+    Timer? expiryTimer;
+    var expiryTimerStarted = false;
     var busy = false;
     var receiving = false;
     var settled = false;
     var status = 'Accept to receive this file into your selected folder.';
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, updateDialog) => AlertDialog(
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, updateDialog) {
+            if (!expiryTimerStarted && !receiving && !settled) {
+              expiryTimerStarted = true;
+              expiryTimer = Timer(
+                expiryRemaining.isNegative ? Duration.zero : expiryRemaining,
+                () {
+                  if (!context.mounted) return;
+                  updateDialog(() {
+                    busy = false;
+                    settled = true;
+                    status = 'This request expired. Ask the PC to send it again.';
+                  });
+                  Navigator.of(context).pop();
+                },
+              );
+            }
+            return AlertDialog(
           title: const Text('Incoming file'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -237,7 +289,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : () async {
                       if (receiving) {
                         try {
-                          await transfer.cancelRequest(id);
+                          await transfer.cancelActiveTransfer(id);
                           _input.updateTransferRequest(id, 'cancelled');
                           updateDialog(() {
                             busy = false;
@@ -255,6 +307,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         }
                         return;
                       }
+                      expiryTimer?.cancel();
                       updateDialog(() {
                         busy = true;
                         status = 'Declining request…';
@@ -280,15 +333,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : busy
                   ? null
                   : () async {
+                      expiryTimer?.cancel();
                       updateDialog(() {
                         busy = true;
                         receiving = true;
                         status = 'Waiting for the file…';
                       });
-                      _selectTab(5);
                       try {
                         final location = await transfer.acceptAndDownload(
                           request,
+                          onAccepted: () {
+                            if (mounted) _selectTab(_fileTransferTabIndex);
+                          },
                           onProgress: (received, total) {
                             if (dialogContext.mounted) {
                               updateDialog(() {
@@ -332,8 +388,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
           ],
         ),
-      ),
-    );
+      );
+    } finally {
+      expiryTimer?.cancel();
+    }
   }
 
   Future<void> _saveMobileTransferHistory(Map<String, dynamic> entry) async {

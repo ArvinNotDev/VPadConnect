@@ -144,7 +144,11 @@ class _FileTransferViewState extends State<FileTransferView> {
               .toList(),
         );
       }
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) {
+        setState(() => _status = 'Could not load transfer history: $error');
+      }
+    }
   }
 
   Future<void> _recordHistory(
@@ -208,64 +212,11 @@ class _FileTransferViewState extends State<FileTransferView> {
     }
   }
 
-  Future<void> _handleIncoming(
-    Map<String, dynamic> request,
-    bool accept,
-  ) async {
-    if (_busy) return;
-    final id = request['request_id']?.toString();
-    if (id == null) return;
-    setState(() => _busy = true);
-    try {
-      if (!accept) {
-        await _service.decideRequest(id, accepted: false);
-        widget.input.updateTransferRequest(id, 'declined');
-        if (mounted) setState(() => _status = 'Request declined.');
-      } else {
-        setState(() => _activeRequestId = id);
-        final location = await _service.acceptAndDownload(
-          request,
-          onProgress: (sent, total) {
-            if (mounted) {
-              setState(() {
-                _progress = total == 0 ? 1 : sent / total;
-                _status = 'Receiving ${request['name']}…';
-              });
-            }
-          },
-        );
-        widget.input.updateTransferRequest(id, 'complete');
-        if (mounted) {
-          setState(() {
-            _status = 'Received ${request['name']} successfully.';
-            _progress = null;
-          });
-        }
-        await _recordHistory(
-          'Received',
-          (request['name'] ?? 'File').toString(),
-          request['size'] is int ? request['size'] as int : 0,
-          location,
-        );
-        await _refreshFiles();
-      }
-    } catch (error) {
-      if (mounted) setState(() => _status = error.toString());
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _activeRequestId = null;
-        });
-      }
-    }
-  }
-
   Future<void> _cancelTransfer() async {
     final id = _activeRequestId;
     if (id == null) return;
     try {
-      await _service.cancelRequest(id);
+      await _service.cancelActiveTransfer(id);
       if (mounted) {
         setState(() {
           _status = 'Transfer cancelled.';
@@ -312,22 +263,12 @@ class _FileTransferViewState extends State<FileTransferView> {
                 style: const TextStyle(color: AppTheme.muted, fontSize: 12),
               ),
               if (status == 'waiting')
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _handleIncoming(request, false),
-                      child: const Text('Decline'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _handleIncoming(request, true),
-                      child: const Text('Accept'),
-                    ),
-                  ],
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Review the incoming-file dialog to accept or decline this request.',
+                    style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                  ),
                 ),
             ],
           ),

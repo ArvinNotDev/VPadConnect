@@ -999,7 +999,14 @@ class MainWindow(QMainWindow):
         request_id = parts[1]
         if len(parts) == 3 and parts[2] in {"accept", "decline"}:
             accepted = parts[2] == "accept"
-            self.web_remote_page.web_server.resolve_transfer_request(request_id, accepted)
+            resolved = self.web_remote_page.web_server.resolve_transfer_request(
+                request_id, accepted
+            )
+            if accepted and resolved:
+                self._focus_transfer_request(request_id)
+            elif hasattr(self, "file_transfer_page"):
+                self.file_transfer_page.refresh()
+            return
         self._focus_transfer_request(request_id)
 
     def _sync_caption_controls(self) -> None:
