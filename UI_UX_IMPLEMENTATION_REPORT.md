@@ -1,5 +1,7 @@
 # VPadConnect desktop UI/UX implementation report
 
+> **Historical report:** This document records the earlier desktop UI/UX redesign pass. Statements below that say mobile clients were unchanged or that no changes were committed apply only to that historical pass. The later `feature/remote-companion-background-sync` branch adds Android Companion functionality and a dedicated File Transfer workspace/File Manager. The Hotkey editor also now uses the semantic desktop palette on this branch.
+
 ## Design direction and theme system
 
 The redesign prioritizes the current profile, navigation, and controller status. It separates the full-width window chrome from the working surface, uses compact controls for frequent actions, and reserves stronger fills for primary actions, selection, and destructive feedback.

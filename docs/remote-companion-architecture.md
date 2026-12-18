@@ -26,10 +26,16 @@ The Android PC Remote client includes the version field only when the desktop ad
 
 `ConnectionForegroundService` is declared as `connectedDevice`. It displays the connected PC and connection state in an ongoing notification. Its Disconnect action opens the main activity with a dedicated action; `MainActivity` forwards the request through a method channel, and the Flutter `AppShell` performs the actual authenticated disconnect.
 
-The background timeout is a non-sensitive Android `SharedPreferences` value. Choices are 1, 5, 15, and 30 minutes; the default is 5 minutes. At timeout, Flutter releases controls, sends the existing disconnect request when reachable, and stops the foreground service.
+The app does not automatically disconnect an active session because the Activity has remained in the background. The foreground service remains active until the user disconnects, removes the app task, or Android/system/network conditions terminate the process or connection. The obsolete background-timeout preference bridge has been removed.
 
-The foreground service is in the same application process as Flutter. It improves background execution eligibility while the process is alive, but it is not a separate headless Flutter engine and cannot preserve the WebSocket after force-stop or process termination. Reopening the app allows the trusted resume flow to recover the session.
+The foreground service is in the same application process as Flutter. It improves background execution eligibility while the process is alive, but it is not a separate headless Flutter engine and cannot preserve the WebSocket after force-stop or process termination. Reopening the app allows the trusted resume flow to recover the session. The Android 13+ notification permission is checked before requesting it; the runtime prompt is shown at most once per paired session, and returning from app settings rechecks the actual grant state without repeatedly prompting.
+
+## File transfer and desktop File Manager
+
+Both transfer directions use the consent-based request lifecycle. The desktop issues a PC-to-phone request which must be accepted on the phone; a phone-to-PC request is shown to the Windows user and is accepted or declined there. Transfers are authenticated over HTTPS with the paired certificate pin, streamed in bounded chunks, and checked with SHA-256. Requests expire after five minutes without progress; cancellation is propagated to the other peer. Completion is idempotent so a lost HTTP response does not turn an already-saved file into a failed transfer.
+
+Android uploads use the file picker's byte stream instead of requiring a filesystem path, which supports Storage Access Framework providers that return only a `content://` URI. Downloads are first written to a temporary file, verified, then committed through the Android Downloads/SAF provider. The desktop File Transfer page includes an Explorer-style File Manager modal, background folder scans, request progress, history and cancellation controls.
 
 ## Validation boundaries
 
-The current automated additions cover pure protocol validation and action dispatch. Android service lifecycle, runtime notification permission, OS-specific foreground-service enforcement, network-change recovery, and physical input responsiveness require a Flutter/Android toolchain and physical-device verification. These have not been represented as passed in the implementation report.
+The feature branch now has dedicated GitHub Actions triggers for the Web Companion/Python regression suite and Flutter analyze/test/APK build. Those checks must pass on the current branch head before claiming automated validation. Android service lifecycle, runtime notification permission, OS-specific foreground-service enforcement, network-change recovery, and physical input responsiveness still require physical-device verification.
