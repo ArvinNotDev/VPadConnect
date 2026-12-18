@@ -1,7 +1,10 @@
 import subprocess
 from typing import Iterable, Dict, Optional, Tuple
 
-import keyboard
+try:
+    import keyboard
+except ImportError:
+    keyboard = None
 
 
 class HotkeyCommander:
@@ -66,6 +69,8 @@ class HotkeyCommander:
                 return False, f"Unknown media function '{function}'."
 
             key = self.media_functions[function]
+            if self.media_controls is None:
+                return False, "Media-key support is unavailable because the keyboard package is not installed."
             try:
                 self.media_controls.send(key)
                 return True, f"Media function executed: {function} (sent '{key}')."
