@@ -1151,11 +1151,11 @@ class InfoView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.bolt_rounded, color: AppTheme.primary),
-                      SizedBox(width: 9),
-                      Expanded(
+                      const Icon(Icons.bolt_rounded, color: AppTheme.primary),
+                      const SizedBox(width: 9),
+                      const Expanded(
                         child: Text(
                           'Background connection',
                           style: TextStyle(fontWeight: FontWeight.w800),

@@ -1,15 +1,30 @@
 import pytest
-from core.remote_actions import DEFAULT_REMOTE_PERMISSIONS, RemoteActionSession, remote_capabilities
+from core.remote_actions import (
+    DEFAULT_REMOTE_PERMISSIONS,
+    PERMISSION_SCHEMA_VERSION,
+    RemoteActionSession,
+    remote_capabilities,
+)
 
 
 def _request(action, payload=None, request_id="req_01"):
     return {"protocol_version": 1, "request_id": request_id, "action": action, "payload": payload or {}}
 
 
-def test_remote_permissions_are_enabled_by_default():
-    assert all(value is True for value in DEFAULT_REMOTE_PERMISSIONS.values())
-    assert all(value is True for name, value in remote_capabilities().items() if name != "pc_status")
-    assert remote_capabilities()["pc_status"] is True
+def test_remote_permissions_keep_sensitive_companion_features_opt_in():
+    legacy_permissions = {
+        "keyboard", "media", "clipboard", "app_launch", "presentation", "power"
+    }
+    companion_permissions = {
+        "clipboard_sync", "notifications", "phone_status", "file_transfer"
+    }
+    assert all(DEFAULT_REMOTE_PERMISSIONS[name] is True for name in legacy_permissions)
+    assert all(DEFAULT_REMOTE_PERMISSIONS[name] is False for name in companion_permissions)
+
+    capabilities = remote_capabilities()
+    assert capabilities["pc_status"] is True
+    assert all(capabilities[name] is True for name in legacy_permissions)
+    assert all(capabilities[name] is False for name in companion_permissions)
 
 
 def test_status_is_available_and_reports_real_machine_values():
@@ -51,21 +66,24 @@ def test_invalid_request_fails_before_adapter_runs():
         )
 
 
-def test_legacy_permission_file_migrates_to_enabled_defaults_once(tmp_path):
+def test_legacy_permission_file_migrates_to_current_defaults_once(tmp_path):
     import json
     from core.remote_actions import load_remote_permissions, save_remote_permissions
 
     path = tmp_path / "remote_permissions.json"
-    path.write_text(json.dumps({name: False for name in DEFAULT_REMOTE_PERMISSIONS}), encoding="utf-8")
+    path.write_text(
+        json.dumps({name: False for name in DEFAULT_REMOTE_PERMISSIONS}),
+        encoding="utf-8",
+    )
 
     migrated = load_remote_permissions(path)
-    assert all(value is True for value in migrated.values())
-    assert json.loads(path.read_text(encoding="utf-8"))["schema_version"] == 2
+    assert migrated == DEFAULT_REMOTE_PERMISSIONS
+    assert json.loads(path.read_text(encoding="utf-8"))["schema_version"] == PERMISSION_SCHEMA_VERSION
 
     save_remote_permissions({"keyboard": False}, path)
     restored = load_remote_permissions(path)
-    assert restored["keyboard"] is False
-    assert all(value is True for name, value in restored.items() if name != "keyboard")
+    expected = dict(DEFAULT_REMOTE_PERMISSIONS, keyboard=False)
+    assert restored == expected
 
 
 def test_permissions_persist_atomically_and_invalid_values_use_defaults(tmp_path):
@@ -176,5 +194,6 @@ def test_reset_remote_permissions_restores_defaults_and_removes_device_overrides
     reset_remote_permissions(global_path, device_path)
 
     stored = json.loads(global_path.read_text(encoding="utf-8"))
-    assert all(stored[name] is True for name in DEFAULT_REMOTE_PERMISSIONS)
+    assert stored["schema_version"] == PERMISSION_SCHEMA_VERSION
+    assert {name: stored[name] for name in DEFAULT_REMOTE_PERMISSIONS} == DEFAULT_REMOTE_PERMISSIONS
     assert not device_path.exists()
