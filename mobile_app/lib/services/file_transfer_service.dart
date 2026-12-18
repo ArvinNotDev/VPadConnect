@@ -76,7 +76,11 @@ class FileTransferService {
   Future<Map<String, dynamic>> _jsonResponse(
     HttpClientResponse response,
   ) async {
-    final text = await response.transform(utf8.decoder).join();
+    final text = await response
+        .timeout(const Duration(seconds: 30))
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 30));
     dynamic decoded;
     try {
       decoded = jsonDecode(text);
@@ -216,39 +220,44 @@ class FileTransferService {
     onRequestCreated?.call(requestId);
     onStatus?.call('Waiting for PC approval');
 
-    var status = 'waiting';
-    final requestDeadline = DateTime.now().add(const Duration(minutes: 5));
-    while (status == 'waiting' && DateTime.now().isBefore(requestDeadline)) {
-      await Future<void>.delayed(const Duration(seconds: 1));
-      final current = await getRequest(requestId);
-      status = (current['status'] ?? 'failed').toString();
-      if (status == 'waiting') onStatus?.call('Waiting for PC approval');
-      if (status == 'declined') {
+    try {
+      var status = 'waiting';
+      final requestDeadline = DateTime.now().add(const Duration(minutes: 5));
+      while (status == 'waiting' && DateTime.now().isBefore(requestDeadline)) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final current = await getRequest(requestId);
+        status = (current['status'] ?? 'failed').toString();
+        if (status == 'waiting') onStatus?.call('Waiting for PC approval');
+        if (status == 'declined') {
+          throw const FileTransferException(
+            'The PC declined this file transfer.',
+          );
+        }
+        if (status == 'cancelled') {
+          throw const FileTransferException('The transfer was cancelled.');
+        }
+        if (status == 'expired') {
+          throw const FileTransferException('The file transfer request expired.');
+        }
+        if (status == 'failed') {
+          throw FileTransferException(
+            (current['error'] ?? 'The PC could not accept the transfer.')
+                .toString(),
+          );
+        }
+      }
+      if (status == 'waiting') {
+        await _cancelQuietly(requestId);
+        throw const FileTransferException('The PC did not respond within five minutes.');
+      }
+      if (status != 'accepted') {
         throw const FileTransferException(
-          'The PC declined this file transfer.',
+          'The PC returned an unknown transfer state.',
         );
       }
-      if (status == 'cancelled') {
-        throw const FileTransferException('The transfer was cancelled.');
-      }
-      if (status == 'expired') {
-        throw const FileTransferException('The file transfer request expired.');
-      }
-      if (status == 'failed') {
-        throw FileTransferException(
-          (current['error'] ?? 'The PC could not accept the transfer.')
-              .toString(),
-        );
-      }
-    }
-    if (status == 'waiting') {
-      await _cancelQuietly(requestId);
-      throw const FileTransferException('The PC did not respond within five minutes.');
-    }
-    if (status != 'accepted') {
-      throw const FileTransferException(
-        'The PC returned an unknown transfer state.',
-      );
+    } catch (_) {
+      if (_activeRequestId == requestId) _activeRequestId = null;
+      rethrow;
     }
     onStatus?.call('Sending to PC');
 
@@ -263,7 +272,12 @@ class FileTransferService {
       request.contentLength = size;
       var transferred = 0;
       await request.addStream(
-        file.readAsByteStream().map((chunk) {
+        file.readAsByteStream().timeout(
+          const Duration(seconds: 45),
+          onTimeout: (sink) => sink.addError(
+            const TimeoutException('The selected file provider stopped reading.'),
+          ),
+        ).map((chunk) {
           transferred += chunk.length;
           onProgress?.call(transferred, size);
           return chunk;
@@ -274,7 +288,9 @@ class FileTransferService {
           'The selected file changed while it was sent.',
         );
       }
-      final result = await _jsonResponse(await request.close());
+      final result = await _jsonResponse(
+        await request.close().timeout(const Duration(seconds: 45)),
+      );
       if (result['size'] != size || result['sha256'] != expectedHash) {
         throw const FileTransferException(
           'The PC did not verify the complete file content.',
@@ -287,32 +303,62 @@ class FileTransferService {
         'size': result['size'],
         'direction': result['direction'],
       });
-    } on FileTransferException {
-      await _cancelQuietly(requestId);
-      rethrow;
-    } on TimeoutException {
-      await _cancelQuietly(requestId);
-      throw const FileTransferException('The upload timed out.');
-    } on SocketException {
-      await _cancelQuietly(requestId);
-      throw const FileTransferException(
-        'The upload was interrupted by a network error.',
-      );
-    } on HttpException {
-      await _cancelQuietly(requestId);
-      throw const FileTransferException('The upload was interrupted.');
-    } on HandshakeException {
-      await _cancelQuietly(requestId);
-      throw const FileTransferException(
-        'The PC certificate changed. Pair again.',
-      );
     } catch (error) {
+      final confirmed = await _recoverCompletedUpload(
+        requestId,
+        expectedSize: size,
+        expectedHash: expectedHash,
+      );
+      if (confirmed != null) {
+        onStatus?.call('Complete');
+        return confirmed;
+      }
       await _cancelQuietly(requestId);
+      if (error is FileTransferException) rethrow;
+      if (error is TimeoutException) {
+        throw const FileTransferException('The upload timed out.');
+      }
+      if (error is HandshakeException) {
+        throw const FileTransferException(
+          'The PC certificate changed. Pair again.',
+        );
+      }
+      if (error is SocketException) {
+        throw const FileTransferException(
+          'The upload was interrupted by a network error.',
+        );
+      }
+      if (error is HttpException) {
+        throw const FileTransferException('The upload was interrupted.');
+      }
       throw FileTransferException('The upload failed: $error');
     } finally {
       client.close(force: true);
       if (_activeTransferClient == client) _activeTransferClient = null;
       if (_activeRequestId == requestId) _activeRequestId = null;
+    }
+  }
+
+  Future<RemoteFile?> _recoverCompletedUpload(
+    String requestId, {
+    required int expectedSize,
+    required String expectedHash,
+  }) async {
+    try {
+      final current = await getRequest(requestId);
+      if (current['status'] != 'complete' ||
+          current['size'] != expectedSize ||
+          current['sha256'] != expectedHash) {
+        return null;
+      }
+      return RemoteFile(
+        id: 'mobile_$requestId',
+        name: (current['name'] ?? 'File').toString(),
+        size: expectedSize,
+        direction: 'phone_to_pc',
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -329,20 +375,24 @@ class FileTransferService {
       throw const FileTransferException('Invalid incoming file request.');
     }
 
-    await decideRequest(requestId, accepted: true);
     _activeRequestId = requestId;
-    onAccepted?.call();
-    onStatus?.call('Receiving from PC');
-    final client = _newClient();
-    _activeTransferClient = client;
     File? temporary;
+    HttpClient? client;
     var completed = false;
     try {
-      final request = await client
+      await decideRequest(requestId, accepted: true);
+      onAccepted?.call();
+      onStatus?.call('Receiving from PC');
+      final activeClient = _newClient();
+      client = activeClient;
+      _activeTransferClient = activeClient;
+      final request = await activeClient
           .getUrl(_endpoint('/api/files/requests/$requestId/content'))
           .timeout(const Duration(seconds: 20));
       _authorize(request);
-      final response = await request.close();
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final decoded = await _jsonResponse(response);
         throw FileTransferException(
@@ -542,8 +592,10 @@ class FileTransferService {
           if (await temporary.exists()) await temporary.delete();
         } catch (_) {}
       }
-      client.close(force: true);
-      if (_activeTransferClient == client) _activeTransferClient = null;
+      client?.close(force: true);
+      if (identical(_activeTransferClient, client)) {
+        _activeTransferClient = null;
+      }
       if (_activeRequestId == requestId) _activeRequestId = null;
     }
   }

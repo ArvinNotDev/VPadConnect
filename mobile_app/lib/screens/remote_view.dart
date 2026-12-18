@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -90,15 +88,10 @@ class _RemoteViewState extends State<RemoteView> {
     if (!_allowed('file_transfer') || _transferringFile) return;
     final selection = await FilePicker.pickFile();
     if (selection == null) return;
-    final path = selection.path;
-    if (path == null) {
-      _showTransferMessage('This file provider did not expose a readable file path.');
-      return;
-    }
     setState(() => _transferringFile = true);
     try {
       final result = await _fileTransfers.upload(
-        File(path),
+        selection,
         fileName: selection.name,
       );
       _showTransferMessage('Uploaded ${result.name} to this PC.');

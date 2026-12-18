@@ -392,6 +392,21 @@ class RemoteInputService {
     try {
       final pending = _pendingIncomingClipboard;
       if (pending != null) {
+        final current = await Clipboard.getData('text/plain');
+        final currentText = current?.text;
+        if (currentText != null &&
+            currentText.length <= 4096 &&
+            currentText != _lastPhoneClipboard &&
+            currentText != pending) {
+          // A new local copy made while Android blocked background writes wins.
+          _pendingIncomingClipboard = null;
+          _lastPhoneClipboard = currentText;
+          sendProtocolMessage({
+            'type': 'clipboard_update',
+            'text': currentText,
+          });
+          return;
+        }
         await _applyIncomingClipboard(pending);
         if (_pendingIncomingClipboard != null) return;
       }

@@ -56,7 +56,7 @@ class ConnectionForegroundService {
     }
   }
 
-  Future<void> start({
+  Future<bool> start({
     required String pcName,
     required String status,
     required String pcHost,
@@ -65,7 +65,7 @@ class ConnectionForegroundService {
     required String fingerprint,
   }) => _sendStatus('start', pcName, status, pcHost, pcPort, token, fingerprint);
 
-  Future<void> update({
+  Future<bool> update({
     required String pcName,
     required String status,
     required String pcHost,
@@ -74,7 +74,7 @@ class ConnectionForegroundService {
     required String fingerprint,
   }) => _sendStatus('update', pcName, status, pcHost, pcPort, token, fingerprint);
 
-  Future<void> _sendStatus(
+  Future<bool> _sendStatus(
     String method,
     String pcName,
     String status,
@@ -92,11 +92,14 @@ class ConnectionForegroundService {
         'token': token,
         'fingerprint': fingerprint,
       });
+      return true;
     } on PlatformException {
       // Connection itself remains managed by the Dart WebSocket service.
       // Failure to show a notification must not interrupt input transport.
+      return false;
     } on MissingPluginException {
       // Allows the app's non-Android widget tests to run without the bridge.
+      return false;
     }
   }
 

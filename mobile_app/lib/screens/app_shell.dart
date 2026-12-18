@@ -478,8 +478,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             _input.status.value == 'Disconnected') {
           return;
         }
-        _foregroundServiceStarted = true;
-        await _nativeConnectionService.start(
+        final started = await _nativeConnectionService.start(
           pcName: pcName,
           status: status,
           pcHost: widget.session.baseUri.host,
@@ -487,11 +486,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           token: widget.session.token,
           fingerprint: widget.session.fingerprint,
         );
+        _foregroundServiceStarted = started;
+        if (!mounted && started) {
+          await _nativeConnectionService.stop();
+          _foregroundServiceStarted = false;
+        }
       } finally {
         _foregroundServiceStarting = false;
       }
     } else {
-      await _nativeConnectionService.update(
+      final updated = await _nativeConnectionService.update(
         pcName: pcName,
         status: status,
         pcHost: widget.session.baseUri.host,
@@ -499,6 +503,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         token: widget.session.token,
         fingerprint: widget.session.fingerprint,
       );
+      if (!updated) _foregroundServiceStarted = false;
     }
   }
 
