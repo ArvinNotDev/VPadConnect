@@ -1082,6 +1082,7 @@ def _feature_test_server(monkeypatch, tmp_path):
         "data_path",
         lambda *parts: tmp_path.joinpath(*parts),
     )
+    server._sessions["feature-test-token"] = session
     return server, session
 
 
@@ -1156,7 +1157,7 @@ def test_phone_status_and_notification_endpoints_enforce_permissions(monkeypatch
     assert mirrored == [("Message", "Hello")]
 
 
-def test_two_way_file_transfer_upload_listing_and_download(monkeypatch, tmp_path):
+def test_two_way_file_transfer_uses_consent_requests_and_verifies_content(monkeypatch, tmp_path):
     import hashlib
 
     server, session = _feature_test_server(monkeypatch, tmp_path)
@@ -1167,7 +1168,8 @@ def test_two_way_file_transfer_upload_listing_and_download(monkeypatch, tmp_path
     shared = tmp_path / "remote_transfers" / "shared"
     shared.mkdir(parents=True)
     pc_file = shared / "from-pc.txt"
-    pc_file.write_bytes(b"desktop to phone")
+    pc_payload = b"desktop to phone"
+    pc_file.write_bytes(pc_payload)
 
     listing = client.get("/api/files", headers=headers)
     assert listing.status_code == 200
@@ -1175,20 +1177,78 @@ def test_two_way_file_transfer_upload_listing_and_download(monkeypatch, tmp_path
     pc_id = "pc_" + hashlib.sha256(pc_file.name.encode("utf-8")).hexdigest()[:32]
     assert any(item["id"] == pc_id and item["direction"] == "pc_to_phone" for item in files)
 
-    pc_download = client.get(f"/api/files/{pc_id}", headers=headers)
+    # PC-to-phone transfers must be explicitly requested and accepted by the phone.
+    pc_request_response = client.post(
+        "/api/files/requests",
+        headers=headers,
+        json={"direction": "pc_to_mobile", "file_id": pc_id},
+    )
+    assert pc_request_response.status_code == 200
+    pc_request = pc_request_response.get_json()["request"]
+    request_id = pc_request["request_id"]
+    assert pc_request["status"] == "waiting"
+    assert pc_request["sha256"] == hashlib.sha256(pc_payload).hexdigest()
+
+    decision = client.post(
+        f"/api/files/requests/{request_id}/decision",
+        headers=headers,
+        json={"accepted": True},
+    )
+    assert decision.status_code == 200
+    assert decision.get_json()["request"]["status"] == "accepted"
+
+    pc_download = client.get(
+        f"/api/files/requests/{request_id}/content",
+        headers=headers,
+    )
     assert pc_download.status_code == 200
-    assert pc_download.data == b"desktop to phone"
+    assert pc_download.data == pc_payload
+
+    completion_payload = {
+        "size": len(pc_payload),
+        "sha256": hashlib.sha256(pc_payload).hexdigest(),
+    }
+    complete = client.post(
+        f"/api/files/requests/{request_id}/complete",
+        headers=headers,
+        json=completion_payload,
+    )
+    assert complete.status_code == 200
+    assert complete.get_json()["request"]["status"] == "complete"
+
+    # A retry after a lost response must not turn a successfully saved file into an error.
+    duplicate_complete = client.post(
+        f"/api/files/requests/{request_id}/complete",
+        headers=headers,
+        json=completion_payload,
+    )
+    assert duplicate_complete.status_code == 200
+    assert duplicate_complete.get_json()["already_complete"] is True
+
+    # Phone-to-PC uploads use the same request/consent lifecycle.
+    phone_payload = b"phone to desktop"
+    phone_hash = hashlib.sha256(phone_payload).hexdigest()
+    phone_request_response = client.post(
+        "/api/files/requests",
+        headers=headers,
+        json={"name": "from-phone.txt", "size": len(phone_payload), "sha256": phone_hash},
+    )
+    assert phone_request_response.status_code == 200
+    phone_request = phone_request_response.get_json()["request"]
+    phone_request_id = phone_request["request_id"]
+    assert server.resolve_transfer_request(phone_request_id, True) is True
 
     upload = client.put(
-        "/api/files/upload?name=from-phone.txt",
+        f"/api/files/requests/{phone_request_id}/content",
         headers=headers,
-        data=b"phone to desktop",
+        data=phone_payload,
         content_type="application/octet-stream",
     )
     assert upload.status_code == 200
     uploaded = upload.get_json()
     assert uploaded["direction"] == "phone_to_pc"
     assert uploaded["name"] == "from-phone.txt"
+    assert uploaded["sha256"] == phone_hash
 
     refreshed = client.get("/api/files", headers=headers)
     assert refreshed.status_code == 200
@@ -1196,7 +1256,7 @@ def test_two_way_file_transfer_upload_listing_and_download(monkeypatch, tmp_path
 
     phone_download = client.get(f"/api/files/{uploaded['id']}", headers=headers)
     assert phone_download.status_code == 200
-    assert phone_download.data == b"phone to desktop"
+    assert phone_download.data == phone_payload
 
     deleted = client.delete(f"/api/files/{uploaded['id']}", headers=headers)
     assert deleted.status_code == 200
@@ -1289,3 +1349,36 @@ def test_phone_battery_status_expires_when_no_recent_update():
     fresh = WebRemoteServer._session_event_payload(session)
     assert fresh["phone_battery_percent"] == 42
     assert fresh["phone_charging"] is False
+
+
+
+def test_failed_host_clipboard_write_does_not_consume_the_mobile_digest(monkeypatch):
+    import logging
+    import threading
+    from types import SimpleNamespace
+
+    import core.remote_actions as remote_actions
+    from core.web_remote import WebRemoteServer
+
+    server = WebRemoteServer.__new__(WebRemoteServer)
+    server._lock = threading.RLock()
+    server._clipboard_apply_lock = threading.Lock()
+    server._clipboard_digest = None
+    server.app = SimpleNamespace(logger=logging.getLogger("test.clipboard"))
+    primary = {
+        "clipboard_sync_active": True,
+        "permissions": {"clipboard_sync": True},
+        "closed": False,
+    }
+    server._sessions = {"primary-token": primary}
+    attempts = []
+
+    def reject_write(value):
+        attempts.append(value)
+        raise OSError("clipboard is temporarily unavailable")
+
+    monkeypatch.setattr(remote_actions, "_clipboard_copy", reject_write)
+
+    assert server._receive_mobile_clipboard("primary-token", primary, "retry me") is False
+    assert server._clipboard_digest is None
+    assert attempts == ["retry me"]

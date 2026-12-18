@@ -258,6 +258,7 @@ class WebRemoteServer:
         self._clipboard_consumers: set[str] = set()
         self._clipboard_thread: threading.Thread | None = None
         self._clipboard_digest: str | None = None
+        self._clipboard_apply_lock = threading.Lock()
         self._transfer_requests: dict[str, dict[str, Any]] = {}
         self._transfer_history_path = data_path("remote_transfers", "history.json")
         self._mobile_notification_service = None
@@ -1126,22 +1127,30 @@ class WebRemoteServer:
         ):
             return False
         digest = self._clipboard_text_digest(value)
-        with self._lock:
-            if self._clipboard_digest == digest:
-                return True
-            self._clipboard_digest = digest
-            others = [
-                other for other_token, other in self._sessions.items()
-                if other_token != token
-                and other.get("clipboard_sync_active", False)
-                and not other.get("closed", False)
-            ]
-        try:
-            from core.remote_actions import _clipboard_copy
-            _clipboard_copy(value)
-        except Exception:
-            self.app.logger.debug("Could not apply a synchronized mobile clipboard update", exc_info=True)
-            return False
+        # Serialize writes so simultaneous devices cannot race the host clipboard.
+        with self._clipboard_apply_lock:
+            with self._lock:
+                if self._clipboard_digest == digest:
+                    return True
+                others = [
+                    other for other_token, other in self._sessions.items()
+                    if other_token != token
+                    and other.get("clipboard_sync_active", False)
+                    and not other.get("closed", False)
+                ]
+            try:
+                from core.remote_actions import _clipboard_copy
+                _clipboard_copy(value)
+            except Exception:
+                self.app.logger.debug(
+                    "Could not apply a synchronized mobile clipboard update",
+                    exc_info=True,
+                )
+                return False
+            # Only suppress future duplicates after the OS has accepted the write.
+            with self._lock:
+                self._clipboard_digest = digest
+
         packet = {"type": "clipboard_update", "origin": "mobile", "text": value}
         for other in others:
             self._queue_session_packet(other, packet)
@@ -2002,7 +2011,12 @@ class WebRemoteServer:
                 item["updated_at"] = time.time()
                 result = self._transfer_request_payload(item)
             if self.transfer_request_received is not None:
-                self.transfer_request_received(result)
+                try:
+                    self.transfer_request_received(result)
+                except Exception:
+                    app.logger.exception(
+                        "The transfer decision was saved, but its UI notification failed"
+                    )
             return jsonify({"ok": True, "request": result})
 
         @app.put("/api/files/requests/<request_id>/content")
@@ -2236,8 +2250,28 @@ class WebRemoteServer:
                 if (
                     item is None or item["token"] != token
                     or item["direction"] != "pc_to_mobile"
-                    or item["status"] != "transferring"
                 ):
+                    return jsonify({"ok": False, "error": "This transfer is no longer available."}), 409
+
+                # The phone may have saved the file successfully even when the
+                # completion response was lost. Matching retries are idempotent.
+                if item["status"] == "complete":
+                    if (
+                        type(received) is int
+                        and received == item["size"]
+                        and (not item.get("sha256") or received_hash == item["sha256"])
+                    ):
+                        return jsonify({
+                            "ok": True,
+                            "request": self._transfer_request_payload(item),
+                            "already_complete": True,
+                        })
+                    return jsonify({
+                        "ok": False,
+                        "error": "This transfer was already completed with different file metadata.",
+                    }), 409
+
+                if item["status"] != "transferring":
                     return jsonify({"ok": False, "error": "This transfer is no longer active."}), 409
                 if type(received) is not int or received != item["size"]:
                     item["status"] = "failed"
@@ -2289,7 +2323,12 @@ class WebRemoteServer:
                     })
                 cancelled = self._transfer_request_payload(item)
             if self.transfer_request_received is not None:
-                self.transfer_request_received(cancelled)
+                try:
+                    self.transfer_request_received(cancelled)
+                except Exception:
+                    app.logger.exception(
+                        "The transfer was cancelled, but its UI notification failed"
+                    )
             return jsonify({"ok": True, "request": cancelled})
 
         @app.get("/api/files")
