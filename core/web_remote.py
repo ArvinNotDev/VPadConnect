@@ -2134,7 +2134,12 @@ class WebRemoteServer:
                 completed = self._transfer_request_payload(item)
             self._append_transfer_history(item, str(target))
             if self.transfer_request_received is not None:
-                self.transfer_request_received(completed)
+                try:
+                    self.transfer_request_received(completed)
+                except Exception:
+                    app.logger.exception(
+                        "The file was saved, but its completion notification could not be published"
+                    )
             return jsonify({
                 "ok": True, "id": "mobile_" + request_id,
                 "name": item["name"], "size": total,
