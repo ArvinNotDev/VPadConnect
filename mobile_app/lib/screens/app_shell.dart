@@ -460,6 +460,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (status == 'Session expired' || status == 'Disconnected') {
       if (_foregroundServiceStarted) {
         _foregroundServiceStarted = false;
+        if (mounted) setState(() {});
         await _nativeConnectionService.stop();
       }
       return;
@@ -499,6 +500,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           fingerprint: widget.session.fingerprint,
         );
         _foregroundServiceStarted = started;
+        if (mounted) setState(() {});
         if (!mounted && started) {
           await _nativeConnectionService.stop();
           _foregroundServiceStarted = false;
@@ -515,8 +517,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         token: widget.session.token,
         fingerprint: widget.session.fingerprint,
       );
-      if (!updated) _foregroundServiceStarted = false;
+      if (!updated) {
+        _foregroundServiceStarted = false;
+        if (mounted) setState(() {});
+      }
     }
+  }
+
+  Future<void> _retryForegroundService() async {
+    if (!_input.connected.value || _disconnecting) return;
+    await _syncForegroundNotification();
   }
 
   void _disconnectFromNotification() {
@@ -607,6 +617,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onNotificationMirroringChanged: _setNotificationMirroring,
         onOpenNotificationSettings: _repairNotificationListener,
         postNotificationsGranted: _postNotificationsGranted,
+        foregroundServiceStarted: _foregroundServiceStarted,
+        onRetryForegroundService: _retryForegroundService,
         onOpenAppNotificationSettings: _openAppNotificationSettings,
         phoneBatterySharingEnabled: _phoneBatterySharingEnabled,
         onPhoneBatterySharingChanged: _setPhoneBatterySharing,
@@ -989,6 +1001,8 @@ class InfoView extends StatelessWidget {
     required this.onNotificationMirroringChanged,
     required this.onOpenNotificationSettings,
     required this.postNotificationsGranted,
+    required this.foregroundServiceStarted,
+    required this.onRetryForegroundService,
     required this.onOpenAppNotificationSettings,
     required this.phoneBatterySharingEnabled,
     required this.onPhoneBatterySharingChanged,
@@ -1004,6 +1018,8 @@ class InfoView extends StatelessWidget {
   final ValueChanged<bool> onNotificationMirroringChanged;
   final VoidCallback onOpenNotificationSettings;
   final bool postNotificationsGranted;
+  final bool foregroundServiceStarted;
+  final VoidCallback onRetryForegroundService;
   final VoidCallback onOpenAppNotificationSettings;
   final bool phoneBatterySharingEnabled;
   final ValueChanged<bool> onPhoneBatterySharingChanged;
@@ -1145,7 +1161,10 @@ class InfoView extends StatelessWidget {
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
-                      _StatePill(label: 'BACKGROUND ACTIVE', positive: true),
+                      _StatePill(
+                        label: foregroundServiceStarted ? 'ACTIVE' : 'INACTIVE',
+                        positive: foregroundServiceStarted,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -1158,6 +1177,23 @@ class InfoView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  if (!foregroundServiceStarted) ...[
+                    const _InfoBanner(
+                      icon: Icons.warning_amber_rounded,
+                      text:
+                          'The Android foreground service is not confirmed as running. The app can reconnect while open, but background reliability may be reduced.',
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: onRetryForegroundService,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Retry background service'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (!postNotificationsGranted) ...[
                     const _InfoBanner(
                       icon: Icons.notifications_off_outlined,
